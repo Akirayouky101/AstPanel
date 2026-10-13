@@ -11,6 +11,7 @@
     <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
     <script src="https://cdn.jsdelivr.net/npm/flatpickr/dist/l10n/it.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="supabase-client.js"></script>
     <script src="Admin/auth-helper.js"></script>
     <style>
@@ -48,19 +49,22 @@
         .calendar-today { padding: 6px 12px; border-radius: 5px; background: #e0f2fe; color: #075985; font-size: .75rem; font-weight: 800; }
         .calendar-today:hover { background: #bae6fd; }
         .cliente-picker-list { max-height: min(52vh, 430px); }
+        .print-value { display: none; }
         @media print {
             @page { size: A4 portrait; margin: 14mm; }
-            .no-print, #listaView { display: none !important; }
+            .no-print, #listaView, .flatpickr-calendar { display: none !important; }
             #editorView { display: block !important; }
             body, .doc-grid { background: white !important; }
             #relazioneForm { box-shadow: none !important; border: 0 !important; padding: 0 !important; max-width: none !important; }
             .field { border: 0 !important; padding: 0 !important; box-shadow: none !important; appearance: none; }
+            [data-print-field] { display: none !important; }
+            .print-value { display: block; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1em; }
             textarea.field { resize: none; overflow: visible; }
             .print-border { border-bottom: 1px solid #94a3b8 !important; padding-bottom: 5px !important; }
             .print-page-intervento { break-before: page; page-break-before: always; padding-top: 2mm; }
             .print-keep-together { break-inside: avoid; page-break-inside: avoid; }
-            .print-page-intervento .space-y-4 > div,
             .print-page-intervento .grid > div { break-inside: avoid; page-break-inside: avoid; }
+            .print-page-intervento .label { break-after: avoid; }
         }
     </style>
 </head>
@@ -114,12 +118,19 @@
             <div class="flex gap-2 flex-wrap">
                 <span id="statoSalvataggio" class="self-center text-sm text-slate-500"></span>
                 <button onclick="window.print()" class="border border-slate-300 bg-white px-3 py-2 rounded-md font-bold flex items-center gap-2">
-                    <i data-lucide="printer" class="w-4 h-4"></i> Stampa / PDF
+                    <i data-lucide="printer" class="w-4 h-4"></i> Stampa
+                </button>
+                <button onclick="scaricaRelazionePDF()" class="border border-sky-700 bg-white text-sky-700 px-3 py-2 rounded-md font-bold flex items-center gap-2">
+                    <i data-lucide="download" class="w-4 h-4"></i> Scarica PDF
                 </button>
                 <button onclick="salvaRelazione()" id="btnSalva" class="bg-sky-700 hover:bg-sky-600 text-white px-4 py-2 rounded-md font-bold flex items-center gap-2">
                     <i data-lucide="save" class="w-4 h-4"></i> Salva
                 </button>
             </div>
+        </div>
+        <div class="no-print max-w-5xl mx-auto px-4 mb-4 text-sm text-slate-600">
+            <p>Scarica PDF esporta i dati attualmente compilati, anche prima del salvataggio in archivio. Su iPad e iPhone puoi scegliere Salva su File dalla condivisione.</p>
+            <a id="downloadRelazionePDF" class="hidden inline-block mt-2 text-sky-700 font-bold underline">Apri / scarica l'ultimo PDF generato</a>
         </div>
 
         <form id="relazioneForm" onsubmit="event.preventDefault(); salvaRelazione()" class="max-w-5xl mx-auto bg-white border border-slate-200 shadow-xl p-6 md:p-10" autocomplete="off">
@@ -280,6 +291,7 @@
     let relazioni = [];
     let clienti = [];
     let calendarioIntervento = null;
+    let relazionePDFUrl = null;
 
     const campiCliente = {
         clienteNome: 'ragione_sociale', clienteIndirizzo: 'indirizzo', clienteCitta: 'citta',
@@ -326,6 +338,7 @@
     }
 
     function mostraVista(id) {
+        document.getElementById('downloadRelazionePDF').classList.add('hidden');
         document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
         document.getElementById(id).classList.add('active');
         window.scrollTo(0, 0);
@@ -439,7 +452,7 @@
                 <p class="text-xs text-slate-400 mt-2">${r.tipo_documento === 'dichiarazione_tecnica' ? 'Dichiarazione tecnica' : 'Relazione di lavorazione'}${r.cliente_id ? ' · Collegata al cliente' : ''}</p>
                 <div class="flex justify-end gap-1 mt-4 pt-3 border-t border-slate-100">
                     <button onclick="modificaRelazione('${r.id}')" class="p-2 text-sky-700 hover:bg-sky-50 rounded" title="Apri"><i data-lucide="pencil" class="w-4 h-4"></i></button>
-                    <button onclick="stampaRelazione('${r.id}')" class="p-2 text-slate-600 hover:bg-slate-100 rounded" title="Stampa"><i data-lucide="printer" class="w-4 h-4"></i></button>
+                    <button onclick="stampaRelazione('${r.id}')" class="p-2 text-slate-600 hover:bg-slate-100 rounded" title="Scarica PDF"><i data-lucide="download" class="w-4 h-4"></i></button>
                     <button onclick="eliminaRelazione('${r.id}')" class="p-2 text-red-600 hover:bg-red-50 rounded" title="Elimina"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
                 </div>
             </article>`).join('');
@@ -532,8 +545,159 @@
     }
 
     function stampaRelazione(id) {
+        if (!relazioni.some(item => item.id === id)) {
+            toast('Relazione non disponibile per esportare il PDF', true);
+            return;
+        }
         modificaRelazione(id);
-        setTimeout(() => window.print(), 100);
+        scaricaRelazionePDF();
+    }
+
+    window.addEventListener('beforeprint', () => {
+        document.querySelectorAll('#relazioneForm .print-value').forEach(elemento => elemento.remove());
+        document.querySelectorAll('#relazioneForm .field:not([type="hidden"])').forEach(elemento => {
+            const testo = document.createElement('div');
+            testo.className = 'print-value ' + (elemento.classList.contains('print-border') ? 'print-border' : '');
+            testo.textContent = elemento.tagName === 'SELECT'
+                ? elemento.selectedOptions[0].textContent : elemento.value;
+            elemento.setAttribute('data-print-field', '');
+            elemento.after(testo);
+        });
+    });
+
+    window.addEventListener('afterprint', () => {
+        document.querySelectorAll('#relazioneForm .print-value').forEach(elemento => elemento.remove());
+        document.querySelectorAll('#relazioneForm [data-print-field]').forEach(elemento => elemento.removeAttribute('data-print-field'));
+    });
+
+    function generaRelazionePDF() {
+        if (typeof window.jspdf?.jsPDF !== 'function') {
+            throw new Error('Libreria PDF non disponibile. Controlla la connessione e ricarica la pagina.');
+        }
+        const doc = new window.jspdf.jsPDF({ format: 'a4', unit: 'mm' });
+        const margine = 14;
+        const larghezza = 182;
+        const fondoPagina = 278;
+        const numero = document.getElementById('numeroDocumento').textContent.trim();
+        let y = 14;
+
+        function nuovaPagina() {
+            doc.addPage();
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(10);
+            doc.setTextColor(23, 37, 84);
+            doc.text(`Relazione tecnica - N. ${numero}`, margine, 16);
+            y = 28;
+        }
+
+        function spazio(altezza) {
+            if (y + altezza > fondoPagina) nuovaPagina();
+        }
+
+        function testo(contenuto, grassetto = false, dimensione = 10) {
+            doc.setFont('helvetica', grassetto ? 'bold' : 'normal');
+            doc.setFontSize(dimensione);
+            const righe = doc.splitTextToSize(contenuto || '-', larghezza);
+            for (const riga of righe) {
+                spazio(5);
+                doc.setFont('helvetica', grassetto ? 'bold' : 'normal');
+                doc.setFontSize(dimensione);
+                doc.setTextColor(23, 37, 84);
+                doc.text(riga, margine, y);
+                y += 5;
+            }
+        }
+
+        function sezione(titolo) {
+            spazio(22);
+            y += 3;
+            testo(titolo, true, 12);
+            doc.setDrawColor(148, 163, 184);
+            doc.line(margine, y, margine + larghezza, y);
+            y += 7;
+        }
+
+        function campo(id) {
+            const elemento = document.getElementById(id);
+            const etichetta = document.querySelector(`label[for="${id}"]`).textContent.replace(/\s*\*$/, '');
+            let contenuto = elemento.value.trim();
+            if (elemento.tagName === 'SELECT') contenuto = elemento.selectedOptions[0].textContent;
+            if (id === 'dataIntervento') contenuto = formattaData(elemento.value);
+            spazio(17);
+            testo(etichetta, true, 9);
+            testo(contenuto);
+            y += 4;
+        }
+
+        const logo = document.querySelector('#relazioneForm img');
+        if (!logo.complete || !logo.naturalWidth) {
+            throw new Error('Logo non ancora disponibile. Attendi il caricamento della pagina e riprova.');
+        }
+        const rapporto = logo.naturalWidth / logo.naturalHeight;
+        const altezzaLogo = Math.min(22, 40 / rapporto);
+        doc.addImage(logo, 'JPEG', margine, 12, altezzaLogo * rapporto, altezzaLogo);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(12);
+        doc.text(`Relazione tecnica - N. ${numero}`, 65, 18);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(10);
+        doc.text(`Emessa il ${document.getElementById('dataEmissione').textContent}`, 65, 26);
+        y = 45;
+        campo('tipoDocumento');
+        campo('dataIntervento');
+        sezione('Dati cliente');
+        Object.keys(campiCliente).forEach(campo);
+        nuovaPagina();
+        sezione('Intervento');
+        ['luogoIntervento', 'tecnico', 'oggetto', 'descrizione', 'interventoEseguito', 'esito', 'note'].forEach(campo);
+        spazio(24);
+        y += 15;
+        doc.line(14, y, 90, y);
+        doc.line(120, y, 196, y);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(10);
+        doc.text('Firma del tecnico', 52, y + 6, { align: 'center' });
+        doc.text('Firma del cliente', 158, y + 6, { align: 'center' });
+
+        const pagine = doc.getNumberOfPages();
+        for (let pagina = 1; pagina <= pagine; pagina++) {
+            doc.setPage(pagina);
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(9);
+            doc.setTextColor(100, 116, 139);
+            doc.text(`Pagina ${pagina} di ${pagine}`, 196, 289, { align: 'right' });
+        }
+        doc.setProperties({ title: `Relazione tecnica ${numero} - ${valore('clienteNome')}` });
+        return doc;
+    }
+
+    async function scaricaRelazionePDF() {
+        try {
+            const doc = generaRelazionePDF();
+            const numero = document.getElementById('numeroDocumento').textContent.trim().replace(/[^a-z0-9-]/gi, '') || 'bozza';
+            const cliente = valore('clienteNome').replace(/[^a-z0-9_-]+/gi, '-').slice(0, 80) || 'cliente';
+            const nomeFile = `Relazione-${numero}-${cliente}.pdf`;
+            const blob = doc.output('blob');
+            const link = document.getElementById('downloadRelazionePDF');
+            if (relazionePDFUrl) URL.revokeObjectURL(relazionePDFUrl);
+            relazionePDFUrl = URL.createObjectURL(blob);
+            link.href = relazionePDFUrl;
+            link.download = nomeFile;
+            link.classList.remove('hidden');
+
+            const file = new File([blob], nomeFile, { type: 'application/pdf' });
+            const iOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+                (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+            if (iOS && navigator.share && navigator.canShare?.({ files: [file] })) {
+                await navigator.share({ files: [file], title: nomeFile });
+            } else {
+                link.click();
+            }
+        } catch (error) {
+            if (error.name === 'AbortError') return;
+            console.error('Errore esportazione PDF relazione:', error);
+            toast('Errore PDF: ' + error.message + ' Se il PDF è stato generato, usa il link Apri / scarica.', true);
+        }
     }
 
     function tornaAllaLista() { mostraVista('listaView'); }
@@ -585,7 +749,7 @@
     function toast(messaggio, errore = false) {
         const el = document.getElementById('toast');
         el.textContent = messaggio;
-        el.className = `fixed right-4 bottom-4 z-[60] px-4 py-3 rounded-md shadow-xl text-white font-bold text-sm ${errore ? 'bg-red-700' : 'bg-emerald-700'}`;
+        el.className = `no-print fixed right-4 bottom-4 z-[60] px-4 py-3 rounded-md shadow-xl text-white font-bold text-sm ${errore ? 'bg-red-700' : 'bg-emerald-700'}`;
         clearTimeout(el._timer);
         el._timer = setTimeout(() => el.classList.add('hidden'), 3500);
     }
