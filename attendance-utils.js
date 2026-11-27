@@ -219,7 +219,7 @@
             const key = `${row.user_id || ''}:${day}`;
             const current = days.get(key) || { day, daytime: 0, night: 0, total: 0, unverified: false };
             current.total += hours;
-            const night = nightHours(row);
+            const night = nightHours(row.giorno ? dailyRecord(row) : row);
             if (night === null) {
                 result.unverified++;
                 result.unverifiedHours += hours;

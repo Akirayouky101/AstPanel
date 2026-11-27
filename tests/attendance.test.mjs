@@ -185,8 +185,8 @@ test('weekend hours are festive and a shift crossing Sunday midnight splits nigh
         calcolo_versione: 2,
         stato: 'approved'
     };
-    const sunday = u.dailyRecord({ ...interval, giorno: '2026-11-01', ore_giornaliere: 2 });
-    const monday = u.dailyRecord({ ...interval, giorno: '2026-11-02', ore_giornaliere: 6 });
+    const sunday = { ...interval, giorno: '2026-11-01', ore_giornaliere: 2 };
+    const monday = { ...interval, giorno: '2026-11-02', ore_giornaliere: 6 };
     const breakdown = u.hoursBreakdown([sunday, monday]);
 
     assert.equal(breakdown.holiday, 2);
