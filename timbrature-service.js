@@ -16,7 +16,7 @@ class TimbratureService {
         this.todayTimbratura = null;
         this.monthlyStats = null;
         this.timerInterval = null;
-        this.CACHE_KEY = 'timbrature_cache';
+        this.CACHE_KEY = 'timbrature_intervals_v2_cache';
         this.CACHE_DURATION = 5 * 60 * 1000; // 5 minuti
     }
 
@@ -77,19 +77,31 @@ class TimbratureService {
      * Carica timbratura di oggi
      */
     async loadTodayTimbratura(userId) {
-        const today = new Date().toISOString().split('T')[0];
+        const today = window.AttendanceUtils.dateKey();
         
-        const { data, error } = await this.supabase
+        const { data: openShifts, error } = await this.supabase
             .from('timbrature')
             .select(`
                 *,
                 user:users!timbrature_user_id_fkey(costo_orario)
             `)
             .eq('user_id', userId)
-            .eq('data', today)
-            .maybeSingle();
+            .not('ora_ingresso', 'is', null)
+            .is('ora_uscita', null)
+            .neq('stato', 'rejected')
+            .order('data', { ascending: false })
+            .order('ora_ingresso', { ascending: false });
 
-        if (error && error.code !== 'PGRST116') throw error;
+        if (error) throw error;
+        this.openShifts = openShifts || [];
+        const data = this.openShifts.find(row => row.id === this.todayTimbratura?.id) ||
+            this.openShifts[0] || null;
+
+        const { data: daily, error: dailyError } = await this.supabase
+            .from('timbrature_giornaliere').select('*')
+            .eq('user_id', userId).eq('giorno', today).eq('stato', 'approved');
+        if (dailyError) throw dailyError;
+        this.todayHours = daily.reduce((sum, row) => sum + Number(row.ore_giornaliere || 0), 0);
 
         this.todayTimbratura = data;
         return data;
@@ -99,8 +111,14 @@ class TimbratureService {
      * Timbra ingresso
      */
     async timbraIngresso(userId, gpsData = null) {
-        const today = new Date().toISOString().split('T')[0];
-        const now = new Date().toTimeString().split(' ')[0].substring(0, 5);
+        const absence = await window.AttendanceUtils.getCurrentCalendarAbsence(this.supabase, userId);
+        if (absence) {
+            throw new Error(`Timbratura non richiesta: ${absence.tipo} fino al ${absence.data_fine}.`);
+        }
+
+        const instant = new Date();
+        const today = window.AttendanceUtils.dateKey(instant);
+        const now = window.AttendanceUtils.clock(instant);
 
         // Feedback immediato (ottimistico)
         const optimisticData = {
@@ -111,7 +129,10 @@ class TimbratureService {
             tipo: 'normale',
             posizione_gps: gpsData,
             stato: 'approved',
-            ore_lavorate: null
+            ore_lavorate: null,
+            ingresso_at: instant.toISOString(),
+            calcolo_versione: 2,
+            pausa_minuti: 0
         };
 
         const { data, error } = await this.supabase
@@ -126,7 +147,7 @@ class TimbratureService {
         if (error) throw error;
 
         this.todayTimbratura = data;
-        this.clearCache('today');
+        this.clearCache();
         
         // 🗺️ Mostra mappa GPS se disponibile
         if (gpsData && gpsData.latitude && gpsData.longitude && window.gpsMapModal) {
@@ -140,7 +161,6 @@ class TimbratureService {
      * Timbra uscita
      */
     async timbraUscita(timbratureId) {
-        const now = new Date().toTimeString().split(' ')[0].substring(0, 5);
 
         // 📍 Ottieni posizione GPS per l'uscita
         let gpsData = {};
@@ -166,10 +186,11 @@ class TimbratureService {
         const { data, error } = await this.supabase
             .from('timbrature')
             .update({ 
-                ora_uscita: now,
+                uscita_at: new Date().toISOString(),
                 ...gpsData
             })
             .eq('id', timbratureId)
+            .is('ora_uscita', null)
             .select(`
                 *,
                 user:users!timbrature_user_id_fkey(costo_orario)
@@ -179,7 +200,7 @@ class TimbratureService {
         if (error) throw error;
 
         this.todayTimbratura = data;
-        this.clearCache('today');
+        this.clearCache();
         
         // 🗺️ Mostra mappa GPS uscita se disponibile
         if (data.posizione_gps_uscita && window.gpsMapModal) {
@@ -189,6 +210,19 @@ class TimbratureService {
             }
         }
         
+        return data;
+    }
+
+    async timbraPausa(timbratureId, fine = false) {
+        const field = fine ? 'pausa_fine_at' : 'pausa_inizio_at';
+        let query = this.supabase.from('timbrature')
+            .update({ [field]: new Date().toISOString() })
+            .eq('id', timbratureId).is('ora_uscita', null).is('pausa_fine', null);
+        query = fine ? query.not('pausa_inizio', 'is', null) : query.is('pausa_inizio', null);
+        const { data, error } = await query.select('*').single();
+        if (error) throw error;
+        this.todayTimbratura = data;
+        this.clearCache();
         return data;
     }
 
@@ -202,14 +236,11 @@ class TimbratureService {
     calculateLiveHours(oraIngresso) {
         if (!oraIngresso) return { hours: 0, minutes: 0, seconds: 0, total: 0 };
 
-        const now = new Date();
-        // Gestisci sia stringhe "HH:MM:SS" che oggetti Date
-        const ingressoStr = typeof oraIngresso === 'string' ? oraIngresso : oraIngresso;
-        const [hours, minutes] = ingressoStr.toString().split(':');
-        const ingressoTime = new Date();
-        ingressoTime.setHours(parseInt(hours), parseInt(minutes), 0);
-
-        const diffMs = now - ingressoTime;
+        const ingressoTime = new Date(oraIngresso);
+        if (!Number.isFinite(ingressoTime.getTime())) throw new Error('Data di ingresso non valida');
+        const breakMs = this.todayTimbratura
+            ? window.AttendanceUtils.breakMilliseconds(this.todayTimbratura) : 0;
+        const diffMs = Math.max(0, Date.now() - ingressoTime - breakMs);
         const totalSeconds = Math.floor(diffMs / 1000);
         const totalMinutes = Math.floor(totalSeconds / 60);
         const totalHours = Math.floor(totalMinutes / 60);
@@ -218,7 +249,7 @@ class TimbratureService {
             hours: totalHours,
             minutes: totalMinutes % 60,
             seconds: totalSeconds % 60,
-            total: totalHours + (totalMinutes % 60) / 60,
+            total: totalSeconds / 3600,
             formatted: `${totalHours}:${String(totalMinutes % 60).padStart(2, '0')}:${String(totalSeconds % 60).padStart(2, '0')}`
         };
     }
@@ -275,19 +306,19 @@ class TimbratureService {
      * Carica statistiche mese con caching
      */
     async loadMonthlyStats(userId) {
-        return await this.loadWithCache(`monthly_${userId}`, async () => {
-            const startOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0];
-            const endOfMonth = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).toISOString().split('T')[0];
+        return await this.loadWithCache(`monthly_${userId}_${window.AttendanceUtils.dateKey().slice(0, 7)}`, async () => {
+            const today = window.AttendanceUtils.dateKey();
+            const startOfMonth = `${today.slice(0, 7)}-01`;
+            const endOfMonth = `${today.slice(0, 7)}-${new Date(Number(today.slice(0, 4)), Number(today.slice(5, 7)), 0).getDate()}`;
 
             const { data, error } = await this.supabase
-                .from('timbrature')
+                .from('timbrature_giornaliere')
                 .select(`
-                    *,
-                    user:users!timbrature_user_id_fkey(costo_orario)
+                    *
                 `)
                 .eq('user_id', userId)
-                .gte('data', startOfMonth)
-                .lte('data', endOfMonth)
+                .gte('giorno', startOfMonth)
+                .lte('giorno', endOfMonth)
                 .eq('stato', 'approved');
 
             if (error) throw error;
@@ -296,28 +327,39 @@ class TimbratureService {
             const stats = {
                 oreOrdinarie: 0,
                 oreStraordinarie: 0,
+                oreFestive: 0,
+                oreNotturne: 0,
+                oreNotturneFestive: 0,
+                intervalliDaVerificare: 0,
+                oreDaVerificare: 0,
                 giorniFerie: 0,
                 giorniPermessi: 0,
                 totaleOre: 0,
                 costoTotale: 0,
-                costoOrario: data[0]?.user?.costo_orario || 0,
+                costoOrario: data[0]?.user?.costo_orario || this.currentUser?.costo_orario || 0,
                 timbrature: data
             };
 
+            const breakdown = window.AttendanceUtils.hoursBreakdown(
+                data.map(window.AttendanceUtils.dailyRecord)
+            );
+            stats.oreOrdinarie = breakdown.ordinary;
+            stats.oreStraordinarie = breakdown.overtime;
+            stats.oreFestive = breakdown.holiday;
+            stats.oreNotturne = breakdown.night;
+            stats.oreNotturneFestive = breakdown.holidayNight;
+            stats.intervalliDaVerificare = breakdown.unverified;
+            stats.oreDaVerificare = breakdown.unverifiedHours;
+            stats.totaleOre = breakdown.total;
+
             data.forEach(t => {
-                const ore = parseFloat(t.ore_lavorate) || 0;
-                
-                if (t.tipo === 'normale') {
-                    stats.oreOrdinarie += ore;
-                } else if (t.tipo === 'straordinario') {
-                    stats.oreStraordinarie += ore;
-                } else if (t.tipo === 'ferie') {
+                if (t.tipo === 'ferie') {
                     stats.giorniFerie++;
                 } else if (t.tipo === 'permesso') {
                     stats.giorniPermessi++;
                 }
 
-                stats.totaleOre += ore;
+                const ore = Number(t.ore_giornaliere || 0);
                 stats.costoTotale += parseFloat(this.calculateDailyCost(ore, stats.costoOrario));
             });
 
@@ -392,6 +434,7 @@ class TimbratureService {
      * Invia notifica browser
      */
     sendNotification(title, body) {
+        if (window.ZGFirebase?.enabled()) return;
         if ('Notification' in window && Notification.permission === 'granted') {
             new Notification(title, {
                 body: body,
@@ -428,18 +471,18 @@ class TimbratureService {
         const startDate = startOfWeek.toISOString().split('T')[0];
 
         const { data, error } = await this.supabase
-            .from('timbrature')
-            .select('data, ore_lavorate')
+            .from('timbrature_giornaliere')
+            .select('giorno, ore_giornaliere')
             .eq('user_id', userId)
-            .gte('data', startDate)
+            .gte('giorno', startDate)
             .eq('stato', 'approved')
-            .order('data', { ascending: true });
+            .order('giorno', { ascending: true });
 
         if (error) throw error;
 
         return data.reduce((acc, t) => {
-            const dayName = new Date(t.data).toLocaleDateString('it-IT', { weekday: 'short' });
-            acc[dayName] = (acc[dayName] || 0) + (parseFloat(t.ore_lavorate) || 0);
+            const dayName = new Date(t.giorno).toLocaleDateString('it-IT', { weekday: 'short' });
+            acc[dayName] = (acc[dayName] || 0) + Number(t.ore_giornaliere || 0);
             return acc;
         }, {});
     }

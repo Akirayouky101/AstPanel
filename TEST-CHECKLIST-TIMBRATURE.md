@@ -1,5 +1,30 @@
 # ✅ Checklist Testing Timbrature Ottimizzate
 
+## Timbrature a intervalli: collaudo attuale
+
+Applicare prima la nuova migrazione seguendo [Quick Start](QUICK-START-TIMBRATURE.md).
+Eseguire le prove su web, Android e iOS con un account di test:
+
+- [ ] Ingresso 20:00, uscita 02:00 del giorno successivo: totale 6 ore, senza pausa automatica.
+- [ ] Nuovo ingresso alle 08:00 dopo l'uscita notturna: consentito.
+- [ ] 08:00-17:00 con inizio pausa 12:00 e fine pausa 12:30: totale 8 ore e 30 minuti,
+  una sola entrata, durata pausa visibile e nessun permesso creato.
+- [ ] In pausa il timer netto non cresce e l'uscita e bloccata fino a Fine pausa.
+- [ ] Dopo Fine pausa non si puo avviare una seconda pausa sullo stesso turno.
+- [ ] Pausa 23:45-00:15: 30 minuti, sottratti nei giorni/mesi effettivi.
+- [ ] Un turno aperto ieri resta visibile oggi e si puo chiudere.
+- [ ] Due richieste simultanee non creano due turni aperti.
+- [ ] Uscita a fine mese: ore distribuite nei giorni e mesi effettivi nei report e CSV.
+- [ ] Timer fermo dopo l'uscita; nuovo ingresso disponibile senza ricaricare la pagina.
+- [ ] Ore storiche invariate modificando solo note o approvazione.
+- [ ] Correzione manuale notturna con data di uscita distinta.
+- [ ] Inizio e fine pausa disponibili su web dipendente/ufficio, Android, iOS dipendente/ufficio,
+  senza orari o durata imposti e senza modificare lo storico.
+
+Le sezioni seguenti documentano il collaudo originale. I riferimenti alla vecchia cache
+`timbrature_cache` sono superati: ora si usa `timbrature_intervals_v2_cache` e una timbratura
+invalida anche i riepiloghi mensili. Per le regole attuali prevalgono le prove qui sopra.
+
 ## 🎯 Setup Iniziale
 
 - [ ] Esegui migration `add-costo-orario-users.sql` su Supabase

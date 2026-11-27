@@ -20,7 +20,16 @@
     <script src="./supabase-client.js"></script>
     <script src="/Admin/auth-helper.js"></script>
     <script src="./gps-map-modal.js"></script>
+    <script src="./attendance-utils.js"></script>
+    <link rel="stylesheet" href="./attendance-calendar.css">
+    <script src="./attendance-calendar.js" defer></script>
     <script src="./pdf-email-service.js"></script>
+    <style>
+        #deleteTimbraturaModal::backdrop {
+            background: rgb(15 23 42 / 55%);
+            backdrop-filter: blur(4px);
+        }
+    </style>
 </head>
 <body class="bg-gradient-to-br from-gray-50 to-blue-50 min-h-screen">
     
@@ -105,12 +114,10 @@
                     </select>
                 </div>
                 <div class="flex-1 min-w-40">
-                    <label class="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">Tipo</label>
+                    <label class="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">Tipo di evento</label>
                     <select id="filterType" onchange="loadData()"
                             class="w-full px-4 py-2.5 bg-purple-50 border-2 border-purple-200 text-purple-700 rounded-xl text-sm font-semibold focus:ring-0 focus:border-purple-400 outline-none transition cursor-pointer">
-                        <option value="">Tutti i tipi</option>
-                        <option value="normale">Normale</option>
-                        <option value="straordinario">Straordinario</option>
+                        <option value="">Tutti gli eventi</option>
                         <option value="permesso">Permesso</option>
                         <option value="ferie">Ferie</option>
                         <option value="malattia">Malattia</option>
@@ -118,21 +125,35 @@
                     </select>
                 </div>
                 <div class="flex-1 min-w-36">
-                    <label class="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">Da Data</label>
-                    <input type="date" id="filterStartDate" onchange="loadData()"
-                           class="w-full px-4 py-2.5 border-2 border-gray-200 rounded-xl text-sm focus:ring-0 focus:border-indigo-400 outline-none transition bg-white">
+                    <label for="filterStartButton" class="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">Da data</label>
+                    <input type="date" id="filterStartDate" hidden>
+                    <button type="button" id="filterStartButton" class="attendance-date-button" aria-haspopup="dialog" onclick="AttendanceCalendar.open('start')">Seleziona data</button>
                 </div>
                 <div class="flex-1 min-w-36">
-                    <label class="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">A Data</label>
-                    <input type="date" id="filterEndDate" onchange="loadData()"
-                           class="w-full px-4 py-2.5 border-2 border-gray-200 rounded-xl text-sm focus:ring-0 focus:border-indigo-400 outline-none transition bg-white">
+                    <label for="filterEndButton" class="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">A data</label>
+                    <input type="date" id="filterEndDate" hidden>
+                    <button type="button" id="filterEndButton" class="attendance-date-button" aria-haspopup="dialog" onclick="AttendanceCalendar.open('end')">Seleziona data</button>
                 </div>
                 <div>
                     <label class="block text-xs font-semibold text-transparent mb-1.5">.</label>
                     <button onclick="resetOrariFilters()"
                             class="flex items-center gap-1.5 px-4 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-600 rounded-xl text-sm font-semibold transition whitespace-nowrap">
-                        ↺ Reset
-                Riepilogo Mensile Dipendenti
+                        ↺ Reset filtri
+                    </button>
+                </div>
+            </div>
+            <div class="attendance-period-bar" aria-label="Periodi rapidi">
+                <span>Periodo rapido</span>
+                <button type="button" onclick="AttendanceCalendar.preset('today')">Oggi</button>
+                <button type="button" onclick="AttendanceCalendar.preset('week')">Questa settimana</button>
+                <button type="button" onclick="AttendanceCalendar.preset('month')">Questo mese</button>
+                <button type="button" onclick="AttendanceCalendar.preset('previous')">Mese scorso</button>
+                <p id="attendancePeriodLabel" role="status" aria-live="polite"></p>
+            </div>
+        </div>
+
+        <div class="bg-white rounded-2xl shadow-lg p-5 mb-6">
+            <h3 class="text-lg font-bold text-gray-800 mb-4">Riepilogo del periodo selezionato
             </h3>
             <div class="overflow-x-auto">
                 <table class="min-w-full divide-y divide-gray-200">
@@ -141,6 +162,8 @@
                             <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Dipendente</th>
                             <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ore Ordinarie</th>
                             <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ore Straordinarie</th>
+                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ore Festive</th>
+                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ore notturne (22–06)</th>
                             <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Permessi</th>
                             <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ferie</th>
                             <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Totale Ore</th>
@@ -152,6 +175,7 @@
                     </tbody>
                 </table>
             </div>
+            <p class="text-xs text-gray-500 mt-3">Nei giorni feriali, le ore nette tra le 06:00 e le 22:00 sono ordinarie fino a 8 ore; l’eccedenza è straordinaria. Il notturno 22:00–06:00 è suddiviso a mezzanotte. Sabato e domenica sono festivi; le ore notturne festive sono già comprese nel festivo e non vanno sommate due volte. La pausa effettiva è sottratta. I turni aperti o le pause storiche senza orari restano da verificare.</p>
         </div>
 
         <!-- Dettaglio Timbrature -->
@@ -199,7 +223,7 @@
                         <tr>
                             <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Dipendente</th>
                             <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Data</th>
-                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Tipo</th>
+                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Evento</th>
                             <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ingresso</th>
                             <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">☕ Pausa</th>
                             <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Uscita</th>
@@ -276,10 +300,14 @@
                             <label class="block text-sm font-bold text-gray-700 mb-2">Ora Uscita</label>
                             <input type="time" id="editUscita"
                                    class="w-full border-2 border-gray-300 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-purple-500">
+                            <label class="block text-sm font-bold text-gray-700 mt-2">Data uscita</label>
+                            <input type="date" id="editDataUscita" class="w-full border-2 border-gray-300 rounded-lg px-4 py-2.5">
+                            <p class="text-xs text-gray-500 mt-1">Se la data uscita coincide con l'ingresso o non è indicata e l'ora uscita è precedente, viene usato il giorno successivo. Per turni più lunghi indica la data effettiva.</p>
                         </div>
                     </div>
 
-                    <div class="bg-green-50 border-2 border-green-200 rounded-xl p-4">
+                    <div id="editBreakFields" class="bg-green-50 border-2 border-green-200 rounded-xl p-4">
+                        <input type="hidden" id="editPausaRimossa" value="">
                         <h4 class="font-bold text-green-800 mb-3 flex items-center gap-2">
                             <i data-lucide="coffee" class="w-5 h-5"></i>
                             Pausa Pranzo (Opzionale)
@@ -297,6 +325,11 @@
                                        class="w-full border-2 border-green-300 rounded-lg px-4 py-2 focus:ring-2 focus:ring-green-500">
                             </div>
                         </div>
+                        <button type="button" onclick="removeEditBreak()"
+                                class="mt-3 border-2 border-green-300 rounded-lg px-4 py-2 font-bold text-green-800 hover:bg-green-100">
+                            Rimuovi pausa
+                        </button>
+                        <p class="text-xs text-green-700 mt-2">Correggi inizio e fine pausa. Se non è stata fatta, usa Rimuovi pausa: nessun minuto verrà sottratto. Per un turno chiuso indica anche la fine pausa.</p>
                     </div>
 
                     <div>
@@ -322,7 +355,7 @@
                             class="bg-gray-600 hover:bg-gray-700 text-white font-bold py-3 px-6 rounded-lg transition-all">
                         Annulla
                     </button>
-                    <button onclick="deleteTimbratura()" type="button"
+                    <button id="deleteTimbraturaTrigger" onclick="deleteTimbratura()" type="button"
                             class="bg-red-600 hover:bg-red-700 text-white font-bold py-3 px-6 rounded-lg transition-all flex items-center gap-2">
                         <i data-lucide="trash-2" class="w-4 h-4"></i>
                         Elimina
@@ -335,6 +368,35 @@
             </div>
         </div>
     </div>
+
+    <dialog id="deleteTimbraturaModal" aria-labelledby="deleteTimbraturaTitle"
+            aria-describedby="deleteTimbraturaDescription" oncancel="if (deletingTimbratura) event.preventDefault()"
+            onkeydown="if (event.key === 'Escape') { event.preventDefault(); closeDeleteTimbraturaModal(); }"
+            class="rounded-2xl shadow-2xl p-0 w-[calc(100%_-_2rem)] max-w-md border-0 max-h-[90vh] overflow-y-auto">
+        <div class="p-6 sm:p-8">
+            <div class="w-14 h-14 rounded-2xl bg-red-50 text-red-600 flex items-center justify-center mb-5">
+                <i data-lucide="trash-2" class="w-7 h-7" aria-hidden="true"></i>
+            </div>
+            <h2 id="deleteTimbraturaTitle" class="text-xl font-bold text-gray-900">Eliminare questa timbratura?</h2>
+            <p id="deleteTimbraturaDescription" class="text-sm text-gray-600 mt-2">La timbratura verrà rimossa definitivamente e i totali delle ore saranno aggiornati.</p>
+            <div class="mt-5 bg-gray-50 border border-gray-200 rounded-xl p-4">
+                <p id="deleteTimbraturaEmployee" class="font-bold text-gray-900 break-words"></p>
+                <p id="deleteTimbraturaDetails" class="text-sm text-gray-600 mt-1"></p>
+            </div>
+            <p class="mt-4 text-sm font-medium text-red-700">Questa operazione non può essere annullata.</p>
+            <p id="deleteTimbraturaError" role="alert" class="hidden mt-4 text-sm text-red-700 bg-red-50 rounded-lg p-3"></p>
+        </div>
+        <div class="bg-gray-50 border-t border-gray-100 p-4 sm:px-8 flex flex-col-reverse sm:flex-row gap-3 sm:justify-end">
+            <button id="deleteTimbraturaCancel" type="button" autofocus onclick="closeDeleteTimbraturaModal()"
+                    class="border border-gray-300 bg-white hover:bg-gray-100 text-gray-700 font-bold py-3 px-5 rounded-xl disabled:opacity-50">
+                Annulla
+            </button>
+            <button id="deleteTimbraturaConfirm" type="button" onclick="confirmDeleteTimbratura()"
+                    class="bg-red-600 hover:bg-red-700 text-white font-bold py-3 px-5 rounded-xl disabled:opacity-50 disabled:cursor-wait">
+                Elimina timbratura
+            </button>
+        </div>
+    </dialog>
 
     <!-- Modal Nuova Timbratura (admin) -->
     <div id="newTimbrModal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
@@ -409,21 +471,9 @@
                             <label class="block text-sm font-bold text-gray-700 mb-2">Ora Uscita</label>
                             <input type="time" id="newTimbrUscita"
                                    class="w-full border-2 border-gray-300 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-indigo-500">
-                        </div>
-                    </div>
-                    <div class="bg-green-50 border-2 border-green-200 rounded-xl p-4">
-                        <h4 class="font-bold text-green-800 mb-3">Pausa Pranzo (opzionale)</h4>
-                        <div class="grid md:grid-cols-2 gap-4">
-                            <div>
-                                <label class="block text-sm font-medium text-green-700 mb-2">Inizio Pausa</label>
-                                <input type="time" id="newTimbrPausaInizio"
-                                       class="w-full border-2 border-green-300 rounded-lg px-4 py-2 focus:ring-2 focus:ring-green-500">
-                            </div>
-                            <div>
-                                <label class="block text-sm font-medium text-green-700 mb-2">Fine Pausa</label>
-                                <input type="time" id="newTimbrPausaFine"
-                                       class="w-full border-2 border-green-300 rounded-lg px-4 py-2 focus:ring-2 focus:ring-green-500">
-                            </div>
+                            <label class="block text-sm font-bold text-gray-700 mt-2">Data uscita (opzionale)</label>
+                            <input type="date" id="newTimbrDataUscita" class="w-full border-2 border-gray-300 rounded-lg px-4 py-2.5">
+                            <p class="text-xs text-gray-500 mt-1">Se la data uscita coincide con l'ingresso o non è indicata e l'ora uscita è precedente, viene usato il giorno successivo. La pausa si registra con inizio e fine sullo stesso turno.</p>
                         </div>
                     </div>
                     <div>
@@ -812,6 +862,10 @@
             await loadPendingApprovals();
             
             console.log('📊 [DATA] Caricamento dati orari...');
+            const period = window.AttendanceCalendar.range('month');
+            document.getElementById('filterStartDate').value = period.start;
+            document.getElementById('filterEndDate').value = period.end;
+            window.AttendanceCalendar.sync();
             await loadData();
             
             console.log('✅ [INIT] Inizializzazione admin completata!');
@@ -830,23 +884,12 @@
                 }
             }, 300);
 
-            // Imposta date filtro al mese corrente
-            const now = new Date();
-            const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
-            const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-            document.getElementById('filterStartDate').value = firstDay.toISOString().split('T')[0];
-            document.getElementById('filterEndDate').value = lastDay.toISOString().split('T')[0];
         });
 
         function resetOrariFilters() {
             document.getElementById('filterEmployee').value = '';
             document.getElementById('filterType').value = '';
-            const now = new Date();
-            const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
-            const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-            document.getElementById('filterStartDate').value = firstDay.toISOString().split('T')[0];
-            document.getElementById('filterEndDate').value = lastDay.toISOString().split('T')[0];
-            loadData();
+            window.AttendanceCalendar.preset('month');
         }
 
         // Verifica autenticazione admin
@@ -916,7 +959,7 @@
         // Carica stato live dipendenti
         async function loadLiveStatus() {
             try {
-                const today = new Date().toISOString().split('T')[0];
+                const today = window.AttendanceUtils.dateKey();
                 
                 // Carica tutti i dipendenti (ruoli lowercase)
                 const { data: allEmployees, error: empError } = await window.supabaseClient
@@ -926,20 +969,22 @@
                     .order('cognome');
 
                 if (empError) {
-                    console.error('Errore caricamento dipendenti:', empError);
-                    return;
+                    throw empError;
                 }
 
                 // Carica timbrature di oggi
                 const { data: todayTimbrature, error: timbError } = await window.supabaseClient
                     .from('timbrature')
                     .select('*')
-                    .eq('data', today);
+                    .or(`data.eq.${today},and(ora_ingresso.not.is.null,ora_uscita.is.null,stato.neq.rejected)`)
+                    .neq('stato', 'rejected')
+                    .order('data', { ascending: false })
+                    .order('ora_ingresso', { ascending: false });
 
                 if (timbError) {
-                    console.error('Errore caricamento timbrature:', timbError);
-                    return;
+                    throw timbError;
                 }
+                const calendarAbsences = await window.AttendanceUtils.getCalendarAbsences(window.supabaseClient, today);
 
                 const container = document.getElementById('liveStatusGrid');
                 container.innerHTML = '';
@@ -949,22 +994,22 @@
                     return;
                 }
 
-                // Crea mappa timbrature per user_id
+                // Preserve all open intervals; select the latest without overwriting it with older rows.
                 const timbratureMap = {};
                 (todayTimbrature || []).forEach(t => {
-                    if (!timbratureMap[t.user_id]) {
-                        timbratureMap[t.user_id] = t;
-                    }
+                    (timbratureMap[t.user_id] ||= []).push(t);
                 });
 
                 // Crea card per ogni dipendente
                 allEmployees.forEach(employee => {
-                    const t = timbratureMap[employee.id]; // Può essere undefined se non ha timbrato
+                    const live = window.AttendanceUtils.liveAttendance(timbratureMap[employee.id] || []);
+                    const t = live.row;
+                    const absence = window.AttendanceUtils.currentCalendarAbsence(calendarAbsences, employee.id);
                     const card = document.createElement('div');
                     card.className = 'bg-white rounded-xl p-4 shadow-md border-l-4 hover:shadow-lg transition-all cursor-pointer';
                     
                     // Aggiungi click per aprire modal
-                    card.onclick = () => showEmployeeDayDetails(employee, t);
+                    card.onclick = () => showEmployeeDayDetails(employee, t, absence);
                     
                     // Determina stato
                     let statoHtml = '';
@@ -975,7 +1020,18 @@
                     let oraIngresso = '--:--';
                     let oraUscita = '--:--';
                     
-                    if (!t || !t.ora_ingresso) {
+                    if (absence) {
+                        borderColor = 'border-violet-400';
+                        statoIcon = absence.tipo === 'Mutua' ? '🤒' : '📅';
+                        statoText = absence.tipo;
+                        statoColor = 'text-violet-800 bg-violet-100';
+                        statoHtml = `<div class="text-xs text-violet-700 mt-1">Da calendario · fino al ${absence.data_fine.split('-').reverse().join('/')}</div>`;
+                        oraIngresso = window.AttendanceUtils.hm(t?.ora_ingresso) || '--:--';
+                        oraUscita = window.AttendanceUtils.hm(t?.ora_uscita) || '--:--';
+                        if (live.openCount) {
+                            statoHtml += '<div class="text-xs text-amber-800 mt-2">Turno aperto da verificare: assenza presente in calendario.</div>';
+                        }
+                    } else if (!t || !t.ora_ingresso) {
                         // Non ha ancora timbrato ingresso
                         borderColor = 'border-gray-400';
                         statoIcon = '🏠';
@@ -983,16 +1039,22 @@
                         statoColor = 'text-gray-600 bg-gray-100';
                         statoHtml = `<div class="text-xs text-gray-500 mt-1">Nessuna timbratura oggi</div>`;
                     } else {
-                        oraIngresso = t.ora_ingresso;
-                        oraUscita = t.ora_uscita || '--:--';
+                        oraIngresso = window.AttendanceUtils.hm(t.ora_ingresso);
+                        oraUscita = window.AttendanceUtils.hm(t.ora_uscita) || '--:--';
                         
-                        if (t.pausa_inizio && !t.pausa_fine) {
+                        if (live.needsReview) {
+                            borderColor = 'border-amber-500';
+                            statoIcon = '⚠️';
+                            statoText = 'Turno aperto da verificare';
+                            statoColor = 'text-amber-800 bg-amber-100';
+                            statoHtml = `<div class="text-xs text-amber-800 mt-1">Ingresso del ${t.data} alle ${window.AttendanceUtils.hm(t.ora_ingresso)}.<br>Uscita non registrata; presenza attuale da verificare.</div>`;
+                        } else if (!t.ora_uscita && t.pausa_inizio && !t.pausa_fine) {
                             // In pausa pranzo
                             borderColor = 'border-orange-400';
                             statoIcon = '☕';
                             statoText = 'In pausa pranzo';
                             statoColor = 'text-orange-700 bg-orange-100';
-                            const pausaDa = t.pausa_inizio;
+                            const pausaDa = window.AttendanceUtils.hm(t.pausa_inizio);
                             statoHtml = `<div class="text-xs text-orange-600 mt-1">Iniziata alle ${pausaDa}</div>`;
                         } else if (t.ora_ingresso && !t.ora_uscita) {
                             // Al lavoro
@@ -1002,23 +1064,18 @@
                             statoColor = 'text-green-700 bg-green-100';
                             
                             // Calcola ore lavorate
-                            const now = new Date();
-                            const [h, m] = t.ora_ingresso.split(':');
-                            const ingressoDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), parseInt(h), parseInt(m));
-                            const diffMs = now - ingressoDate;
-                            const hours = Math.floor(diffMs / (1000 * 60 * 60));
-                            const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-                            statoHtml = `<div class="text-xs text-green-600 mt-1">Da ${hours}h ${minutes}m</div>`;
+                            statoHtml = `<div class="text-xs text-green-600 mt-1">Da ${window.AttendanceUtils.formatHours(live.elapsed)}<br>Ingresso del ${t.data}</div>`;
                         } else if (t.ora_uscita) {
                             // Ha finito
                             borderColor = 'border-blue-400';
                             statoIcon = '✅';
-                            statoText = 'Giornata completata';
+                            statoText = 'Turno concluso';
                             statoColor = 'text-blue-700 bg-blue-100';
-                            const oreH = Math.floor(t.ore_lavorate || 0);
-                            const oreM = Math.round(((t.ore_lavorate || 0) - oreH) * 60);
-                            statoHtml = `<div class="text-xs text-blue-600 mt-1">Totale: ${oreH}h ${oreM}m</div>`;
+                            statoHtml = `<div class="text-xs text-blue-600 mt-1">Ultimo turno: ${window.AttendanceUtils.formatHours(window.AttendanceUtils.shiftHours(t))}</div>`;
                         }
+                    }
+                    if (live.openCount > 1) {
+                        statoHtml += `<div class="text-xs text-amber-800 mt-2 font-semibold">${live.openCount} turni aperti: visualizzato il più recente. Nessun turno chiuso automaticamente.</div>`;
                     }
                     
                     card.className += ` ${borderColor}`;
@@ -1048,7 +1105,7 @@
                             </div>
                             <div>
                                 <span class="text-gray-500">Uscita:</span>
-                                <span class="font-semibold ml-1">${oraUscita}</span>
+                                <span class="font-semibold ml-1">${t ? window.AttendanceUtils.exitLabel(t) : oraUscita}</span>
                             </div>
                         </div>
                     `;
@@ -1063,11 +1120,14 @@
 
             } catch (err) {
                 console.error('Errore loadLiveStatus:', err);
+                document.getElementById('liveStatusGrid').innerHTML =
+                    '<div class="col-span-full text-red-700 p-4">Stato live non disponibile. Premi Aggiorna per riprovare.</div>';
+                showNotification('Errore caricamento stato live: ' + err.message, 'error');
             }
         }
 
         // Mostra dettagli giornata dipendente
-        async function showEmployeeDayDetails(employee, timbratura) {
+        async function showEmployeeDayDetails(employee, timbratura, absence = null) {
             const modal = document.getElementById('employeeDayModal');
             const nameEl = document.getElementById('dayModalEmployeeName');
             const roleEl = document.getElementById('dayModalEmployeeRole');
@@ -1076,11 +1136,19 @@
             nameEl.textContent = `${employee.nome} ${employee.cognome}`;
             roleEl.textContent = employee.ruolo;
             
-            const today = new Date().toISOString().split('T')[0];
-            const [y, m, d] = today.split('-');
+            const day = timbratura?.data || window.AttendanceUtils.dateKey();
+            const [y, m, d] = day.split('-');
             const dataFormattata = `${d}/${m}/${y}`;
             
-            if (!timbratura || !timbratura.ora_ingresso) {
+            if (absence) {
+                contentEl.innerHTML = `
+                    <div class="bg-violet-50 border border-violet-200 rounded-xl p-6 text-center">
+                        <div class="text-4xl mb-3">${absence.tipo === 'Mutua' ? '🤒' : '📅'}</div>
+                        <h4 class="text-xl font-bold text-violet-900">${absence.tipo}</h4>
+                        <p class="text-violet-700 mt-2">Assenza da calendario dal ${absence.data_inizio.split('-').reverse().join('/')} al ${absence.data_fine.split('-').reverse().join('/')}</p>
+                        ${timbratura?.ora_ingresso ? '<p class="text-amber-800 mt-4">Sono presenti timbrature: consulta il dettaglio timbrature per verificarle. Nessun orario è stato modificato.</p>' : '<p class="text-gray-600 mt-4">Timbratura non richiesta nel periodo di assenza.</p>'}
+                    </div>`;
+            } else if (!timbratura || !timbratura.ora_ingresso) {
                 // Nessuna timbratura oggi
                 contentEl.innerHTML = `
                     <div class="text-center py-8">
@@ -1112,43 +1180,34 @@
                 let statoHtml = '';
                 let statoIcon = '';
                 let statoText = '';
+                const live = window.AttendanceUtils.liveAttendance([timbratura]);
                 
-                if (timbratura.pausa_inizio && !timbratura.pausa_fine) {
+                if (live.needsReview) {
+                    statoIcon = '⚠️';
+                    statoText = 'Turno aperto da verificare';
+                } else if (!timbratura.ora_uscita && timbratura.pausa_inizio && !timbratura.pausa_fine) {
                     statoIcon = '☕';
                     statoText = 'In pausa pranzo';
                 } else if (timbratura.ora_uscita) {
                     statoIcon = '✅';
-                    statoText = 'Giornata completata';
+                    statoText = 'Turno concluso';
                 } else {
                     statoIcon = '💼';
                     statoText = 'Al lavoro';
                 }
                 
                 // Calcola ore lavorate (se non ha ancora uscito, calcola fino ad ora)
-                let oreLavorate = timbratura.ore_lavorate || 0;
+                let oreLavorate = window.AttendanceUtils.shiftHours(timbratura);
                 if (!timbratura.ora_uscita && timbratura.ora_ingresso) {
-                    const now = new Date();
-                    const [h, m] = timbratura.ora_ingresso.split(':');
-                    const ingressoDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), parseInt(h), parseInt(m));
-                    const diffMs = now - ingressoDate;
-                    oreLavorate = diffMs / (1000 * 60 * 60);
+                    oreLavorate = live.elapsed;
                 }
-                
-                const oreH = Math.floor(oreLavorate);
-                const oreM = Math.round((oreLavorate - oreH) * 60);
                 
                 // Calcola durata pausa
                 let pausaDurata = '';
                 if (timbratura.pausa_inizio && timbratura.pausa_fine) {
-                    const [h1, m1] = timbratura.pausa_inizio.split(':');
-                    const [h2, m2] = timbratura.pausa_fine.split(':');
-                    const pausaMs = (parseInt(h2) * 60 + parseInt(m2)) - (parseInt(h1) * 60 + parseInt(m1));
-                    pausaDurata = `${Math.floor(pausaMs / 60)}h ${pausaMs % 60}m`;
-                } else if (timbratura.pausa_inizio) {
-                    const now = new Date();
-                    const [h1, m1] = timbratura.pausa_inizio.split(':');
-                    const pausaMs = (now.getHours() * 60 + now.getMinutes()) - (parseInt(h1) * 60 + parseInt(m1));
-                    pausaDurata = `${Math.floor(pausaMs / 60)}h ${pausaMs % 60}m (in corso)`;
+                    pausaDurata = window.AttendanceUtils.formatHours(window.AttendanceUtils.breakMilliseconds(timbratura) / 3600000);
+                } else if (timbratura.pausa_inizio && !live.needsReview && !timbratura.ora_uscita) {
+                    pausaDurata = window.AttendanceUtils.formatHours(window.AttendanceUtils.breakMilliseconds(timbratura) / 3600000) + ' (in corso)';
                 }
                 
                 contentEl.innerHTML = `
@@ -1182,7 +1241,7 @@
                                 <i data-lucide="log-in" class="w-5 h-5 text-green-600"></i>
                                 <span class="text-sm font-bold text-gray-700">Ingresso</span>
                             </div>
-                            <p class="text-2xl font-bold text-green-700">${timbratura.ora_ingresso}</p>
+                            <p class="text-2xl font-bold text-green-700">${window.AttendanceUtils.hm(timbratura.ora_ingresso)}</p>
                         </div>
                         
                         <div class="bg-${timbratura.ora_uscita ? 'blue' : 'gray'}-50 rounded-lg p-4 border-2 border-${timbratura.ora_uscita ? 'blue' : 'gray'}-200">
@@ -1190,7 +1249,7 @@
                                 <i data-lucide="log-out" class="w-5 h-5 text-${timbratura.ora_uscita ? 'blue' : 'gray'}-600"></i>
                                 <span class="text-sm font-bold text-gray-700">Uscita</span>
                             </div>
-                            <p class="text-2xl font-bold text-${timbratura.ora_uscita ? 'blue' : 'gray'}-700">${timbratura.ora_uscita || '--:--'}</p>
+                            <p class="text-2xl font-bold text-${timbratura.ora_uscita ? 'blue' : 'gray'}-700">${window.AttendanceUtils.exitLabel(timbratura)}</p>
                         </div>
                     </div>
                     
@@ -1204,11 +1263,11 @@
                         <div class="grid grid-cols-2 gap-3">
                             <div>
                                 <p class="text-xs text-gray-600 mb-1">Inizio</p>
-                                <p class="text-lg font-bold text-orange-700">${timbratura.pausa_inizio}</p>
+                                <p class="text-lg font-bold text-orange-700">${window.AttendanceUtils.hm(timbratura.pausa_inizio)}</p>
                             </div>
                             <div>
                                 <p class="text-xs text-gray-600 mb-1">Fine</p>
-                                <p class="text-lg font-bold text-orange-700">${timbratura.pausa_fine || '--:--'}</p>
+                                <p class="text-lg font-bold text-orange-700">${window.AttendanceUtils.hm(timbratura.pausa_fine) || '--:--'}</p>
                             </div>
                         </div>
                         ${pausaDurata ? `<p class="text-xs text-orange-600 mt-2">Durata: ${pausaDurata}</p>` : ''}
@@ -1219,10 +1278,13 @@
                     <div class="bg-purple-50 rounded-lg p-4 mb-6 border-2 border-purple-200">
                         <div class="flex items-center gap-2 mb-2">
                             <i data-lucide="clock" class="w-5 h-5 text-purple-600"></i>
-                            <span class="text-sm font-bold text-gray-700">Ore Lavorate</span>
+                            <span class="text-sm font-bold text-gray-700">${timbratura.ora_uscita ? 'Ore lavorate' : 'Tempo trascorso dall’ingresso'}</span>
                         </div>
-                        <p class="text-3xl font-bold text-purple-700">${oreH}h ${oreM}m</p>
-                        ${!timbratura.ora_uscita ? '<p class="text-xs text-purple-600 mt-1">In corso...</p>' : ''}
+                        <p class="text-3xl font-bold text-purple-700">${live.needsReview ? 'Da verificare' : window.AttendanceUtils.formatHours(oreLavorate)}</p>
+                        ${timbratura.ora_uscita ? `<p class="text-sm text-indigo-700 mt-2">Di cui notturno (22–06): ${window.AttendanceUtils.nightLabel([timbratura])}</p>` : ''}
+                        ${live.needsReview
+                            ? '<p class="text-xs text-amber-800 mt-1">Uscita non registrata. Il tempo trascorso non conferma le ore lavorate; nessun turno è stato chiuso automaticamente.</p>'
+                            : !timbratura.ora_uscita ? '<p class="text-xs text-purple-600 mt-1">Turno aperto, ore non ancora definitive.</p>' : ''}
                     </div>
                     
                     <!-- GPS -->
@@ -1313,8 +1375,8 @@
                             <div class="text-sm text-gray-600 mt-1">
                                 ${tipoEmoji[t.tipo] || '💼'} ${t.tipo.charAt(0).toUpperCase() + t.tipo.slice(1)} - ${new Date(t.data).toLocaleDateString('it-IT')}
                             </div>
-                            ${t.ora_ingresso ? `<div class="text-sm text-gray-600">Ingresso: ${t.ora_ingresso}</div>` : ''}
-                            ${t.ora_uscita ? `<div class="text-sm text-gray-600">Uscita: ${t.ora_uscita}</div>` : ''}
+                            ${t.ora_ingresso ? `<div class="text-sm text-gray-600">Ingresso: ${window.AttendanceUtils.hm(t.ora_ingresso)}</div>` : ''}
+                            ${t.ora_uscita ? `<div class="text-sm text-gray-600">Uscita: ${window.AttendanceUtils.hm(t.ora_uscita)}</div>` : ''}
                             ${t.note ? `<div class="text-sm text-gray-700 mt-2 italic">"${t.note}"</div>` : ''}
                         </div>
                         <div class="flex gap-2 ml-4">
@@ -1385,6 +1447,22 @@
         }
 
         // Carica dati con filtri
+        let summaryTimbrature = [];
+
+        async function loadDailyRecords(startDate, endDate, employeeFilter = '', typeFilter = '') {
+            let query = window.supabaseClient.from('timbrature_giornaliere').select('*')
+                .order('giorno', { ascending: true });
+            if (startDate) query = query.gte('giorno', startDate);
+            if (endDate) query = query.lte('giorno', endDate);
+            if (employeeFilter) query = query.eq('user_id', employeeFilter);
+            if (typeFilter) query = query.eq('tipo', typeFilter);
+            const data = await window.AttendanceUtils.fetchAll(query);
+            return data.map(row => ({
+                ...window.AttendanceUtils.dailyRecord(row),
+                user: allEmployees.find(employee => employee.id === row.user_id)
+            }));
+        }
+
         async function loadData() {
             const employeeFilter = document.getElementById('filterEmployee').value;
             const typeFilter = document.getElementById('filterType').value;
@@ -1398,17 +1476,26 @@
 
             if (employeeFilter) query = query.eq('user_id', employeeFilter);
             if (typeFilter) query = query.eq('tipo', typeFilter);
-            if (startDate) query = query.gte('data', startDate);
+            if (startDate) query = query.or(`data.gte.${startDate},data_uscita.gte.${startDate}`);
             if (endDate) query = query.lte('data', endDate);
 
-            const { data, error } = await query;
-
-            if (error) {
+            let data;
+            try {
+                data = await window.AttendanceUtils.fetchAll(query);
+            } catch (error) {
                 console.error('Errore caricamento dati:', error);
+                showNotification('Errore caricamento timbrature: ' + error.message, 'error');
                 return;
             }
 
             allTimbrature = data;
+            try {
+                summaryTimbrature = await loadDailyRecords(startDate, endDate, employeeFilter, typeFilter);
+            } catch (error) {
+                console.error('Errore riepilogo timbrature:', error);
+                showNotification('Errore caricamento riepilogo: ' + error.message, 'error');
+                return;
+            }
             renderSummary();
             renderDetail();
         }
@@ -1417,7 +1504,7 @@
         function renderSummary() {
             const employeeStats = {};
 
-            allTimbrature.forEach(t => {
+            summaryTimbrature.forEach(t => {
                 if (t.stato !== 'approved') return;
 
                 const empId = t.user_id;
@@ -1428,29 +1515,33 @@
                         ruolo: t.user.ruolo,
                         oreOrdinarie: 0,
                         oreStraordinarie: 0,
+                        oreFestive: 0,
+                        oreNotturne: 0,
                         permessi: 0,
                         ferie: 0,
                         totale: 0
                     };
                 }
 
-                const hours = t.ore_lavorate || 0;
-                if (t.tipo === 'normale') {
-                    employeeStats[empId].oreOrdinarie += hours;
-                } else if (t.tipo === 'straordinario') {
-                    employeeStats[empId].oreStraordinarie += hours;
-                } else if (t.tipo === 'permesso') {
+                if (t.tipo === 'permesso') {
                     employeeStats[empId].permessi += 1;
                 } else if (t.tipo === 'ferie') {
                     employeeStats[empId].ferie += 1;
                 }
-                employeeStats[empId].totale += hours;
             });
 
             const tbody = document.getElementById('summaryBody');
             tbody.innerHTML = '';
 
             Object.entries(employeeStats).forEach(([empId, stats]) => {
+                const breakdown = window.AttendanceUtils.hoursBreakdown(
+                    summaryTimbrature.filter(t => t.user_id === empId && t.stato === 'approved')
+                );
+                stats.oreOrdinarie = breakdown.ordinary;
+                stats.oreStraordinarie = breakdown.overtime;
+                stats.oreFestive = breakdown.holiday;
+                stats.oreNotturne = breakdown.night;
+                stats.totale = breakdown.total;
                 const row = document.createElement('tr');
                 row.className = 'hover:bg-gray-50 cursor-pointer';
                 row.onclick = () => showEmployeeModal(empId);
@@ -1460,11 +1551,15 @@
                         <div class="text-sm font-medium text-gray-900">${stats.nome} ${stats.cognome}</div>
                         <div class="text-xs text-gray-500">${stats.ruolo}</div>
                     </td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${Math.round(stats.oreOrdinarie)}h</td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm text-orange-600 font-semibold">${Math.round(stats.oreStraordinarie)}h</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${window.AttendanceUtils.formatHours(stats.oreOrdinarie)}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-orange-600 font-semibold">${window.AttendanceUtils.formatHours(stats.oreStraordinarie)}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-rose-700 font-semibold">${window.AttendanceUtils.formatHours(stats.oreFestive)}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-indigo-700">
+                        ${nightBreakdown(summaryTimbrature.filter(t => t.user_id === empId && t.stato === 'approved'))}
+                    </td>
                     <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${stats.permessi} giorni</td>
                     <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${stats.ferie} giorni</td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm font-bold text-blue-600">${Math.round(stats.totale)}h</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm font-bold text-blue-600">${window.AttendanceUtils.formatHours(stats.totale)}</td>
                     <td class="px-6 py-4 whitespace-nowrap text-sm">
                         <button onclick="event.stopPropagation(); showEmployeeModal('${empId}')" class="text-blue-600 hover:text-blue-800 font-medium">
                             Dettaglio →
@@ -1475,7 +1570,7 @@
             });
 
             if (Object.keys(employeeStats).length === 0) {
-                tbody.innerHTML = '<tr><td colspan="7" class="px-6 py-4 text-center text-gray-500">Nessun dato disponibile con i filtri selezionati</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="9" class="px-6 py-4 text-center text-gray-500">Nessun dato disponibile con i filtri selezionati</td></tr>';
             }
         }
 
@@ -1519,17 +1614,17 @@
                     'rejected': 'Rifiutato',
                     'rifiutato': 'Rifiutato'
                 };
-
-                const hours = t.ore_lavorate ? Math.floor(t.ore_lavorate) : 0;
-                const minutes = t.ore_lavorate ? Math.round((t.ore_lavorate - hours) * 60) : 0;
+                const hasWorkInterval = t.ora_ingresso || t.ingresso_at;
+                const tipoLabel = hasWorkInterval ? 'Turno lavorato' : (t.tipo || 'Evento');
+                const tipoIcon = hasWorkInterval ? '💼' : (tipoEmoji[t.tipo] || '💼');
 
                 // Calcolo pausa pranzo
                 let pausaHtml = '<span class="text-gray-400 text-xs">--</span>';
                 if (t.pausa_inizio && t.pausa_fine) {
-                    const pausaMinutes = Math.round((new Date(`1970-01-01T${t.pausa_fine}`) - new Date(`1970-01-01T${t.pausa_inizio}`)) / 60000);
+                    const pausaMinutes = Math.round(window.AttendanceUtils.breakMilliseconds(t) / 60000);
                     pausaHtml = `
                         <div class="flex flex-col gap-1">
-                            <span class="text-xs text-gray-600">${t.pausa_inizio} - ${t.pausa_fine}</span>
+                            <span class="text-xs text-gray-600">${window.AttendanceUtils.hm(t.pausa_inizio)} - ${window.AttendanceUtils.hm(t.pausa_fine)}</span>
                             <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
                                 ☕ ${pausaMinutes} min
                             </span>
@@ -1556,11 +1651,13 @@
                         <div class="text-xs text-gray-500">${t.user.ruolo}</div>
                     </td>
                     <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${new Date(t.data).toLocaleDateString('it-IT')}</td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm">${tipoEmoji[t.tipo] || '💼'} ${t.tipo}</td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900 font-medium">${t.ora_ingresso || '--:--'}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">${tipoIcon} ${tipoLabel}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900 font-medium">${window.AttendanceUtils.hm(t.ora_ingresso) || '--:--'}</td>
                     <td class="px-6 py-4 whitespace-nowrap text-sm">${pausaHtml}</td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900 font-medium">${t.ora_uscita || '--:--'}</td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm font-semibold text-blue-600">${hours}h ${minutes}m</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900 font-medium">${window.AttendanceUtils.exitLabel(t)}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm font-semibold text-blue-600">${window.AttendanceUtils.formatHours(window.AttendanceUtils.shiftHours(t))}
+                        <div class="text-xs text-indigo-700 mt-1">Di cui notturno: ${window.AttendanceUtils.nightLabel([t])}</div>
+                    </td>
                     <td class="px-6 py-4 whitespace-nowrap">
                         <span class="px-2 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${statoColors[t.stato] || 'bg-gray-100 text-gray-600'}">${statoText[t.stato] || t.stato || 'N/D'}</span>
                     </td>
@@ -1691,6 +1788,7 @@
                         'ora_uscita': '🕑 Uscita',
                         'pausa_inizio': '☕ Inizio Pausa',
                         'pausa_fine': '☕ Fine Pausa',
+                        'pausa_minuti': '☕ Minuti Pausa',
                         'note': '📝 Note'
                     };
 
@@ -1760,30 +1858,36 @@
 
             document.getElementById('modalEmployeeName').textContent = `${employee.nome} ${employee.cognome}`;
 
-            const empTimbrature = allTimbrature.filter(t => t.user_id === empId && t.stato === 'approved');
+            const empTimbrature = summaryTimbrature.filter(t => t.user_id === empId && t.stato === 'approved');
 
             let html = '<div class="space-y-4">';
+            const days = new Map();
             empTimbrature.forEach(t => {
-                const hours = t.ore_lavorate ? Math.floor(t.ore_lavorate) : 0;
-                const minutes = t.ore_lavorate ? Math.round((t.ore_lavorate - hours) * 60) : 0;
-
+                if (!days.has(t.data)) days.set(t.data, []);
+                days.get(t.data).push(t);
+            });
+            [...days.entries()].sort(([left], [right]) => right.localeCompare(left)).forEach(([day, rows]) => {
+                const breakdown = window.AttendanceUtils.hoursBreakdown(rows);
                 html += `
-                    <div class="border rounded-lg p-4">
-                        <div class="flex justify-between items-start">
-                            <div>
-                                <div class="font-bold">${new Date(t.data).toLocaleDateString('it-IT', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })}</div>
-                                <div class="text-sm text-gray-600 mt-1">${t.tipo.charAt(0).toUpperCase() + t.tipo.slice(1)}</div>
-                            </div>
-                            <div class="text-right">
-                                <div class="font-bold text-lg text-blue-600">${hours}h ${minutes}m</div>
-                            </div>
+                    <section class="border border-gray-200 rounded-xl p-4">
+                        <div class="flex flex-wrap justify-between gap-3 items-start">
+                            <div class="font-bold">${new Date(`${day}T00:00:00`).toLocaleDateString('it-IT', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })}</div>
+                            <div class="font-bold text-lg text-blue-700">${window.AttendanceUtils.formatHours(breakdown.total)} nette</div>
                         </div>
-                        <div class="mt-3 grid grid-cols-2 gap-2 text-sm">
-                            <div><span class="text-gray-500">Ingresso:</span> <span class="font-semibold">${t.ora_ingresso || '--:--'}</span></div>
-                            <div><span class="text-gray-500">Uscita:</span> <span class="font-semibold">${t.ora_uscita || '--:--'}</span></div>
+                        <div class="grid grid-cols-2 md:grid-cols-4 gap-2 mt-3 text-sm">
+                            <div><span class="text-gray-500">Ordinarie</span><div class="font-semibold">${window.AttendanceUtils.formatHours(breakdown.ordinary)}</div></div>
+                            <div><span class="text-gray-500">Straordinarie</span><div class="font-semibold text-orange-700">${window.AttendanceUtils.formatHours(breakdown.overtime)}</div></div>
+                            <div><span class="text-gray-500">Festive</span><div class="font-semibold text-rose-700">${window.AttendanceUtils.formatHours(breakdown.holiday)}</div></div>
+                            <div><span class="text-gray-500">Notturne${breakdown.holidayNight ? ' (di cui festive)' : ''}</span><div class="font-semibold text-indigo-700">${window.AttendanceUtils.formatHours(breakdown.night)}</div></div>
                         </div>
-                        ${t.note ? `<div class="mt-2 text-sm text-gray-700 italic">"${t.note}"</div>` : ''}
-                    </div>
+                        ${breakdown.unverified ? `<p class="text-xs text-amber-700 mt-2">${breakdown.unverified} intervalli da verificare: pausa storica senza orario o turno incompleto.</p>` : ''}
+                        <div class="mt-3 border-t pt-2 space-y-1">
+                            ${rows.map(t => `<div class="flex flex-wrap justify-between gap-x-4 text-sm text-gray-600">
+                                <span>${window.AttendanceUtils.entryLabel(t)} – ${window.AttendanceUtils.exitLabel(t)} · ${t.tipo}</span>
+                                <span>${window.AttendanceUtils.formatHours(t.ore_lavorate)}</span>
+                            </div>`).join('')}
+                        </div>
+                    </section>
                 `;
             });
             html += '</div>';
@@ -1818,8 +1922,7 @@
             document.getElementById('newTimbrTipo').value = 'normale';
             document.getElementById('newTimbrIngresso').value = '';
             document.getElementById('newTimbrUscita').value = '';
-            document.getElementById('newTimbrPausaInizio').value = '';
-            document.getElementById('newTimbrPausaFine').value = '';
+            document.getElementById('newTimbrDataUscita').value = '';
             document.getElementById('newTimbrNote').value = '';
             document.getElementById('newTimbrMotivo').value = '';
             document.getElementById('newTimbrModal').classList.remove('hidden');
@@ -1940,8 +2043,6 @@
             const tipo = document.getElementById('newTimbrTipo').value;
             const ingresso = document.getElementById('newTimbrIngresso').value;
             const uscita = document.getElementById('newTimbrUscita').value;
-            const pausaInizio = document.getElementById('newTimbrPausaInizio').value;
-            const pausaFine = document.getElementById('newTimbrPausaFine').value;
             const note = document.getElementById('newTimbrNote').value;
             const motivo = document.getElementById('newTimbrMotivo').value.trim();
 
@@ -1949,37 +2050,18 @@
             if (!data) { showNotification('⚠️ Inserisci la data', 'error'); return; }
             if (!ingresso) { showNotification('⚠️ Inserisci l\'ora di ingresso', 'error'); return; }
             if (!motivo) { showNotification('⚠️ Inserisci il motivo dell\'inserimento manuale', 'error'); return; }
-            if (uscita && uscita <= ingresso) { showNotification('❌ L\'ora di uscita deve essere successiva all\'ingresso', 'error'); return; }
-            if (pausaInizio && pausaFine && pausaFine <= pausaInizio) { showNotification('❌ Fine pausa deve essere successiva all\'inizio', 'error'); return; }
-
-            let oreLavorate = 0;
-            let pausaMinutiEffettivi = 0;
-            if (ingresso && uscita) {
-                const [hi, mi] = ingresso.split(':').map(Number);
-                const [hu, mu] = uscita.split(':').map(Number);
-                oreLavorate = (hu * 60 + mu - hi * 60 - mi) / 60;
-                // calcola durata pausa per salvarla, ma NON sottrarre dalle ore lavorate
-                if (pausaInizio && pausaFine) {
-                    const [hp1, mp1] = pausaInizio.split(':').map(Number);
-                    const [hp2, mp2] = pausaFine.split(':').map(Number);
-                    pausaMinutiEffettivi = (hp2 * 60 + mp2) - (hp1 * 60 + mp1);
-                }
-                oreLavorate = Math.max(0, oreLavorate);
-            }
 
             try {
+                const interval = window.AttendanceUtils.manualInterval(
+                    data, ingresso, uscita, document.getElementById('newTimbrDataUscita').value);
                 const { error } = await window.supabaseClient
                     .from('timbrature')
                     .insert({
                         user_id: userId,
-                        data,
+                        ...interval,
                         tipo,
-                        ora_ingresso: ingresso,
-                        ora_uscita: uscita || null,
-                        pausa_inizio: pausaInizio || null,
-                        pausa_fine: pausaFine || null,
-                        pausa_minuti: (pausaInizio && pausaFine) ? pausaMinutiEffettivi : 0,
-                        ore_lavorate: oreLavorate,
+                        calcolo_versione: 2,
+                        pausa_minuti: 0,
                         note: `[INSERIMENTO MANUALE ADMIN] ${motivo}${note ? ' | ' + note : ''}`,
                         stato: 'approved',
                         approved_by: currentUser?.id || null,
@@ -2001,12 +2083,14 @@
             document.getElementById('editTimbratureId').value = timbratura.id;
             document.getElementById('editData').value = timbratura.data;
             document.getElementById('editTipo').value = timbratura.tipo;
-            document.getElementById('editIngresso').value = timbratura.ora_ingresso || '';
-            document.getElementById('editUscita').value = timbratura.ora_uscita || '';
-            document.getElementById('editPausaInizio').value = timbratura.pausa_inizio || '';
-            document.getElementById('editPausaFine').value = timbratura.pausa_fine || '';
+            document.getElementById('editIngresso').value = window.AttendanceUtils.hm(timbratura.ora_ingresso);
+            document.getElementById('editUscita').value = window.AttendanceUtils.hm(timbratura.ora_uscita);
+            document.getElementById('editDataUscita').value = timbratura.data_uscita || timbratura.data;
+            document.getElementById('editPausaInizio').value = window.AttendanceUtils.hm(timbratura.pausa_inizio);
+            document.getElementById('editPausaFine').value = window.AttendanceUtils.hm(timbratura.pausa_fine);
             document.getElementById('editNote').value = timbratura.note || '';
             document.getElementById('editMotivo').value = '';
+            document.getElementById('editPausaRimossa').value = '';
             
             document.getElementById('editModal').classList.remove('hidden');
             lucide.createIcons();
@@ -2017,31 +2101,83 @@
             document.getElementById('editModal').classList.add('hidden');
         }
 
+        function removeEditBreak() {
+            document.getElementById('editPausaInizio').value = '';
+            document.getElementById('editPausaFine').value = '';
+            document.getElementById('editPausaRimossa').value = 'true';
+        }
+
         // Elimina timbratura
-        async function deleteTimbratura() {
+        let pendingDeleteTimbraturaId = null;
+        let deletingTimbratura = false;
+
+        function deleteTimbratura() {
+            if (deletingTimbratura) return;
             const timbratureId = document.getElementById('editTimbratureId').value;
-            if (!timbratureId) return;
-
             const timbratura = allTimbrature.find(t => t.id === timbratureId);
-            const nomeUtente = timbratura?.user ? `${timbratura.user.nome} ${timbratura.user.cognome}` : 'utente';
-            const dataT = timbratura?.data || '';
+            if (!timbratura) {
+                showNotification('Timbratura non trovata. Aggiorna la pagina e riprova.', 'error');
+                return;
+            }
+            pendingDeleteTimbraturaId = timbratureId;
+            document.getElementById('deleteTimbraturaEmployee').textContent = timbratura.user
+                ? `${timbratura.user.nome} ${timbratura.user.cognome}` : 'Dipendente';
+            const date = new Date(`${timbratura.data}T12:00:00`).toLocaleDateString('it-IT');
+            document.getElementById('deleteTimbraturaDetails').textContent =
+                `${date} · ${window.AttendanceUtils.entryLabel(timbratura)} – ${window.AttendanceUtils.exitLabel(timbratura)}`;
+            document.getElementById('deleteTimbraturaError').classList.add('hidden');
+            document.getElementById('deleteTimbraturaModal').showModal();
+            lucide.createIcons();
+        }
 
-            if (!confirm(`Eliminare definitivamente la timbratura di ${nomeUtente} del ${dataT}?\nQuesta azione non è reversibile.`)) return;
+        function closeDeleteTimbraturaModal() {
+            if (deletingTimbratura) return;
+            document.getElementById('deleteTimbraturaModal').close();
+            pendingDeleteTimbraturaId = null;
+        }
 
+        async function confirmDeleteTimbratura() {
+            const modal = document.getElementById('deleteTimbraturaModal');
+            if (deletingTimbratura || !modal.open || !pendingDeleteTimbraturaId) return;
+            const timbratureId = pendingDeleteTimbraturaId;
+            const confirmButton = document.getElementById('deleteTimbraturaConfirm');
+            const cancelButton = document.getElementById('deleteTimbraturaCancel');
+            const errorMessage = document.getElementById('deleteTimbraturaError');
+            deletingTimbratura = true;
+            confirmButton.disabled = true;
+            cancelButton.disabled = true;
+            confirmButton.textContent = 'Eliminazione in corso...';
+            errorMessage.classList.add('hidden');
             try {
-                const { error } = await window.supabaseClient
+                const { data, error } = await window.supabaseClient
                     .from('timbrature')
                     .delete()
-                    .eq('id', timbratureId);
-
+                    .eq('id', timbratureId)
+                    .select('id');
                 if (error) throw error;
-
-                closeEditModal();
-                showNotification('✅ Timbratura eliminata', 'success');
-                await loadData();
+                if (!data?.some(row => row.id === timbratureId)) {
+                    throw new Error('Timbratura non eliminata. Verifica i permessi o aggiorna la pagina.');
+                }
             } catch (err) {
                 console.error('Errore eliminazione timbratura:', err);
-                showNotification('❌ Errore eliminazione: ' + err.message, 'error');
+                errorMessage.textContent = 'Impossibile eliminare la timbratura: ' + err.message;
+                errorMessage.classList.remove('hidden');
+                return;
+            } finally {
+                deletingTimbratura = false;
+                confirmButton.disabled = false;
+                cancelButton.disabled = false;
+                confirmButton.textContent = 'Elimina timbratura';
+            }
+            closeDeleteTimbraturaModal();
+            closeEditModal();
+            showNotification('✅ Timbratura eliminata', 'success');
+            try {
+                await loadData();
+                await loadLiveStatus();
+            } catch (err) {
+                console.error('Errore aggiornamento dopo eliminazione:', err);
+                showNotification('Timbratura eliminata, ma aggiornamento dei dati non riuscito: ' + err.message, 'error');
             }
         }
 
@@ -2065,33 +2201,12 @@
             const newNote = document.getElementById('editNote').value;
 
             // Validazione orari
-            if (newIngresso && newUscita && newUscita <= newIngresso) {
-                showNotification('❌ L\'ora di uscita deve essere successiva all\'ingresso', 'error');
+
+            if (newPausaFine && !newPausaInizio) {
+                showNotification('❌ Inserisci prima l\'inizio pausa', 'error');
                 return;
             }
 
-            if (newPausaInizio && newPausaFine && newPausaFine <= newPausaInizio) {
-                showNotification('❌ La fine pausa deve essere successiva all\'inizio', 'error');
-                return;
-            }
-
-            // Calcola ore lavorate (pausa tracciata separatamente, NON sottratta)
-            let oreLavorate = 0;
-            let newPausaMinuti = 0;
-            if (newIngresso && newUscita) {
-                const ingressoMinutes = parseInt(newIngresso.split(':')[0]) * 60 + parseInt(newIngresso.split(':')[1]);
-                const uscitaMinutes = parseInt(newUscita.split(':')[0]) * 60 + parseInt(newUscita.split(':')[1]);
-                let totalMinutes = uscitaMinutes - ingressoMinutes;
-
-                // calcola durata pausa per salvarla, ma NON sottrarre dalle ore lavorate
-                if (newPausaInizio && newPausaFine) {
-                    const pausaInizioMinutes = parseInt(newPausaInizio.split(':')[0]) * 60 + parseInt(newPausaInizio.split(':')[1]);
-                    const pausaFineMinutes = parseInt(newPausaFine.split(':')[0]) * 60 + parseInt(newPausaFine.split(':')[1]);
-                    newPausaMinuti = pausaFineMinutes - pausaInizioMinutes;
-                }
-
-                oreLavorate = totalMinutes / 60;
-            }
 
             // Recupera timbratura originale
             const originalTimbratura = allTimbrature.find(t => t.id === timbratureId);
@@ -2101,7 +2216,51 @@
             }
 
             // Prepara record modifiche
+            const sameClock = window.AttendanceUtils.sameClock;
+            const intervalChanged = newData !== originalTimbratura.data ||
+                !sameClock(newIngresso, originalTimbratura.ora_ingresso) ||
+                !sameClock(newUscita, originalTimbratura.ora_uscita) ||
+                (newUscita && (document.getElementById('editDataUscita').value || newData) !==
+                    (originalTimbratura.data_uscita || originalTimbratura.data));
+            const breakChanged = !sameClock(newPausaInizio, originalTimbratura.pausa_inizio) ||
+                !sameClock(newPausaFine, originalTimbratura.pausa_fine) ||
+                document.getElementById('editPausaRimossa').value === 'true';
+            let intervalValues = {};
+            let breakValues = {};
+            try {
+                if (intervalChanged) {
+                    intervalValues = window.AttendanceUtils.manualInterval(
+                        newData, newIngresso, newUscita, document.getElementById('editDataUscita').value);
+                }
+                if (breakChanged || intervalChanged) {
+                    const resetBreak = breakChanged || newData !== originalTimbratura.data;
+                    breakValues = window.AttendanceUtils.manualBreak({
+                        ...originalTimbratura,
+                        ...intervalValues,
+                        ...(resetBreak ? {
+                            pausa_inizio: newPausaInizio || null,
+                            pausa_fine: newPausaFine || null,
+                            pausa_inizio_at: null,
+                            pausa_fine_at: null
+                        } : {})
+                    });
+                    if (!breakChanged && !originalTimbratura.pausa_inizio && !originalTimbratura.pausa_inizio_at) {
+                        breakValues = {};
+                    }
+                }
+            } catch (err) {
+                showNotification('❌ ' + err.message, 'error');
+                return;
+            }
             const modifiche = [];
+            if (intervalChanged && newUscita) {
+                modifiche.push({
+                    timbratura_id: timbratureId, campo_modificato: 'data_uscita',
+                    valore_vecchio: originalTimbratura.data_uscita || null,
+                    valore_nuovo: intervalValues.data_uscita,
+                    motivo, modificato_da: currentUser.id
+                });
+            }
             if (originalTimbratura.data !== newData) {
                 modifiche.push({
                     timbratura_id: timbratureId,
@@ -2122,7 +2281,7 @@
                     modificato_da: currentUser.id
                 });
             }
-            if (originalTimbratura.ora_ingresso !== newIngresso) {
+            if (!sameClock(originalTimbratura.ora_ingresso, newIngresso)) {
                 modifiche.push({
                     timbratura_id: timbratureId,
                     campo_modificato: 'ora_ingresso',
@@ -2132,7 +2291,7 @@
                     modificato_da: currentUser.id
                 });
             }
-            if (originalTimbratura.ora_uscita !== newUscita) {
+            if (!sameClock(originalTimbratura.ora_uscita, newUscita)) {
                 modifiche.push({
                     timbratura_id: timbratureId,
                     campo_modificato: 'ora_uscita',
@@ -2142,7 +2301,7 @@
                     modificato_da: currentUser.id
                 });
             }
-            if ((originalTimbratura.pausa_inizio || '') !== newPausaInizio) {
+            if (!sameClock(originalTimbratura.pausa_inizio, newPausaInizio)) {
                 modifiche.push({
                     timbratura_id: timbratureId,
                     campo_modificato: 'pausa_inizio',
@@ -2152,13 +2311,23 @@
                     modificato_da: currentUser.id
                 });
             }
-            if ((originalTimbratura.pausa_fine || '') !== newPausaFine) {
+            if (!sameClock(originalTimbratura.pausa_fine, newPausaFine)) {
                 modifiche.push({
                     timbratura_id: timbratureId,
                     campo_modificato: 'pausa_fine',
                     valore_vecchio: originalTimbratura.pausa_fine || null,
                     valore_nuovo: newPausaFine || null,
                     motivo: motivo,
+                    modificato_da: currentUser.id
+                });
+            }
+            if (breakChanged && Number(originalTimbratura.pausa_minuti || 0) !== breakValues.pausa_minuti) {
+                modifiche.push({
+                    timbratura_id: timbratureId,
+                    campo_modificato: 'pausa_minuti',
+                    valore_vecchio: String(originalTimbratura.pausa_minuti || 0),
+                    valore_nuovo: String(breakValues.pausa_minuti),
+                    motivo,
                     modificato_da: currentUser.id
                 });
             }
@@ -2191,14 +2360,9 @@
                 const { error: updateError } = await window.supabaseClient
                     .from('timbrature')
                     .update({
-                        data: newData,
                         tipo: newTipo,
-                        ora_ingresso: newIngresso,
-                        ora_uscita: newUscita || null,
-                        pausa_inizio: newPausaInizio || null,
-                        pausa_fine: newPausaFine || null,
-                        pausa_minuti: (newPausaInizio && newPausaFine) ? newPausaMinuti : 0,
-                        ore_lavorate: oreLavorate,
+                        ...intervalValues,
+                        ...breakValues,
                         note: newNote || null,
                         updated_at: new Date().toISOString()
                     })
@@ -2659,11 +2823,24 @@
 
         // Esporta CSV
         function exportToCSV() {
-            let csv = 'Dipendente,Ruolo,Data,Tipo,Ingresso,Uscita,Ore Lavorate,Stato,Note\n';
+            let csv = 'Dipendente,Ruolo,Data,Tipo,Ingresso,Uscita,Ore Lavorate,Ore ordinarie giorno,Ore straordinarie giorno,Ore festive giorno,Ore notturne 22-06,Notturne festive,Stato calcolo fasce,Stato,Note\n';
+            const exportedDays = new Set();
 
-            allTimbrature.forEach(t => {
+            summaryTimbrature.filter(t => t.stato !== 'rejected' && t.stato !== 'rifiutato').forEach(t => {
                 const hours = t.ore_lavorate ? t.ore_lavorate.toFixed(2) : '0.00';
-                csv += `"${t.user.nome} ${t.user.cognome}","${t.user.ruolo}","${t.data}","${t.tipo}","${t.ora_ingresso || ''}","${t.ora_uscita || ''}","${hours}","${t.stato}","${t.note || ''}"\n`;
+                const dayKey = `${t.user_id}:${t.data}`;
+                const firstForDay = !exportedDays.has(dayKey);
+                exportedDays.add(dayKey);
+                const dayRows = firstForDay
+                    ? summaryTimbrature.filter(row => row.user_id === t.user_id && row.data === t.data &&
+                        row.stato !== 'rejected' && row.stato !== 'rifiutato')
+                    : [];
+                const breakdown = firstForDay ? window.AttendanceUtils.hoursBreakdown(dayRows) : null;
+                const dayValue = value => breakdown ? Number(value).toFixed(4) : '';
+                const hasWorkInterval = t.ora_ingresso || t.ingresso_at;
+                const isWeekend = [0, 6].includes(new Date(`${t.data}T12:00:00Z`).getUTCDay());
+                const eventType = hasWorkInterval ? (isWeekend ? 'Festivo' : 'Lavorata') : t.tipo;
+                csv += `"${t.user.nome} ${t.user.cognome}","${t.user.ruolo}","${t.data}","${eventType}","${window.AttendanceUtils.entryLabel(t)}","${window.AttendanceUtils.exitLabel(t)}","${hours}","${dayValue(breakdown?.ordinary)}","${dayValue(breakdown?.overtime)}","${dayValue(breakdown?.holiday)}","${dayValue(breakdown?.night)}","${dayValue(breakdown?.holidayNight)}","${breakdown?.unverified ? 'Da verificare' : 'Calcolato'}","${t.stato}","${(t.note || '').replace(/"/g, '""')}"\n`;
             });
 
             const blob = new Blob([csv], { type: 'text/csv' });
@@ -2674,7 +2851,7 @@
             a.click();
             window.URL.revokeObjectURL(url);
 
-            showNotification('✅ Export CSV completato!', 'success');
+            showNotification('✅ Export CSV completato (timbrature rifiutate escluse)', 'success');
         }
 
         // Mostra modal di conferma/informazione
@@ -2791,9 +2968,7 @@
                 endDate = `${y}-${String(m).padStart(2,'0')}-${last}`;
             } else if (tipo === 'settimanale') {
                 startDate = document.getElementById('resocontoSettimStart').value;
-                const d = new Date(startDate + 'T00:00:00');
-                d.setDate(d.getDate() + 6);
-                endDate = d.toISOString().split('T')[0];
+                endDate = window.AttendanceUtils.addDays(startDate, 6);
             } else {
                 startDate = endDate = document.getElementById('resocontoGiorno').value;
             }
@@ -2801,17 +2976,13 @@
             const area = document.getElementById('resocontoPreviewArea');
             area.innerHTML = `<div class="flex items-center justify-center h-32 text-teal-600 gap-3"><svg class="animate-spin w-8 h-8" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/></svg><span class="text-lg font-semibold">Caricamento dati...</span></div>`;
 
-            let query = window.supabaseClient
-                .from('timbrature')
-                .select('*, user:users!user_id(nome, cognome, ruolo)')
-                .gte('data', startDate)
-                .lte('data', endDate)
-                .order('data', { ascending: true });
-
-            if (empId) query = query.eq('user_id', empId);
-
-            const { data, error } = await query;
-            if (error) { showNotification('❌ Errore caricamento dati', 'error'); return; }
+            let data;
+            try {
+                data = await loadDailyRecords(startDate, endDate, empId);
+            } catch (error) {
+                showNotification('Errore caricamento dati: ' + error.message, 'error');
+                return;
+            }
 
             if (!data || data.length === 0) {
                 area.innerHTML = `<div class="flex flex-col items-center justify-center h-48 text-gray-400"><i data-lucide="inbox" class="w-12 h-12 mb-3 opacity-30"></i><p class="text-lg">Nessuna timbratura trovata per il periodo selezionato</p></div>`;
@@ -2832,9 +3003,17 @@
         // ── Helper ore ──────────────────────────────────────────────
         function _fmtOre(ore) {
             if (!ore) return '—';
-            const h = Math.floor(ore);
-            const m = Math.round((ore - h) * 60);
+            const minutes = Math.round(ore * 60);
+            const h = Math.floor(minutes / 60);
+            const m = minutes % 60;
             return m > 0 ? `${h}h ${m}m` : `${h}h`;
+        }
+        function nightBreakdown(rows) {
+            const hours = window.AttendanceUtils.hoursBreakdown(rows);
+            return `<div>Ore notturne 22–06: <strong>${window.AttendanceUtils.formatHours(hours.night)}</strong>
+                    ${hours.holidayNight ? `<span class="text-rose-700">· di cui festive ${window.AttendanceUtils.formatHours(hours.holidayNight)}</span>` : ''}</div>
+                <div class="text-xs mt-1">Ordinarie ${window.AttendanceUtils.formatHours(hours.ordinary)} · Straordinarie ${window.AttendanceUtils.formatHours(hours.overtime)} · Festive ${window.AttendanceUtils.formatHours(hours.holiday)}</div>
+                ${hours.unverified ? `<div class="text-xs text-amber-700 mt-1">${window.AttendanceUtils.formatHours(hours.unverifiedHours)} in ${hours.unverified} intervalli da verificare</div>` : ''}`;
         }
         function _fmtData(isoDate) {
             return new Date(isoDate + 'T00:00:00').toLocaleDateString('it-IT', { weekday:'short', day:'2-digit', month:'short', year:'numeric' });
@@ -2854,17 +3033,20 @@
                 if (t.stato !== 'approved' && t.stato !== 'approvato') return;
                 const k = t.user_id;
                 if (!emp[k]) emp[k] = { nome: `${t.user.nome} ${t.user.cognome}`, ruolo: t.user.ruolo,
-                    oreOrdinarie:0, oreStraord:0, permessi:0, ferie:0, malattia:0, trasferta:0, totaleOre:0, giorni:0, rows:[] };
-                const ore = t.ore_lavorate || 0;
-                emp[k].totaleOre += ore;
-                emp[k].giorni++;
+                    oreOrdinarie:0, oreStraord:0, oreFestive:0, permessi:0, ferie:0, malattia:0, trasferta:0, totaleOre:0, giorni:0, rows:[] };
+                emp[k].giorni = new Set([...emp[k].rows.map(row => row.data), t.data]).size;
                 emp[k].rows.push(t);
-                if (t.tipo==='normale') emp[k].oreOrdinarie += ore;
-                else if (t.tipo==='straordinario') emp[k].oreStraord += ore;
-                else if (t.tipo==='permesso') emp[k].permessi++;
+                if (t.tipo==='permesso') emp[k].permessi++;
                 else if (t.tipo==='ferie') emp[k].ferie++;
                 else if (t.tipo==='malattia') emp[k].malattia++;
                 else if (t.tipo==='trasferta') emp[k].trasferta++;
+            });
+            Object.values(emp).forEach(employee => {
+                const breakdown = window.AttendanceUtils.hoursBreakdown(employee.rows);
+                employee.oreOrdinarie = breakdown.ordinary;
+                employee.oreStraord = breakdown.overtime;
+                employee.oreFestive = breakdown.holiday;
+                employee.totaleOre = breakdown.total;
             });
 
             const list = Object.values(emp).sort((a,b) => a.nome.localeCompare(b.nome));
@@ -2897,6 +3079,7 @@
                                 <th class="px-4 py-3 text-center font-semibold">Giorni Lav.</th>
                                 <th class="px-4 py-3 text-center font-semibold">Ore Ord.</th>
                                 <th class="px-4 py-3 text-center font-semibold">Straord.</th>
+                                <th class="px-4 py-3 text-center font-semibold">Festive</th>
                                 <th class="px-4 py-3 text-center font-semibold">Ferie</th>
                                 <th class="px-4 py-3 text-center font-semibold">Permessi</th>
                                 <th class="px-4 py-3 text-center font-semibold">Malattia</th>
@@ -2906,7 +3089,7 @@
                         </thead>
                         <tbody>`;
 
-            let totGiorni=0,totOrd=0,totStr=0,totFerie=0,totPerm=0,totMal=0,totTrasf=0,totTot=0;
+            let totGiorni=0,totOrd=0,totStr=0,totFestive=0,totFerie=0,totPerm=0,totMal=0,totTrasf=0,totTot=0;
             list.forEach((e,i) => {
                 const bg = i%2===0 ? 'bg-white' : 'bg-gray-50';
                 html += `<tr class="${bg} hover:bg-teal-50 transition-colors">
@@ -2914,13 +3097,14 @@
                     <td class="px-4 py-3 text-center font-medium">${e.giorni}</td>
                     <td class="px-4 py-3 text-center text-blue-700 font-medium">${_fmtOre(e.oreOrdinarie)}</td>
                     <td class="px-4 py-3 text-center text-orange-600 font-medium">${e.oreStraord>0?_fmtOre(e.oreStraord):'—'}</td>
+                    <td class="px-4 py-3 text-center text-rose-700 font-medium">${e.oreFestive>0?_fmtOre(e.oreFestive):'—'}</td>
                     <td class="px-4 py-3 text-center">${e.ferie>0?`<span class="bg-sky-100 text-sky-700 px-2 py-0.5 rounded-full font-semibold text-xs">${e.ferie}gg</span>`:'—'}</td>
                     <td class="px-4 py-3 text-center">${e.permessi>0?`<span class="bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full font-semibold text-xs">${e.permessi}gg</span>`:'—'}</td>
                     <td class="px-4 py-3 text-center">${e.malattia>0?`<span class="bg-red-100 text-red-700 px-2 py-0.5 rounded-full font-semibold text-xs">${e.malattia}gg</span>`:'—'}</td>
                     <td class="px-4 py-3 text-center">${e.trasferta>0?`<span class="bg-yellow-100 text-yellow-700 px-2 py-0.5 rounded-full font-semibold text-xs">${e.trasferta}gg</span>`:'—'}</td>
                     <td class="px-4 py-3 text-center font-black text-teal-700 text-base bg-teal-50">${_fmtOre(e.totaleOre)}</td>
                 </tr>`;
-                totGiorni+=e.giorni; totOrd+=e.oreOrdinarie; totStr+=e.oreStraord;
+                totGiorni+=e.giorni; totOrd+=e.oreOrdinarie; totStr+=e.oreStraord; totFestive+=e.oreFestive;
                 totFerie+=e.ferie; totPerm+=e.permessi; totMal+=e.malattia; totTrasf+=e.trasferta; totTot+=e.totaleOre;
             });
 
@@ -2929,12 +3113,14 @@
                     <td class="px-4 py-3 text-center">${totGiorni}</td>
                     <td class="px-4 py-3 text-center">${_fmtOre(totOrd)}</td>
                     <td class="px-4 py-3 text-center">${totStr>0?_fmtOre(totStr):'—'}</td>
+                    <td class="px-4 py-3 text-center">${totFestive>0?_fmtOre(totFestive):'—'}</td>
                     <td class="px-4 py-3 text-center">${totFerie>0?totFerie+'gg':'—'}</td>
                     <td class="px-4 py-3 text-center">${totPerm>0?totPerm+'gg':'—'}</td>
                     <td class="px-4 py-3 text-center">${totMal>0?totMal+'gg':'—'}</td>
                     <td class="px-4 py-3 text-center">${totTrasf>0?totTrasf+'gg':'—'}</td>
                     <td class="px-4 py-3 text-center text-xl bg-gray-900">${_fmtOre(totTot)}</td>
-                </tr></tbody></table></div>`;
+                </tr></tbody></table></div>
+                <div class="text-sm text-indigo-700 mb-6">${nightBreakdown(data.filter(t => t.stato === 'approved' || t.stato === 'approvato'))}</div>`;
 
             list.forEach(e => {
                 html += `<div style="break-before: page; page-break-before: always; padding-top: 4px;">
@@ -2945,13 +3131,15 @@
                 <div class="border border-gray-200 rounded-xl overflow-hidden shadow-sm">
                     <div class="bg-gradient-to-r from-indigo-600 to-purple-600 text-white px-5 py-3 flex justify-between items-center">
                         <div class="font-bold text-lg">${e.nome}</div>
-                        <div class="text-indigo-200 text-sm">${e.ruolo} &nbsp;·&nbsp; ${e.giorni} giorni &nbsp;·&nbsp; ${_fmtOre(e.totaleOre)} totali</div>
+                        <div class="text-indigo-200 text-sm">${e.ruolo} &nbsp;·&nbsp; ${e.giorni} giorni &nbsp;·&nbsp; ${_fmtOre(e.totaleOre)} totali
+                            ${nightBreakdown(e.rows)}
+                        </div>
                     </div>
                     <table class="w-full text-sm">
                         <thead class="bg-gray-50 text-gray-500">
                             <tr>
                                 <th class="px-4 py-2 text-left font-semibold">Data</th>
-                                <th class="px-4 py-2 text-center font-semibold">Tipo</th>
+                                <th class="px-4 py-2 text-center font-semibold">Giornata</th>
                                 <th class="px-4 py-2 text-center font-semibold">Ingresso</th>
                                 <th class="px-4 py-2 text-center font-semibold">Uscita</th>
                                 <th class="px-4 py-2 text-center font-semibold">Pausa</th>
@@ -2961,21 +3149,27 @@
                         </thead><tbody>`;
                 e.rows.sort((a,b) => a.data.localeCompare(b.data)).forEach((t,i) => {
                     const bg = i%2===0 ? 'bg-white' : 'bg-gray-50';
+                    const isWeekend = [0, 6].includes(new Date(`${t.data}T12:00:00Z`).getUTCDay());
+                    const dayType = t.ora_ingresso || t.ingresso_at
+                        ? (isWeekend ? 'Festivo' : 'Lavorata')
+                        : (_tipoLabel[t.tipo] || t.tipo);
                     const statoEl = (t.stato==='approved'||t.stato==='approvato')
                         ? '<span class="bg-green-100 text-green-700 px-2 py-0.5 rounded-full text-xs font-bold">✓ Approv.</span>'
                         : '<span class="bg-yellow-100 text-yellow-700 px-2 py-0.5 rounded-full text-xs font-bold">In att.</span>';
                     let pausa = '—';
                     if (t.pausa_inizio && t.pausa_fine) {
-                        const pm = Math.round((new Date('1970-01-01T'+t.pausa_fine) - new Date('1970-01-01T'+t.pausa_inizio))/60000);
+                        const pm = Math.round(window.AttendanceUtils.breakMilliseconds(t) / 60000);
                         pausa = `${pm}m`;
                     }
                     html += `<tr class="${bg}">
                         <td class="px-4 py-2 font-medium">${_fmtData(t.data)}</td>
-                        <td class="px-4 py-2 text-center">${_tipoEmoji[t.tipo]||''} ${_tipoLabel[t.tipo]||t.tipo}</td>
-                        <td class="px-4 py-2 text-center font-mono">${t.ora_ingresso||'—'}</td>
-                        <td class="px-4 py-2 text-center font-mono">${t.ora_uscita||'—'}</td>
+                        <td class="px-4 py-2 text-center">${isWeekend && (t.ora_ingresso || t.ingresso_at) ? '🎉' : (_tipoEmoji[t.tipo] || '')} ${dayType}</td>
+                        <td class="px-4 py-2 text-center font-mono">${window.AttendanceUtils.entryLabel(t)}</td>
+                        <td class="px-4 py-2 text-center font-mono">${window.AttendanceUtils.exitLabel(t)}</td>
                         <td class="px-4 py-2 text-center text-xs text-gray-500">${pausa}</td>
-                        <td class="px-4 py-2 text-center font-bold text-blue-700">${_fmtOre(t.ore_lavorate)}</td>
+                        <td class="px-4 py-2 text-center font-bold text-blue-700">${_fmtOre(t.ore_lavorate)}
+                            <div class="text-xs text-indigo-700">Notturno: ${window.AttendanceUtils.nightLabel([t])}</div>
+                        </td>
                         <td class="px-4 py-2 text-center">${statoEl}</td>
                     </tr>`;
                 });
@@ -2983,14 +3177,11 @@
                 // ── Calcola totali per il footer ──
                 const totPausaMin = e.rows.reduce((s,t) => {
                     if (t.pausa_inizio && t.pausa_fine)
-                        s += Math.round((new Date('1970-01-01T'+t.pausa_fine) - new Date('1970-01-01T'+t.pausa_inizio))/60000);
+                        s += Math.round(window.AttendanceUtils.breakMilliseconds(t) / 60000);
                     return s;
                 }, 0);
                 const totOreLavorate = e.totaleOre;
-                const totStraord = e.rows.reduce((s,t) => {
-                    const ore = t.ore_lavorate || 0;
-                    return s + (ore > 8 ? ore - 8 : 0);
-                }, 0);
+                const totStraord = e.oreStraord;
                 const totPausaH = totPausaMin >= 60 ? `${Math.floor(totPausaMin/60)}h ${totPausaMin%60>0?totPausaMin%60+'m':''}`.trim() : `${totPausaMin}m`;
 
                 html += `</tbody>
@@ -3023,9 +3214,7 @@
             // Calcola i 7 giorni della settimana
             const days = [];
             for (let i=0; i<7; i++) {
-                const d = new Date(startDate + 'T00:00:00');
-                d.setDate(d.getDate() + i);
-                days.push(d.toISOString().split('T')[0]);
+                days.push(window.AttendanceUtils.addDays(startDate, i));
             }
             const dayLabels = days.map(d => {
                 const dt = new Date(d + 'T00:00:00');
@@ -3082,18 +3271,25 @@
                         html += `<td class="px-3 py-3 text-center text-gray-300 ${bg2}">—</td>`;
                     } else {
                         const ore = timbr.reduce((s,t)=>s+(t.ore_lavorate||0),0);
+                        const dayBreakdown = window.AttendanceUtils.hoursBreakdown(timbr);
                         rowTotal += ore;
                         totByDay[di] += ore;
                         const allApproved = timbr.every(t=>t.stato==='approved'||t.stato==='approvato');
-                        const types = [...new Set(timbr.map(t=>_tipoEmoji[t.tipo]))].join('');
+                        const dayCategory = dayBreakdown.holiday
+                            ? `Festivo ${_fmtOre(dayBreakdown.holiday)}`
+                            : `Ordinarie ${_fmtOre(dayBreakdown.ordinary)} · Straordinarie ${_fmtOre(dayBreakdown.overtime)}`;
                         html += `<td class="px-3 py-3 text-center ${bg2}">
                             <div class="font-bold ${allApproved?'text-teal-700':'text-yellow-600'}">${_fmtOre(ore)}</div>
-                            <div class="text-xs text-gray-400">${types} ${t&&t.ora_ingresso?timbr[0].ora_ingresso+'-'+(timbr[0].ora_uscita||'?'):''}</div>
+                            <div class="text-xs text-gray-600">${dayCategory}</div>
+                            <div class="text-xs text-gray-400">${timbr.filter(t => t.ora_ingresso).map(t => window.AttendanceUtils.entryLabel(t) + ' - ' + window.AttendanceUtils.exitLabel(t)).join('<br>')}</div>
+                            <div class="text-xs text-indigo-700">Di cui notturne: ${_fmtOre(dayBreakdown.night)}</div>
                         </td>`;
                     }
                 });
                 grandTotal += rowTotal;
-                html += `<td class="px-4 py-3 text-center font-black text-indigo-700 bg-indigo-50 text-base">${_fmtOre(rowTotal)}</td></tr>`;
+                html += `<td class="px-4 py-3 text-center font-black text-indigo-700 bg-indigo-50 text-base">${_fmtOre(rowTotal)}
+                    <div class="text-xs font-normal">${nightBreakdown(Object.values(e.days).flat())}</div>
+                </td></tr>`;
             });
 
             // Riga totali
@@ -3103,7 +3299,7 @@
                 html += `<td class="px-3 py-3 text-center">${ore>0?_fmtOre(ore):'—'}</td>`;
             });
             html += `<td class="px-4 py-3 text-center text-xl bg-gray-900">${_fmtOre(grandTotal)}</td></tr>`;
-            html += `</tbody></table></div></div>`;
+            html += `</tbody></table></div><div class="text-sm text-indigo-700 mt-4">${nightBreakdown(data)}</div></div>`;
             return html;
         }
 
@@ -3134,6 +3330,7 @@
                     <div class="bg-gradient-to-br from-teal-50 to-teal-100 border border-teal-200 rounded-xl p-4 text-center">
                         <div class="text-3xl font-black text-teal-700">${_fmtOre(sorted.reduce((s,t)=>s+(t.ore_lavorate||0),0))}</div>
                         <div class="text-xs text-teal-500 font-semibold mt-1 uppercase">Ore Totali</div>
+                        <div class="text-xs text-indigo-700 mt-2">${nightBreakdown(sorted)}</div>
                     </div>
                     <div class="bg-gradient-to-br from-green-50 to-green-100 border border-green-200 rounded-xl p-4 text-center">
                         <div class="text-3xl font-black text-green-700">${sorted.filter(t=>t.stato==='approved'||t.stato==='approvato').length}</div>
@@ -3150,7 +3347,7 @@
                     <thead>
                         <tr class="bg-gradient-to-r from-rose-600 to-pink-600 text-white">
                             <th class="px-4 py-3 text-left font-semibold">Dipendente</th>
-                            <th class="px-4 py-3 text-center font-semibold">Tipo</th>
+                            <th class="px-4 py-3 text-center font-semibold">Giornata</th>
                             <th class="px-4 py-3 text-center font-semibold">Ingresso</th>
                             <th class="px-4 py-3 text-center font-semibold">Inizio Pausa</th>
                             <th class="px-4 py-3 text-center font-semibold">Fine Pausa</th>
@@ -3163,6 +3360,10 @@
 
             sorted.forEach((t,i) => {
                 const bg = i%2===0?'bg-white':'bg-gray-50';
+                const isWeekend = [0, 6].includes(new Date(`${date}T12:00:00Z`).getUTCDay());
+                const dayType = t.ora_ingresso || t.ingresso_at
+                    ? (isWeekend ? 'Festivo' : 'Lavorata')
+                    : (_tipoLabel[t.tipo] || t.tipo);
                 const statoEl = (t.stato==='approved'||t.stato==='approvato')
                     ? '<span class="bg-green-100 text-green-700 px-2 py-0.5 rounded-full text-xs font-bold">✓ Approvato</span>'
                     : (t.stato==='pending'||t.stato==='in_attesa')
@@ -3171,12 +3372,14 @@
                 totOre += t.ore_lavorate||0;
                 html += `<tr class="${bg} hover:bg-rose-50 transition-colors">
                     <td class="px-4 py-3"><div class="font-bold">${t.user.nome} ${t.user.cognome}</div><div class="text-xs text-gray-400">${t.user.ruolo}</div></td>
-                    <td class="px-4 py-3 text-center">${_tipoEmoji[t.tipo]||''} ${_tipoLabel[t.tipo]||t.tipo}</td>
-                    <td class="px-4 py-3 text-center font-mono font-semibold text-green-700">${t.ora_ingresso||'—'}</td>
-                    <td class="px-4 py-3 text-center font-mono text-gray-500 text-xs">${t.pausa_inizio||'—'}</td>
-                    <td class="px-4 py-3 text-center font-mono text-gray-500 text-xs">${t.pausa_fine||'—'}</td>
-                    <td class="px-4 py-3 text-center font-mono font-semibold text-red-600">${t.ora_uscita||'—'}</td>
-                    <td class="px-4 py-3 text-center font-black text-rose-700 text-base bg-rose-50">${_fmtOre(t.ore_lavorate)}</td>
+                    <td class="px-4 py-3 text-center">${isWeekend && (t.ora_ingresso || t.ingresso_at) ? '🎉' : (_tipoEmoji[t.tipo] || '')} ${dayType}</td>
+                    <td class="px-4 py-3 text-center font-mono font-semibold text-green-700">${window.AttendanceUtils.entryLabel(t)}</td>
+                    <td class="px-4 py-3 text-center font-mono text-gray-500 text-xs">${window.AttendanceUtils.hm(t.pausa_inizio)||'—'}</td>
+                    <td class="px-4 py-3 text-center font-mono text-gray-500 text-xs">${window.AttendanceUtils.hm(t.pausa_fine)||'—'}</td>
+                    <td class="px-4 py-3 text-center font-mono font-semibold text-red-600">${window.AttendanceUtils.exitLabel(t)}</td>
+                    <td class="px-4 py-3 text-center font-black text-rose-700 text-base bg-rose-50">${_fmtOre(t.ore_lavorate)}
+                        <div class="text-xs text-indigo-700 font-normal">Di cui notturno: ${window.AttendanceUtils.nightLabel([t])}</div>
+                    </td>
                     <td class="px-4 py-3 text-center">${statoEl}</td>
                 </tr>`;
             });

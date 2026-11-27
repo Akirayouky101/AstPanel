@@ -36,7 +36,12 @@ class PDFEmailService {
             }
 
             // Genera HTML per PDF
-            const htmlContent = this.generateHTMLReport(reportData, anno, mese);
+            const start = `${anno}-${String(mese).padStart(2, '0')}-01`;
+            const end = window.AttendanceUtils.addDays(
+                mese === 12 ? `${anno + 1}-01-01` : `${anno}-${String(mese + 1).padStart(2, '0')}-01`, -1);
+            const dailyRows = await window.AttendanceUtils.fetchAll(this.supabase.from('timbrature_giornaliere')
+                .select('*').gte('giorno', start).lte('giorno', end).eq('stato', 'approved'));
+            const htmlContent = this.generateHTMLReport(reportData, anno, mese, dailyRows.map(window.AttendanceUtils.dailyRecord));
 
             // Converti HTML in PDF usando libreria jsPDF
             const pdf = await this.convertHTMLToPDF(htmlContent, anno, mese);
@@ -53,7 +58,7 @@ class PDFEmailService {
     /**
      * Genera HTML formattato per il report
      */
-    generateHTMLReport(data, anno, mese) {
+    generateHTMLReport(data, anno, mese, nightRows = []) {
         const nomiMesi = [
             'Gennaio', 'Febbraio', 'Marzo', 'Aprile', 'Maggio', 'Giugno',
             'Luglio', 'Agosto', 'Settembre', 'Ottobre', 'Novembre', 'Dicembre'
@@ -211,6 +216,29 @@ class PDFEmailService {
         </tbody>
     </table>
 
+    <h2>Ripartizione ore lavorate</h2>
+    <p>Nei feriali, le ore nette tra le 06:00 e le 22:00 sono ordinarie fino a 8 ore al giorno; l'eccedenza è straordinaria.
+    Sabato e domenica sono festivi. Le ore notturne 22:00–06:00 sono separate nei feriali; quelle notturne festive sono già comprese nelle ore festive.
+    Nessuna maggiorazione economica applicata. Le pause storiche senza orari e i turni aperti sono da verificare.</p>
+    <table>
+        <thead><tr><th>Dipendente</th><th>Ordinarie 06–22</th><th>Straordinarie</th><th>Festive</th><th>Ore notturne 22–06</th><th>Notturne festive</th></tr></thead>
+        <tbody>
+        ${Object.values(nightRows.reduce((groups, row) => {
+            if (!row.user || ['Titolare', 'Amministratore'].includes(row.user.ruolo)) return groups;
+            (groups[row.user_id] ||= []).push(row);
+            return groups;
+        }, {})).map(rows => {
+            const hours = window.AttendanceUtils.hoursBreakdown(rows);
+            const user = rows[0].user;
+            return `<tr><td>${user.cognome} ${user.nome}</td>
+                <td>${window.AttendanceUtils.formatHours(hours.ordinary)}</td>
+                <td>${window.AttendanceUtils.formatHours(hours.overtime)}</td>
+                <td>${window.AttendanceUtils.formatHours(hours.holiday)}</td>
+                <td>${window.AttendanceUtils.formatHours(hours.night)}${hours.unverified ? ` · ${hours.unverified} da verificare` : ''}</td>
+                <td>${window.AttendanceUtils.formatHours(hours.holidayNight)}</td></tr>`;
+        }).join('')}
+        </tbody>
+    </table>
     <div class="footer">
         <p>Report generato automaticamente da AST Panel</p>
         <p>Questo documento è confidenziale e destinato esclusivamente all'uso del commercialista</p>

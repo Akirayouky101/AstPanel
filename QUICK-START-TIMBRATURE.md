@@ -1,5 +1,132 @@
 # 🚀 Quick Start - Sistema Timbrature Ottimizzato
 
+## Timbrature a intervalli (web, Android e iOS)
+
+Il nuovo funzionamento non limita piu le timbrature a una per giorno:
+
+- Ogni ingresso apre un intervallo; l'uscita lo chiude, anche nei giorni successivi.
+- Dopo ogni uscita si puo registrare un altro ingresso, nello stesso giorno.
+- La pausa si registra con **Inizio pausa e Fine pausa sullo stesso turno**, senza una seconda entrata.
+  Una sola pausa per turno, agli orari scelti dal dipendente. Nessuna durata fissa viene sottratta.
+  Prima dell'uscita e necessario terminare la pausa. La pausa non e un permesso.
+- Esempi: 20:00-02:00 senza pausa = **6 ore**; 08:00-17:00 con pausa 12:00-12:30 = **8 ore e 30 minuti**.
+- Un solo intervallo aperto per persona, protetto anche da accessi contemporanei.
+- Date e orari di riferimento: **Europe/Rome**; la durata usa gli istanti reali, incluso il cambio dell'ora.
+- Sul web gli orari delle timbrature e delle pause sono mostrati in formato **HH:MM**, senza secondi o frazioni, anche nei CSV e nei moduli di modifica. I timestamp salvati e i calcoli mantengono la precisione originale.
+- I riepiloghi e i CSV conteggiano le ore nel giorno effettivo: 20:00-02:00 a fine mese = 4 ore nel mese di ingresso e 2 nel successivo.
+- La ripartizione delle ore è calcolata automaticamente per dipendente e giorno: nei feriali, le ore nette tra le 06:00 e le 22:00 sono ordinarie fino a 8 ore; l'eccedenza è straordinaria. Il calcolo somma tutte le timbrature della giornata, quindi un turno 17:00-18:30 resta ordinario se non si supera il limite.
+- Il sabato e la domenica sono conteggiati a parte come ore festive, senza mescolarli alle ordinarie o alle straordinarie feriali.
+- La pausa effettivamente timbrata viene sottratta prima della ripartizione delle ore.
+- Dopo 20 ore aperte viene mostrato un avviso, senza chiudere automaticamente il turno.
+- Lo stato live amministrativo mostra il turno aperto piu recente, segnala quante aperture
+  sono presenti e distingue i turni oltre 20 ore come "da verificare", senza dichiarare
+  automaticamente la presenza attuale o mostrare migliaia di ore come lavoro in corso.
+- Nell'inserimento e nella modifica manuale web, un'uscita con ora precedente all'ingresso
+  passa automaticamente al giorno dopo se la data uscita e vuota o uguale a quella di ingresso.
+  Esempio: ingresso 20:00, uscita 01:00 = 5 ore. Per turni piu lunghi indicare la data effettiva;
+  una data uscita precedente all'ingresso o un intervallo nullo vengono rifiutati.
+- In **Gestione Orari > Modifica** si possono correggere inizio e fine pausa anche sui
+  turni nuovi. **Rimuovi pausa** elimina orari, timestamp e minuti della pausa, anche
+  se era rimasta aperta o aveva solo una durata salvata. Salvare con un motivo obbligatorio:
+  le ore vengono ricalcolate dal database senza sottrarre la pausa rimossa.
+  Su un turno chiuso una pausa presente deve avere sia inizio sia fine.
+- L'eliminazione richiede una conferma dedicata con dipendente, data e orari salvati.
+  Annulla o Esc torna alla modifica; durante l'eliminazione i pulsanti sono bloccati.
+  Un errore resta visibile nella conferma e non viene mostrato come eliminazione riuscita.
+- Lo stato live amministrativo e la timbratura ufficio leggono le assenze attive da
+  `giorni_bloccati`, con gli stessi tipi e destinatari di Android: Mutua/Malattia,
+  Ferie, Permesso, Aspettativa e Maternita. Lo stato del calendario ha precedenza,
+  senza creare timbrature o modificare quelle esistenti. Eventuali turni aperti sono
+  segnalati come da verificare; in ufficio si possono ancora terminare pausa e turno.
+  Durante un'assenza non si apre un nuovo turno. Gli errori di lettura non vengono
+  presentati come assenza di eventi. La pagina ufficio aggiorna lo stato ogni minuto
+  e al ritorno sulla scheda; ricontrolla il calendario anche prima dell'ingresso.
+- La pagina ufficio dispone di una barra superiore con accesso alle notifiche,
+  azioni di timbratura e storico separati, affiancati su desktop e impilati su mobile.
+- Il web ripartisce le ore per data effettiva: 06:00-22:00 è fascia diurna feriale
+  (prime 8 ore ordinarie, poi straordinario); 22:00-06:00 è notturno. Un turno
+  notturno viene diviso a mezzanotte: per esempio, domenica 22:00-00:00 è notturno
+  festivo e lunedì 00:00-06:00 è notturno del lunedì. Sabato e domenica sono esposti
+  separatamente come festivi; il notturno festivo è un dettaglio incluso nelle ore
+  festive, non si somma una seconda volta. La pausa effettiva viene sottratta, anche
+  quando attraversa una fascia o la mezzanotte.
+- Le fasce sono calcolate dagli orari, non dal tipo selezionato sulla timbratura.
+  I riepiloghi personale e amministrativo mostrano ore ordinarie, straordinarie,
+  festive e notturne; CSV, stampe e PDF riportano la ripartizione senza applicare
+  maggiorazioni economiche. I turni versione 2 rispettano giorno e mese effettivi;
+  quelli storici conservano l'attribuzione originale al giorno di ingresso.
+- Se una pausa storica ha soltanto minuti ma nessun orario, oppure il turno/la pausa
+  sono ancora aperti, le ore coinvolte risultano **da verificare**: non viene
+  inventata una distribuzione fra ore diurne e notturne.
+
+### Attivazione e compatibilita
+
+1. Fare un backup del database e applicare [add-attendance-intervals.sql](migrations/add-attendance-intervals.sql)
+   **dopo** le precedenti migrazioni timbrature/pausa/straordinario e, se presente, il sistema push unificato.
+2. Applicare quindi [add-manual-attendance-breaks.sql](migrations/add-manual-attendance-breaks.sql).
+   Registra gli istanti reali della pausa, valida le transizioni e sottrae la pausa effettiva
+   anche dai riepiloghi giornalieri, notturni e a cavallo del mese. Non cambia lo storico chiuso.
+   Controllare i turni gia aperti. La migrazione conserva anche eventuali aperture multiple
+   precedenti, senza chiuderle, rifiutarle o cancellarle. Sul web si puo selezionare il turno
+   da chiudere; un nuovo ingresso resta bloccato finche esiste un turno aperto.
+   Gli intervalli nuovi hanno anche un indice univoco a protezione delle aperture simultanee:
+   ```sql
+   SELECT user_id, array_agg(id ORDER BY data, ora_ingresso) AS turni_aperti
+   FROM public.timbrature
+   WHERE ora_ingresso IS NOT NULL AND ora_uscita IS NULL AND stato <> 'rejected'
+   GROUP BY user_id HAVING count(*) > 1;
+   ```
+3. Distribuire il web con [attendance-utils.js](attendance-utils.js), quindi pubblicare la nuova
+   app Android e infine le app iOS. Non distribuire i client nuovi prima della migrazione.
+   I client precedenti che suggeriscono uscita e nuovo ingresso per la pausa vanno aggiornati:
+   non distinguono la pausa da due turni separati. Anche la timbratura ufficio iOS usa inizio/fine pausa.
+4. Collaudare con un account di prova: turno notturno, pausa, rientro, doppio tocco/dispositivo,
+   fine mese e correzione di un'uscita dimenticata con **data uscita** esplicita.
+   Non riapplicare successivamente le vecchie migrazioni di calcolo pausa/straordinario.
+
+Le righe storiche chiuse restano `calcolo_versione = 1`: conservano ore e pause salvate,
+anche se si modifica solo una nota o l'approvazione. Le righe nuove usano la versione 2.
+Le pause gia aperte prima dell'aggiornamento possono ancora essere terminate; sui turni
+storici modificati si sottrae solo la pausa esplicita salvata, mai il default del profilo.
+Gli intervalli storici non vengono ripartiti retroattivamente su altre date.
+
+Il timer mostra il turno corrente; il totale giornaliero/mensile somma gli intervalli chiusi.
+Sul web il totale di oggi include anche la parte gia trascorsa del turno aperto.
+`timbrature_giornaliere` e una vista con `security_invoker`: riusa i permessi/RLS delle
+tabelle esistenti, senza concedere visibilita aggiuntiva. Non va usata per modificare le righe:
+le scritture continuano su `timbrature` tramite l'ID del turno originale.
+
+I promemoria locali Android e quelli push unificati non impongono piu ingressi o pause
+a orari fissi. Resta soltanto il promemoria dopo 8 ore dall'ingresso del turno aperto,
+anche oltre mezzanotte e nel fine settimana: non chiude il turno e non impone un limite.
+
+### Verifiche di sviluppo
+
+I filtri web usano un calendario intervallo unico con selezione inizio/fine e conferma
+"Applica periodo". Le scorciatoie Oggi, Questa settimana, Questo mese e Mese scorso
+mantengono i filtri dipendente/tipo; Reset filtri torna al mese corrente e azzera gli altri
+filtri. I confini del mese e della settimana usano date di calendario nel fuso Europe/Rome.
+
+```sh
+node --test tests/attendance.test.mjs tests/attendance-ios.test.mjs tests/attendance-calendar.test.mjs
+cd AndroidApp
+./gradlew :app:testDebugUnitTest \
+  --tests it.zgimpianti.dipendenti.EmployeePresentationTest \
+  --tests it.zgimpianti.dipendenti.ClockReminderScheduleTest
+```
+
+Il secondo test Node richiede Swift. I test SQL [schema](tests/attendance-schema.sql) e
+[asserzioni](tests/attendance-intervals.sql) si eseguono esclusivamente in un database
+PostgreSQL vuoto e isolato, applicando fra i due entrambe le migrazioni nell'ordine indicato;
+eseguire anche [le asserzioni pausa](tests/attendance-breaks.sql). Non usare la produzione per i test.
+Le build locali e i test sintetici non sostituiscono il collaudo con account autorizzati
+e la pubblicazione delle app firmate.
+
+---
+
+Le istruzioni seguenti documentano il setup originale di costi/interfaccia; per le regole
+di timbratura e l'ordine di migrazione fa fede la sezione precedente.
+
 ## ⚡ 3 Passi per Iniziare
 
 ### 1️⃣ Esegui Migration Database (2 minuti)
@@ -76,10 +203,13 @@ Vai su: `orari-dipendente.html`
 ```
 📊 Ore Ordinarie:      160h
 🕐 Ore Straordinarie:  12h
+🎉 Ore Festive:        0h
+🌙 Ore Notturne:       0h
 🏖️ Permessi/Ferie:     2 giorni
 📈 Totale Ore:         172h
 💰 Guadagno Mese:      €4,300.00    ← NUOVO!
 ```
+Le ore notturne festive sono già comprese nelle ore festive; non vanno sommate di nuovo.
 
 ---
 

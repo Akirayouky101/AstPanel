@@ -12,6 +12,7 @@
     <script src="./supabase-client.js"></script>
     <script src="./Admin/auth-helper.js"></script>
     <script src="./gps-map-modal.js"></script>
+    <script src="./attendance-utils.js"></script>
     <script src="./timbrature-service.js"></script>
     <style>
         /* Animazioni Custom */
@@ -96,12 +97,17 @@
             <div class="relative z-10 text-center">
                 <div class="inline-flex items-center gap-3 bg-white/20 backdrop-blur-sm rounded-full px-6 py-3 mb-6">
                     <i data-lucide="zap" class="w-5 h-5 text-yellow-300"></i>
-                    <h2 class="text-2xl font-bold text-white">Timbratura Rapida</h2>
+                    <h2 id="clockPanelTitle" class="text-2xl font-bold text-white">Timbratura Rapida</h2>
                 </div>
                 
                 <p class="text-white/90 text-lg mb-8 font-medium" id="statusText">Clicca per timbrare l'ingresso</p>
+                <p id="calendarAbsenceNotice" class="hidden text-white/90 text-base mb-6 font-semibold" role="status"></p>
+                <div id="openShiftPicker" class="hidden mb-6">
+                    <label for="openShiftSelect" class="block text-white mb-2">Sono presenti più turni aperti. Seleziona quello da visualizzare e chiudere:</label>
+                    <select id="openShiftSelect" onchange="selectOpenShift(this.value)" class="text-gray-900 rounded-lg p-3 w-full"></select>
+                </div>
                 
-                <button id="timbraBtn" 
+                <button id="timbraBtn" disabled
                     class="pulse-glow bg-white text-transparent bg-clip-text bg-gradient-to-r from-blue-600 to-purple-600 hover:from-purple-600 hover:to-pink-600 font-black text-2xl py-8 px-16 rounded-full shadow-2xl transform hover:scale-110 transition-all duration-300 flex items-center gap-4 mx-auto border-4 border-white/50"
                     style="background: white;"
                     >
@@ -175,7 +181,7 @@
                             </div>
                             <div>
                                 <h3 class="text-2xl font-black text-white drop-shadow-lg">Oggi</h3>
-                                <p class="text-white/80 text-sm font-medium">Timbrature Giornaliere</p>
+                                <p class="text-white/80 text-sm font-medium">Ore nette · pausa sottratta</p>
                             </div>
                         </div>
                     </div>
@@ -230,6 +236,7 @@
                                     <span class="text-lg font-bold">Ore Lavorate Nette</span>
                                 </div>
                                 <div class="font-black text-5xl drop-shadow-2xl" id="todayOre">0h 0m</div>
+                                <p class="text-xs text-white/80 mt-2">Fascia diurna 06:00–22:00 · notturno 22:00–06:00</p>
                             </div>
                         </div>
                     </div>
@@ -257,7 +264,7 @@
                             </div>
                             <div>
                                 <h3 class="text-2xl font-black text-white drop-shadow-lg">Mese Corrente</h3>
-                                <p class="text-white/80 text-sm font-medium">Riepilogo Mensile</p>
+                                <p class="text-white/80 text-sm font-medium">Ripartizione delle ore nette</p>
                             </div>
                         </div>
                     </div>
@@ -285,6 +292,18 @@
                             </span>
                             <span class="font-black text-xl text-orange-600" id="monthExtra">0h</span>
                         </div>
+
+                        <div class="group/item flex justify-between items-center py-3 px-4 bg-rose-50 rounded-2xl border border-rose-100">
+                            <span class="text-base text-gray-700 font-bold">Ore festive · sabato e domenica</span>
+                            <span class="font-black text-xl text-rose-700" id="monthHoliday">0h</span>
+                        </div>
+
+                        <div class="group/item flex justify-between items-center py-3 px-4 bg-indigo-50 rounded-2xl border border-indigo-100">
+                            <span class="text-base text-gray-700 font-bold">Ore notturne · 22:00–06:00</span>
+                            <span class="font-black text-xl text-indigo-700" id="monthNight">0h</span>
+                        </div>
+                        <p class="text-xs text-gray-500 px-2">Di cui notturne festive: <span id="monthHolidayNight">0h</span>, già comprese nel festivo. Valori netti con pausa sottratta.</p>
+                        <p id="monthUnverified" class="hidden text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3"></p>
                         
                         <!-- Permessi/Ferie -->
                         <div class="group/item flex justify-between items-center py-3 px-4 bg-gradient-to-r from-green-50 via-green-50/50 to-transparent rounded-2xl border-2 border-green-100 hover:border-green-300 transition-all hover:shadow-md">
@@ -328,7 +347,7 @@
                     <thead class="bg-gray-50 sticky top-0">
                         <tr>
                             <th class="px-3 md:px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Data</th>
-                            <th class="px-3 md:px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Tipo</th>
+                            <th class="px-3 md:px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Giornata</th>
                             <th class="px-3 md:px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider hidden sm:table-cell">Ingresso</th>
                             <th class="px-3 md:px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider hidden sm:table-cell">Uscita</th>
                             <th class="px-3 md:px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ore</th>
@@ -341,12 +360,14 @@
                     </tbody>
                 </table>
             </div>
+            <p class="text-xs text-gray-500 mt-3">Le righe mostrano le singole timbrature; ordinarie e straordinarie sono calcolate sommando gli intervalli della giornata. Sabato e domenica sono festivi. Le pause sono già sottratte.</p>
         </div>
     </div>
 
     <script>
         let currentUser = null;
         let todayTimbratura = null;
+        let currentCalendarAbsence = null;
         let updateInterval = null;
         let authCheckInProgress = false; // Flag anti-loop
 
@@ -383,9 +404,9 @@
                 
                 console.log('✅ [AUTH] Autenticazione completata, utente:', currentUser?.nome);
                 
-                // Mostra pausa dell'utente
-                const pausaMinuti = currentUser?.pausa_pranzo_minuti || 60;
-                document.getElementById('todayPausa').textContent = pausaMinuti === 0 ? 'Nessuna' : `${pausaMinuti} min`;
+                window.timbratureService.currentUser = currentUser;
+                document.getElementById('todayPausa').textContent = 'Non timbrata';
+                document.getElementById('todayPausaDettaglio').textContent = 'Nessuna detrazione automatica';
                 
                 console.log('⏰ [INIT] Avvio caricamento dati...');
                 updateDateTime();
@@ -393,6 +414,8 @@
                 
                 // Richiedi permessi notifiche
                 await window.timbratureService.requestNotificationPermission();
+
+                await refreshCalendarAbsence();
                 
                 console.log('� [DATA] Caricamento timbratura di oggi...');
                 await loadTodayTimbratura();
@@ -412,8 +435,20 @@
                 
                 // Auto-timbratura se arriva dalla dashboard con flag
                 await checkAutoTimbraFromDashboard();
+                setInterval(async () => {
+                    try {
+                        await refreshCalendarAbsence();
+                        const hasOpenShift = todayTimbratura?.ora_ingresso && !todayTimbratura?.ora_uscita;
+                        if (currentCalendarAbsence && !hasOpenShift) return;
+                        await loadTodayTimbratura();
+                    } catch (error) {
+                        showNotification('Errore aggiornamento turno: ' + error.message, 'error');
+                        document.getElementById('timbraBtn').disabled = true;
+                    }
+                }, 60000);
             } catch (error) {
                 console.error('❌ [ERROR] Errore durante inizializzazione:', error);
+                showNotification('Impossibile caricare le timbrature: ' + error.message, 'error');
             }
         });
 
@@ -429,14 +464,79 @@
                 
                 // Rimuovi flag per evitare loop
                 sessionStorage.removeItem('ast_auto_timbra_now');
+
+                try {
+                    await refreshCalendarAbsence();
+                    if (currentCalendarAbsence) {
+                        showNotification(`Timbratura non richiesta: ${currentCalendarAbsence.tipo} fino al ${formatCalendarDate(currentCalendarAbsence.data_fine)}.`, 'info');
+                        return;
+                    }
+                } catch (error) {
+                    console.error('Errore verifica assenza nel calendario:', error);
+                    showNotification('Impossibile verificare il calendario delle assenze: ' + error.message, 'error');
+                    return;
+                }
                 
                 // Aspetta 500ms per dare tempo al UI di renderizzare
                 await new Promise(resolve => setTimeout(resolve, 500));
                 
-                // Esegui timbratura
-                await handleTimbratura();
+                // Il collegamento rapido propone solo un ingresso, mai un'uscita automatica.
+                if (!todayTimbratura) await handleTimbratura();
                 
                 console.log('✅ [AUTO-TIMBRA] Timbratura automatica completata');
+            }
+        }
+
+        function formatCalendarDate(day) {
+            return new Intl.DateTimeFormat('it-IT', {
+                day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC'
+            }).format(new Date(`${day}T12:00:00Z`));
+        }
+
+        async function refreshCalendarAbsence() {
+            currentCalendarAbsence = await window.AttendanceUtils.getCurrentCalendarAbsence(
+                window.supabaseClient,
+                currentUser.id
+            );
+            renderCalendarAbsence();
+        }
+
+        async function loadActiveVehicleAssignments(userId) {
+            const { data, error } = await window.supabaseClient
+                .from('vehicle_assignments')
+                .select('id,data_inizio,ora_inizio,vehicle:vehicles(nome,targa)')
+                .eq('user_id', userId)
+                .eq('stato', 'attiva');
+            if (error) throw error;
+            return data || [];
+        }
+
+        function renderCalendarAbsence() {
+            const title = document.getElementById('clockPanelTitle');
+            const notice = document.getElementById('calendarAbsenceNotice');
+            const button = document.getElementById('timbraBtn');
+            const hasOpenShift = !!(todayTimbratura?.ora_ingresso && !todayTimbratura?.ora_uscita);
+
+            title.textContent = currentCalendarAbsence?.tipo || 'Timbratura Rapida';
+            notice.classList.toggle('hidden', !currentCalendarAbsence);
+            button.classList.toggle('hidden', !!currentCalendarAbsence && !hasOpenShift);
+
+            if (currentCalendarAbsence) {
+                notice.textContent = `Assenza in calendario fino al ${formatCalendarDate(currentCalendarAbsence.data_fine)}.`;
+                if (!hasOpenShift) {
+                    button.disabled = true;
+                    document.getElementById('statusText').textContent =
+                        `Non è richiesta la timbratura per ${currentCalendarAbsence.tipo.toLowerCase()}.`;
+                    document.getElementById('pausaBtns').classList.add('hidden');
+                    document.getElementById('currentSessionInfo').classList.add('hidden');
+                }
+                return;
+            }
+
+            button.classList.remove('hidden');
+            if (!todayTimbratura) {
+                button.disabled = false;
+                document.getElementById('statusText').textContent = 'Clicca per timbrare l\'ingresso';
             }
         }
 
@@ -556,6 +656,12 @@
         // Carica timbratura di oggi
         async function loadTodayTimbratura() {
             const data = await window.timbratureService.loadTodayTimbratura(currentUser.id);
+            const openShifts = window.timbratureService.openShifts || [];
+            document.getElementById('openShiftPicker').classList.toggle('hidden', openShifts.length < 2);
+            const picker = document.getElementById('openShiftSelect');
+            picker.innerHTML = openShifts.map(row =>
+                `<option value="${row.id}">${row.data} - ${window.AttendanceUtils.hm(row.ora_ingresso)}</option>`).join('');
+            picker.value = data?.id || '';
             
             if (data) {
                 todayTimbratura = data;
@@ -564,14 +670,25 @@
                 todayTimbratura = null;
                 resetTodayUI();
             }
+            renderCalendarAbsence();
+        }
+
+        function selectOpenShift(id) {
+            const selected = window.timbratureService.openShifts.find(row => row.id === id);
+            if (!selected) return;
+            todayTimbratura = selected;
+            window.timbratureService.todayTimbratura = selected;
+            updateTodayUI();
+            renderCalendarAbsence();
         }
 
         // Aggiorna UI oggi
         function updateTodayUI() {
             if (!todayTimbratura) return;
+            document.getElementById('timbraBtn').disabled = false;
 
-            document.getElementById('todayIngresso').textContent = todayTimbratura.ora_ingresso || '--:--';
-            document.getElementById('todayUscita').textContent = todayTimbratura.ora_uscita || '--:--';
+            document.getElementById('todayIngresso').textContent = window.AttendanceUtils.hm(todayTimbratura.ora_ingresso) || '--:--';
+            document.getElementById('todayUscita').textContent = window.AttendanceUtils.hm(todayTimbratura.ora_uscita) || '--:--';
 
             if (todayTimbratura.ora_ingresso && !todayTimbratura.ora_uscita) {
                 // Sessione attiva - avvia timer in tempo reale
@@ -581,12 +698,16 @@
                     btnIcon.setAttribute('data-lucide', 'log-out');
                     if (window.lucide) window.lucide.createIcons();
                 }
-                document.getElementById('statusText').textContent = 'Sessione di lavoro attiva';
+                const start = todayTimbratura.ingresso_at;
+                const stale = Date.now() - new Date(start).getTime() >= 20 * 3600000;
+                document.getElementById('statusText').textContent = stale
+                    ? 'Turno aperto da oltre 20 ore: verifica una eventuale uscita dimenticata con l’ufficio.'
+                    : `Turno attivo dal ${todayTimbratura.data}. Timbra inizio e fine pausa quando la fai.`;
                 document.getElementById('currentSessionInfo').classList.remove('hidden');
-                document.getElementById('ingressoTime').textContent = todayTimbratura.ora_ingresso;
+                document.getElementById('ingressoTime').textContent = window.AttendanceUtils.hm(todayTimbratura.ora_ingresso);
                 
                 // Mostra bottoni pausa
-                document.getElementById('pausaBtns').classList.remove('hidden');
+                document.getElementById('pausaBtns').classList.toggle('hidden', !!todayTimbratura.pausa_fine);
                 
                 // Gestisci stato pausa
                 if (todayTimbratura.pausa_inizio && !todayTimbratura.pausa_fine) {
@@ -594,7 +715,7 @@
                     document.getElementById('timbraPausaInizioBtn').classList.add('hidden');
                     document.getElementById('timbraPausaFineBtn').classList.remove('hidden');
                     document.getElementById('pausaInfo').classList.remove('hidden');
-                    document.getElementById('pausaInizioTime').textContent = todayTimbratura.pausa_inizio;
+                    document.getElementById('pausaInizioTime').textContent = window.AttendanceUtils.hm(todayTimbratura.pausa_inizio);
                 } else if (todayTimbratura.pausa_fine) {
                     // Pausa completata
                     document.getElementById('timbraPausaInizioBtn').classList.add('hidden');
@@ -610,55 +731,40 @@
                 updatePausaDisplay();
                 
                 // Avvia timer live con aggiornamento ogni secondo
-                if (window.liveTimerInterval) clearInterval(window.liveTimerInterval);
-                window.liveTimerInterval = window.timbratureService.startLiveTimer(
-                    todayTimbratura.ora_ingresso,
+                window.timbratureService.startLiveTimer(
+                    start,
                     (liveData) => {
-                        // Mostra ore LORDE nel timer live (senza pausa)
+                        // Il timer netto si ferma durante la pausa.
                         document.getElementById('oreLavorate').textContent = `${liveData.hours}:${liveData.minutes.toString().padStart(2, '0')}:${liveData.seconds.toString().padStart(2, '0')}`;
                         
-                        // Calcola ore NETTE (sottrai pausa effettiva o configurata)
-                        let pausaMinuti = todayTimbratura.pausa_minuti > 0 
-                            ? todayTimbratura.pausa_minuti  // Pausa timbrata
-                            : (currentUser?.pausa_pranzo_minuti || 60);  // Pausa configurata
-                        
-                        const pausaOre = pausaMinuti / 60;
-                        const oreNette = Math.max(0, liveData.total - pausaOre);
+                        // Il totale di oggi include solo la porzione del turno dopo mezzanotte.
+                        const dayStart = window.AttendanceUtils.instant(window.AttendanceUtils.dateKey());
+                        const effectiveStart = Math.max(new Date(start).getTime(), dayStart.getTime());
+                        const now = new Date();
+                        const pausaOggi = window.AttendanceUtils.breakMilliseconds(todayTimbratura, now, new Date(effectiveStart));
+                        const oreNette = (window.timbratureService.todayHours || 0) +
+                            Math.max(0, now.getTime() - effectiveStart - pausaOggi) / 3600000;
                         
                         // Mostra ore nette formattate
-                        const netteHours = Math.floor(oreNette);
-                        const netteMinutes = Math.round((oreNette - netteHours) * 60);
-                        document.getElementById('todayOre').textContent = `${netteHours}h ${netteMinutes}m`;
+                        document.getElementById('todayOre').textContent = window.AttendanceUtils.formatHours(oreNette);
                         
                         // Controlla alert straordinari
-                        window.timbratureService.checkOvertimeAlert(todayTimbratura.ora_ingresso);
+                        window.timbratureService.checkOvertimeAlert(start);
                     }
                 );
                 
                 lucide.createIcons();
-            } else if (todayTimbratura.ora_uscita) {
-                // Sessione completata
-                if (window.liveTimerInterval) clearInterval(window.liveTimerInterval);
-                
-                document.getElementById('timbraBtnText').textContent = 'Già timbrato';
-                document.querySelector('#timbraBtn').disabled = true;
-                document.querySelector('#timbraBtn').classList.add('opacity-50', 'cursor-not-allowed');
-                document.getElementById('statusText').textContent = 'Timbratura completata per oggi';
-                document.getElementById('currentSessionInfo').classList.add('hidden');
-                
-                const hours = Math.floor(todayTimbratura.ore_lavorate);
-                const minutes = Math.round((todayTimbratura.ore_lavorate - hours) * 60);
-                document.getElementById('todayOre').textContent = `${hours}h ${minutes}m`;
             }
         }
 
         // Reset UI oggi
         function resetTodayUI() {
-            if (window.liveTimerInterval) clearInterval(window.liveTimerInterval);
+            window.timbratureService.stopLiveTimer();
             
             document.getElementById('todayIngresso').textContent = '--:--';
             document.getElementById('todayUscita').textContent = '--:--';
-            document.getElementById('todayOre').textContent = '0h 0m';
+            document.getElementById('todayOre').textContent =
+                window.AttendanceUtils.formatHours(window.timbratureService.todayHours);
             document.getElementById('timbraBtnText').textContent = 'Timbra Ingresso';
             const btnIcon = document.querySelector('#timbraBtn i');
             if (btnIcon) {
@@ -673,33 +779,31 @@
             document.querySelector('#timbraBtn').classList.remove('opacity-50', 'cursor-not-allowed');
             
             // Reset display pausa
-            const pausaDefault = currentUser?.pausa_pranzo_minuti || 60;
-            document.getElementById('todayPausa').textContent = pausaDefault === 0 ? 'Nessuna' : `${pausaDefault} min`;
-            document.getElementById('todayPausaDettaglio').textContent = '(configurata)';
+            document.getElementById('todayPausa').textContent = 'Non timbrata';
+            document.getElementById('todayPausaDettaglio').textContent = 'Nessuna detrazione automatica';
             
             lucide.createIcons();
+            renderCalendarAbsence();
         }
 
         // Aggiorna display pausa
         function updatePausaDisplay() {
             if (!todayTimbratura) return;
             
-            const pausaDefault = currentUser?.pausa_pranzo_minuti || 60;
             
-            if (todayTimbratura.pausa_minuti > 0) {
+            if (todayTimbratura.pausa_fine || todayTimbratura.pausa_minuti > 0) {
                 // Pausa effettiva timbrata
                 document.getElementById('todayPausa').textContent = `${todayTimbratura.pausa_minuti} min`;
                 document.getElementById('todayPausaDettaglio').textContent = 
-                    `${todayTimbratura.pausa_inizio || '--'} - ${todayTimbratura.pausa_fine || '--'}`;
+                    `${window.AttendanceUtils.hm(todayTimbratura.pausa_inizio) || '--'} - ${window.AttendanceUtils.hm(todayTimbratura.pausa_fine) || '--'}`;
             } else if (todayTimbratura.pausa_inizio && !todayTimbratura.pausa_fine) {
                 // Pausa in corso
                 document.getElementById('todayPausa').textContent = 'In corso...';
                 document.getElementById('todayPausaDettaglio').textContent = 
-                    `Iniziata: ${todayTimbratura.pausa_inizio}`;
+                    `Iniziata: ${window.AttendanceUtils.hm(todayTimbratura.pausa_inizio)}`;
             } else {
-                // Usa pausa default
-                document.getElementById('todayPausa').textContent = `${pausaDefault} min`;
-                document.getElementById('todayPausaDettaglio').textContent = '(configurata)';
+                document.getElementById('todayPausa').textContent = 'Non timbrata';
+                document.getElementById('todayPausaDettaglio').textContent = 'Nessuna detrazione automatica';
             }
         }
 
@@ -714,10 +818,21 @@
             }
             
             console.log('🔘 [TIMBRATURA] Bottone trovato, disabilitazione...');
+            if (btn.disabled) return;
             btn.disabled = true;
 
             try {
                 if (!todayTimbratura || !todayTimbratura.ora_ingresso) {
+                    const absence = await window.AttendanceUtils.getCurrentCalendarAbsence(
+                        window.supabaseClient,
+                        currentUser.id
+                    );
+                    if (absence) {
+                        currentCalendarAbsence = absence;
+                        renderCalendarAbsence();
+                        showNotification(`Timbratura non richiesta: ${absence.tipo} fino al ${formatCalendarDate(absence.data_fine)}.`, 'info');
+                        return;
+                    }
                     // Timbra ingresso usando il servizio
                     console.log('➡️ [INSERT] Timbratura ingresso con servizio...');
                     const gpsData = await window.timbratureService.getGPS();
@@ -726,8 +841,7 @@
                     const data = await window.timbratureService.timbraIngresso(currentUser.id, gpsData);
                     
                     console.log('✅ [INSERT] Ingresso registrato:', data);
-                    todayTimbratura = data;
-                    updateTodayUI();
+                    await loadTodayTimbratura();
                     showNotification('✅ Ingresso registrato con successo!', 'success');
                 } else {
                     // ✅ VALIDAZIONE: Controlla se è in pausa pranzo
@@ -736,14 +850,25 @@
                         btn.disabled = false;
                         return;
                     }
+
+                    const activeVehicleAssignments = await loadActiveVehicleAssignments(currentUser.id);
+                    if (activeVehicleAssignments.length) {
+                        const vehicles = activeVehicleAssignments.map(assignment => {
+                            const vehicle = assignment.vehicle || {};
+                            return `${vehicle.nome || 'Mezzo'} (${vehicle.targa || 'targa non disponibile'})`;
+                        }).join(', ');
+                        const confirmed = window.confirm(
+                            `Ricorda di chiudere l'assegnazione prima di timbrare l'uscita.\n\nMezzo ancora in carico: ${vehicles}.\n\nVuoi timbrare comunque?`
+                        );
+                        if (!confirmed) return;
+                    }
                     
                     // Timbra uscita usando il servizio
                     console.log('➡️ [UPDATE] Timbratura uscita con servizio...');
                     const data = await window.timbratureService.timbraUscita(todayTimbratura.id);
                     
                     console.log('✅ [UPDATE] Uscita registrata:', data);
-                    todayTimbratura = data;
-                    updateTodayUI();
+                    await loadTodayTimbratura();
                     showNotification('✅ Uscita registrata con successo!', 'success');
                     await loadMonthSummary();
                     await loadMonthDetails();
@@ -761,90 +886,30 @@
 
         // Gestione Pausa Inizio
         async function handlePausaInizio() {
+            const btn = document.getElementById('timbraPausaInizioBtn');
+            btn.disabled = true;
             try {
-                // ✅ VALIDAZIONE: Controlla se ha timbrato ingresso
-                if (!todayTimbratura || !todayTimbratura.ora_ingresso) {
-                    showNotification('⚠️ Devi prima timbrare l\'ingresso!', 'error');
-                    return;
-                }
-                
-                // ✅ VALIDAZIONE: Controlla se ha già timbrato l'uscita
-                if (todayTimbratura.ora_uscita) {
-                    showNotification('⚠️ Hai già timbrato l\'uscita!', 'error');
-                    return;
-                }
-                
-                const now = new Date();
-                const pausaInizio = now.toTimeString().split(' ')[0].substring(0, 5); // HH:MM
-                
-                // Aggiorna database
-                const { data, error } = await supabaseClient
-                    .from('timbrature')
-                    .update({ 
-                        pausa_inizio: pausaInizio,
-                        updated_at: new Date().toISOString()
-                    })
-                    .eq('user_id', currentUser.id)
-                    .eq('data', new Date().toISOString().split('T')[0])
-                    .select()
-                    .single();
-                
-                if (error) throw error;
-                
-                // Aggiorna UI
-                document.getElementById('timbraPausaInizioBtn').classList.add('hidden');
-                document.getElementById('timbraPausaFineBtn').classList.remove('hidden');
-                document.getElementById('pausaInfo').classList.remove('hidden');
-                document.getElementById('pausaInizioTime').textContent = pausaInizio;
-                
-                showNotification('☕ Pausa iniziata!', 'info');
+                await window.timbratureService.timbraPausa(todayTimbratura.id);
                 await loadTodayTimbratura();
+                showNotification('Inizio pausa registrato', 'success');
             } catch (error) {
-                console.error('❌ Errore pausa inizio:', error);
-                showNotification('❌ Errore durante timbratura pausa', 'error');
+                console.error('Errore inizio pausa:', error);
+                showNotification('Errore inizio pausa: ' + error.message, 'error');
+            } finally {
+                btn.disabled = false;
             }
         }
 
         // Gestione Pausa Fine
         async function handlePausaFine() {
+            const btn = document.getElementById('timbraPausaFineBtn');
+            btn.disabled = true;
             try {
-                const now = new Date();
-                const pausaFine = now.toTimeString().split(' ')[0].substring(0, 5); // HH:MM
-                
-                // Recupera timbratura corrente per calcolare minuti pausa
-                const { data: timbratura } = await supabaseClient
-                    .from('timbrature')
-                    .select('pausa_inizio')
-                    .eq('user_id', currentUser.id)
-                    .eq('data', new Date().toISOString().split('T')[0])
-                    .single();
-                
-                if (!timbratura?.pausa_inizio) {
-                    throw new Error('Nessuna pausa in corso');
-                }
-                
-                // Calcola minuti pausa
-                const [pausaH, pausaM] = timbratura.pausa_inizio.split(':').map(Number);
-                const [fineH, fineM] = pausaFine.split(':').map(Number);
-                const pausaMinuti = (fineH * 60 + fineM) - (pausaH * 60 + pausaM);
-                
-                // Aggiorna database
-                const { data, error } = await supabaseClient
-                    .from('timbrature')
-                    .update({ 
-                        pausa_fine: pausaFine,
-                        pausa_minuti: pausaMinuti,
-                        updated_at: new Date().toISOString()
-                    })
-                    .eq('user_id', currentUser.id)
-                    .eq('data', new Date().toISOString().split('T')[0])
-                    .select()
-                    .single();
-                
-                if (error) throw error;
+                const data = await window.timbratureService.timbraPausa(todayTimbratura.id, true);
+                const pausaMinuti = data.pausa_minuti;
                 
                 // Aggiorna UI
-                document.getElementById('timbraPausaInizioBtn').classList.remove('hidden');
+                document.getElementById('timbraPausaInizioBtn').classList.add('hidden');
                 document.getElementById('timbraPausaFineBtn').classList.add('hidden');
                 document.getElementById('pausaInfo').classList.add('hidden');
                 
@@ -852,7 +917,9 @@
                 await loadTodayTimbratura();
             } catch (error) {
                 console.error('❌ Errore pausa fine:', error);
-                showNotification('❌ Errore durante timbratura pausa', 'error');
+                showNotification('❌ Errore durante timbratura pausa: ' + error.message, 'error');
+            } finally {
+                btn.disabled = false;
             }
         }
 
@@ -860,26 +927,35 @@
         async function loadMonthSummary() {
             const stats = await window.timbratureService.loadMonthlyStats(currentUser.id);
 
-            document.getElementById('monthOrdinary').textContent = `${Math.round(stats.oreOrdinarie)}h`;
-            document.getElementById('monthExtra').textContent = `${Math.round(stats.oreStraordinarie)}h`;
+            document.getElementById('monthOrdinary').textContent = window.AttendanceUtils.formatHours(stats.oreOrdinarie);
+            document.getElementById('monthExtra').textContent = window.AttendanceUtils.formatHours(stats.oreStraordinarie);
+            document.getElementById('monthHoliday').textContent = window.AttendanceUtils.formatHours(stats.oreFestive);
+            document.getElementById('monthNight').textContent = window.AttendanceUtils.formatHours(stats.oreNotturne);
+            document.getElementById('monthHolidayNight').textContent = window.AttendanceUtils.formatHours(stats.oreNotturneFestive);
             document.getElementById('monthLeave').textContent = `${stats.giorniFerie} giorni`;
-            document.getElementById('monthTotal').textContent = `${Math.round(stats.oreOrdinarie + stats.oreStraordinarie)}h`;
+            document.getElementById('monthTotal').textContent = window.AttendanceUtils.formatHours(stats.totaleOre);
+            const unverified = document.getElementById('monthUnverified');
+            unverified.classList.toggle('hidden', !stats.intervalliDaVerificare);
+            if (stats.intervalliDaVerificare) {
+                unverified.textContent = `${stats.intervalliDaVerificare} intervalli da verificare: ${window.AttendanceUtils.formatHours(stats.oreDaVerificare)} non ripartite per fascia.`;
+            }
         }
 
         // Carica dettaglio mensile
         async function loadMonthDetails() {
-            const year = new Date().getFullYear();
-            const month = (new Date().getMonth() + 1).toString().padStart(2, '0');
+            const today = window.AttendanceUtils.dateKey();
+            const year = Number(today.slice(0, 4));
+            const month = today.slice(5, 7);
             const startDate = `${year}-${month}-01`;
-            const endDate = `${year}-${month}-31`;
+            const endDate = `${year}-${month}-${new Date(year, Number(month), 0).getDate()}`;
 
             const { data, error } = await window.supabaseClient
-                .from('timbrature')
+                .from('timbrature_giornaliere')
                 .select('*')
                 .eq('user_id', currentUser.id)
-                .gte('data', startDate)
-                .lte('data', endDate)
-                .order('data', { ascending: false });
+                .gte('giorno', startDate)
+                .lte('giorno', endDate)
+                .order('giorno', { ascending: false });
 
             if (error) {
                 console.error('Errore caricamento dettaglio:', error);
@@ -894,7 +970,7 @@
                 return;
             }
 
-            data.forEach(t => {
+            data.map(window.AttendanceUtils.dailyRecord).forEach(t => {
                 const row = document.createElement('tr');
                 row.className = 'hover:bg-gray-50';
                 
@@ -921,16 +997,22 @@
 
                 const hours = t.ore_lavorate ? Math.floor(t.ore_lavorate) : 0;
                 const minutes = t.ore_lavorate ? Math.round((t.ore_lavorate - hours) * 60) : 0;
+                const isWeekend = [0, 6].includes(new Date(`${t.data}T12:00:00Z`).getUTCDay());
+                const dayType = t.ora_ingresso || t.ingresso_at
+                    ? (isWeekend ? 'Festivo' : 'Lavorata')
+                    : t.tipo;
 
                 // Check se ha GPS
                 const hasGPS = t.posizione_gps && t.posizione_gps.latitude && t.posizione_gps.longitude;
 
                 row.innerHTML = `
                     <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${new Date(t.data).toLocaleDateString('it-IT')}</td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm">${tipoEmoji[t.tipo] || '💼'} ${t.tipo}</td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${t.ora_ingresso || '--:--'}</td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${t.ora_uscita || '--:--'}</td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">${hours}h ${minutes}m</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">${tipoEmoji[t.tipo] || '💼'} ${dayType}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${window.AttendanceUtils.entryLabel(t)}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${window.AttendanceUtils.exitLabel(t)}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">${hours}h ${minutes}m
+                        <div class="text-xs text-indigo-700 mt-1">Di cui notturno (22–06): ${window.AttendanceUtils.nightLabel([t])}</div>
+                    </td>
                     <td class="px-6 py-4 whitespace-nowrap">
                         <span class="px-2 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${statoColors[t.stato]}">${statoText[t.stato]}</span>
                     </td>
