@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <link rel="stylesheet" href="/panel-layout.css">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Danni Lavorazione - AST Panel</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
+    <script src="https://cdn.jsdelivr.net/npm/flatpickr/dist/l10n/it.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="../supabase-client.js"></script>
+    <script src="auth-helper.js"></script>
+    <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+    <style>
+        .flatpickr-calendar { border: 2px solid #fde68a; border-radius: 12px; box-shadow: 0 16px 40px rgba(146, 64, 14, .15); }
+        .flatpickr-day.selected, .flatpickr-day.selected:hover { background: #b45309; border-color: #b45309; }
+    </style>
+</head>
+<body class="bg-gray-50 text-gray-800">
+    <nav class="panel-topbar" aria-label="Navigazione principale"><a href="/admin-functional.html"><span aria-hidden="true">←</span> Torna alla Dashboard</a></nav>
+    <header class="bg-amber-700 text-white shadow-lg">
+        <div class="container mx-auto px-4 py-4 flex items-center justify-between gap-4">
+            <div class="flex items-center gap-4 min-w-0">
+                <button onclick="location.href='/admin-functional.html'" class="w-10 h-10 hover:bg-amber-800 rounded-lg" title="Torna al menu" aria-label="Torna al menu"><i class="fas fa-arrow-left"></i></button>
+                <div class="min-w-0">
+                    <h1 class="text-2xl font-bold">Danni in lavorazione</h1>
+                    <p class="text-amber-100 text-sm">Componenti danneggiati, scarico e riapprovvigionamento</p>
+                </div>
+            </div>
+            <p id="userName" class="text-sm text-amber-100 whitespace-nowrap"></p>
+        </div>
+    </header>
+
+    <main class="container mx-auto px-4 py-6">
+        <section class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6" aria-label="Riepilogo danni">
+            <div class="bg-white border border-gray-200 rounded-lg p-5"><p class="text-sm text-gray-500">Eventi registrati</p><p id="statEventi" class="text-2xl font-bold mt-1">0</p></div>
+            <div class="bg-white border border-red-200 rounded-lg p-5"><p class="text-sm text-gray-500">Pezzi danneggiati</p><p id="statPezzi" class="text-2xl font-bold text-red-700 mt-1">0</p></div>
+            <div class="bg-white border border-amber-200 rounded-lg p-5"><p class="text-sm text-gray-500">Da riordinare</p><p id="statRiordinare" class="text-2xl font-bold text-amber-700 mt-1">0</p></div>
+            <div class="bg-white border border-emerald-200 rounded-lg p-5"><p class="text-sm text-gray-500">Reintegrati</p><p id="statReintegrati" class="text-2xl font-bold text-emerald-700 mt-1">0</p></div>
+        </section>
+
+        <section class="bg-white border border-gray-200 rounded-lg overflow-hidden">
+            <div class="p-4 border-b border-gray-200 flex flex-wrap items-center justify-between gap-3">
+                <button onclick="apriNuovoDanno()" class="bg-amber-700 hover:bg-amber-800 text-white px-5 py-2.5 rounded-lg font-semibold"><i class="fas fa-triangle-exclamation mr-2"></i>Registra danno</button>
+                <div class="flex flex-wrap gap-3">
+                    <select id="filtroStato" onchange="renderDanni()" class="border border-gray-300 rounded-lg px-3 py-2" aria-label="Filtra per stato">
+                        <option value="">Tutti gli stati</option><option value="da_riordinare">Da riordinare</option><option value="riordinato">Riordinato</option><option value="reintegrato">Reintegrato</option><option value="annullato">Annullato</option>
+                    </select>
+                    <input id="ricerca" type="search" oninput="renderDanni()" placeholder="Cerca lavorazione, prodotto, responsabile..." class="border border-gray-300 rounded-lg px-3 py-2 w-80 max-w-full">
+                </div>
+            </div>
+            <div class="px-4 py-3 bg-amber-50 border-b border-amber-100 text-sm text-amber-900"><i class="fas fa-warehouse mr-2"></i>La registrazione scarica immediatamente il componente dal magazzino, anche se la lavorazione è ancora aperta.</div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-sm">
+                    <thead class="bg-gray-100 text-gray-600 uppercase text-xs"><tr><th class="px-4 py-3 text-left">Data</th><th class="px-4 py-3 text-left">Lavorazione</th><th class="px-4 py-3 text-left">Componente</th><th class="px-4 py-3 text-left">Causa</th><th class="px-4 py-3 text-left">Responsabile</th><th class="px-4 py-3 text-left">Stato</th><th class="px-4 py-3 text-right">Azioni</th></tr></thead>
+                    <tbody id="danniTable" class="divide-y divide-gray-100"></tbody>
+                </table>
+            </div>
+        </section>
+    </main>
+
+    <div id="dannoModal" class="hidden fixed inset-0 z-50 bg-gray-950/65 backdrop-blur-sm p-3 sm:p-6 overflow-y-auto flex items-center justify-center" role="dialog" aria-modal="true" aria-labelledby="dannoModalTitle">
+        <div class="bg-white w-full max-w-4xl max-h-[94vh] rounded-2xl shadow-2xl overflow-hidden flex flex-col">
+            <div class="bg-amber-700 text-white px-5 sm:px-7 py-5 flex items-center justify-between gap-4 flex-shrink-0">
+                <div><h2 id="dannoModalTitle" class="text-xl sm:text-2xl font-bold">Registra componente danneggiato</h2><p class="text-sm text-amber-100">Lo scarico verrà registrato nella cronologia magazzino</p></div>
+                <button type="button" onclick="chiudiDannoModal()" class="w-10 h-10 hover:bg-white/15 rounded-full" title="Chiudi" aria-label="Chiudi"><i class="fas fa-times"></i></button>
+            </div>
+            <form id="dannoForm" onsubmit="salvaDanno(event)" class="flex flex-col min-h-0">
+                <div class="p-4 sm:p-6 bg-gray-50 space-y-5 overflow-y-auto">
+                    <section class="bg-white border border-amber-200 rounded-xl p-4 sm:p-5">
+                        <h3 class="font-bold mb-4"><i class="fas fa-helmet-safety text-amber-700 mr-2"></i>Lavorazione e componente</h3>
+                        <div class="grid md:grid-cols-2 gap-4">
+                            <label class="block"><span class="block text-sm font-semibold mb-2">Lavorazione *</span><input id="lavorazioneId" type="hidden"><button id="lavorazioneButton" type="button" onclick="apriLavorazioniModal()" class="w-full min-h-14 border-2 border-amber-100 rounded-xl px-4 py-3 bg-white text-left hover:border-amber-300"><span id="lavorazionePlaceholder" class="flex justify-between text-gray-500"><span><i class="fas fa-magnifying-glass mr-2"></i>Cerca o scansiona</span><i class="fas fa-barcode"></i></span><span id="lavorazioneSelezionata" class="hidden"></span></button></label>
+                            <label class="block"><span class="block text-sm font-semibold mb-2">Componente danneggiato *</span><input id="prodottoId" type="hidden"><button id="prodottoButton" type="button" onclick="apriProdottiModal()" class="w-full min-h-14 border-2 border-amber-100 rounded-xl px-4 py-3 bg-white text-left hover:border-amber-300"><span id="prodottoPlaceholder" class="flex justify-between text-gray-500"><span><i class="fas fa-magnifying-glass mr-2"></i>Cerca o scansiona</span><i class="fas fa-barcode"></i></span><span id="prodottoSelezionato" class="hidden"></span></button></label>
+                        </div>
+                    </section>
+                    <section class="bg-white border border-gray-200 rounded-xl p-4 sm:p-5">
+                        <h3 class="font-bold mb-4"><i class="fas fa-clipboard-list text-red-700 mr-2"></i>Dettagli del danno</h3>
+                        <div class="grid sm:grid-cols-2 gap-4">
+                            <label><span class="block text-sm font-semibold mb-2">Quantità *</span><input id="quantita" type="number" min="1" step="1" inputmode="numeric" required class="w-full border-2 border-gray-200 rounded-xl px-4 py-3"></label>
+                            <label><span class="block text-sm font-semibold mb-2">Data danno *</span><input id="dataDanno" type="date" required class="w-full border-2 border-gray-200 rounded-xl px-4 py-3"></label>
+                            <label><span class="block text-sm font-semibold mb-2">Causa *</span><select id="causa" required class="w-full border-2 border-gray-200 rounded-xl px-4 py-3 bg-white"><option value="errore_installazione">Errore di installazione</option><option value="collegamento_errato">Collegamento elettrico errato</option><option value="sovratensione">Sovratensione / tensione errata</option><option value="urto_caduta">Urto o caduta</option><option value="uso_improprio">Uso improprio</option><option value="difetto_rilevato">Difetto rilevato durante il lavoro</option><option value="altro">Altro</option></select></label>
+                            <label><span class="block text-sm font-semibold mb-2">Responsabile coinvolto</span><select id="responsabileId" class="w-full border-2 border-gray-200 rounded-xl px-4 py-3 bg-white"><option value="">Non indicato</option></select></label>
+                            <label class="sm:col-span-2"><span class="block text-sm font-semibold mb-2">Dinamica / note *</span><textarea id="dinamica" rows="3" required class="w-full border-2 border-gray-200 rounded-xl px-4 py-3 resize-none" placeholder="Descrivi cosa è accaduto e come è stato rilevato il danno"></textarea></label>
+                        </div>
+                    </section>
+                    <section id="sezioneApprovvigionamento" class="hidden bg-white border border-blue-200 rounded-xl p-4 sm:p-5">
+                        <div class="flex flex-wrap items-center justify-between gap-3 mb-4"><h3 class="font-bold"><i class="fas fa-cart-shopping text-blue-700 mr-2"></i>Approvvigionamento</h3><div class="flex gap-4"><button type="button" onclick="window.open('/gestione-ordini-interni.html','_blank')" class="text-sm font-semibold text-amber-700 hover:text-amber-900"><i class="fas fa-arrow-up-right-from-square mr-1"></i>Ordini interni</button><button type="button" onclick="window.open('/Admin/gestione-ordini-fornitori.html','_blank')" class="text-sm font-semibold text-blue-700 hover:text-blue-900"><i class="fas fa-arrow-up-right-from-square mr-1"></i>Ordini fornitori</button></div></div>
+                        <div class="grid md:grid-cols-2 gap-4">
+                            <label class="md:col-span-2"><span class="block text-sm font-semibold mb-2">Stato *</span><select id="stato" onchange="aggiornaApprovvigionamento()" class="w-full border-2 border-blue-100 rounded-xl px-4 py-3 bg-white"><option value="da_riordinare">Da riordinare</option><option value="riordinato">Riordinato</option><option value="reintegrato">Reintegrato</option><option value="annullato">Annullato e reintegra</option></select><span id="statoAiuto" class="block text-xs text-gray-500 mt-2"></span></label>
+                            <div><span class="block text-sm font-semibold mb-2">1. Ordine interno</span><input id="ordineInternoId" type="hidden"><button id="ordineInternoButton" type="button" onclick="apriOrdiniModal('interno')" class="w-full min-h-16 border-2 border-amber-100 rounded-xl px-4 py-3 bg-white text-left hover:border-amber-300"><span id="ordineInternoPlaceholder" class="flex items-center justify-between gap-3 text-gray-500"><span><i class="fas fa-magnifying-glass mr-2"></i>Cerca o scansiona ordine interno</span><i class="fas fa-barcode"></i></span><span id="ordineInternoSelezionato" class="hidden"></span></button><button id="rimuoviOrdineInternoButton" type="button" onclick="selezionaOrdine('', 'interno')" class="hidden text-xs font-semibold text-red-600 hover:text-red-800 mt-2"><i class="fas fa-xmark mr-1"></i>Rimuovi collegamento</button></div>
+                            <div><span class="block text-sm font-semibold mb-2">2. Ordine fornitore</span><input id="ordineFornitoreId" type="hidden"><button id="ordineButton" type="button" onclick="apriOrdiniModal('fornitore')" class="w-full min-h-16 border-2 border-blue-100 rounded-xl px-4 py-3 bg-white text-left hover:border-blue-300"><span id="ordinePlaceholder" class="flex items-center justify-between gap-3 text-gray-500"><span><i class="fas fa-magnifying-glass mr-2"></i>Cerca o scansiona ordine fornitore</span><i class="fas fa-barcode"></i></span><span id="ordineSelezionato" class="hidden"></span></button><button id="rimuoviOrdineButton" type="button" onclick="selezionaOrdine('', 'fornitore')" class="hidden text-xs font-semibold text-red-600 hover:text-red-800 mt-2"><i class="fas fa-xmark mr-1"></i>Rimuovi collegamento</button></div>
+                        </div>
+                        <p id="ordineInAttesa" class="hidden mt-4 p-3 rounded-lg bg-amber-100 text-amber-900 text-sm font-semibold"><i class="fas fa-clock mr-2"></i>Da completare: ordine interno collegato, in attesa del codice dell’ordine fornitore.</p>
+                        <p id="approvvigionamentoErrore" class="hidden mt-4 p-3 rounded-lg bg-red-100 text-red-800 text-sm font-semibold"></p>
+                    </section>
+                </div>
+                <div class="px-4 sm:px-7 py-4 bg-white border-t flex justify-end gap-3"><button type="button" onclick="chiudiDannoModal()" class="px-6 py-3 border-2 border-gray-200 rounded-xl font-semibold">Annulla</button><button id="salvaButton" type="submit" class="px-6 py-3 bg-amber-700 hover:bg-amber-800 text-white rounded-xl font-bold"><i class="fas fa-save mr-2"></i>Registra danno</button></div>
+            </form>
+        </div>
+    </div>
+
+    <div id="lavorazioniModal" class="hidden fixed inset-0 z-[60] bg-gray-950/70 p-3 sm:p-6 flex items-center justify-center" role="dialog" aria-modal="true" aria-labelledby="lavorazioniTitle">
+        <div class="bg-white w-full max-w-4xl max-h-[92vh] rounded-2xl overflow-hidden flex flex-col">
+            <div class="bg-amber-800 text-white px-5 py-4 flex justify-between items-center"><div><h2 id="lavorazioniTitle" class="text-xl font-bold">Seleziona lavorazione</h2><p class="text-sm text-amber-100">Titolo, codice, seriale o barcode</p></div><button onclick="chiudiLavorazioniModal()" class="w-10 h-10 hover:bg-white/15 rounded-full" title="Chiudi" aria-label="Chiudi"><i class="fas fa-times"></i></button></div>
+            <div class="p-4 border-b bg-gray-50"><div class="flex flex-col sm:flex-row gap-3"><div class="relative flex-1"><i class="fas fa-barcode absolute left-4 top-1/2 -translate-y-1/2 text-amber-700"></i><input id="ricercaLavorazione" type="search" oninput="filtraLavorazioni()" onkeydown="gestisciScannerLavorazione(event)" autocomplete="off" class="w-full border-2 border-gray-200 rounded-xl pl-11 pr-4 py-3" placeholder="Scansiona o cerca codice e titolo"></div><button id="cameraLavorazioneButton" onclick="toggleLavorazioneCamera()" type="button" class="px-5 py-3 bg-amber-700 text-white rounded-xl font-semibold"><i class="fas fa-camera mr-2"></i>Fotocamera</button></div><div id="cameraLavorazioneContainer" class="hidden mt-4 bg-black rounded-xl p-3"><div id="cameraLavorazioneReader"></div></div><p id="scannerLavorazioneFeedback" class="hidden mt-3 p-3 rounded-lg text-sm font-semibold"></p></div>
+            <div id="lavorazioniList" class="flex-1 overflow-y-auto p-4"></div>
+        </div>
+    </div>
+
+    <div id="ordiniModal" class="hidden fixed inset-0 z-[70] bg-gray-950/70 p-3 sm:p-6 flex items-center justify-center" role="dialog" aria-modal="true" aria-labelledby="ordiniTitle">
+        <div class="bg-white w-full max-w-4xl max-h-[92vh] rounded-2xl overflow-hidden flex flex-col shadow-2xl">
+            <div class="bg-blue-800 text-white px-5 py-4 flex justify-between items-center"><div><h2 id="ordiniTitle" class="text-xl font-bold">Collega ordine</h2><p id="ordiniSubtitle" class="text-sm text-blue-100">Numero, codice, seriale o barcode</p></div><button onclick="chiudiOrdiniModal()" class="w-10 h-10 hover:bg-white/15 rounded-full" title="Chiudi" aria-label="Chiudi"><i class="fas fa-times"></i></button></div>
+            <div class="p-4 border-b bg-gray-50"><div class="flex flex-col sm:flex-row gap-3"><div class="relative flex-1"><i class="fas fa-barcode absolute left-4 top-1/2 -translate-y-1/2 text-blue-700"></i><input id="ricercaOrdine" type="search" oninput="filtraOrdini()" onkeydown="gestisciScannerOrdine(event)" autocomplete="off" class="w-full border-2 border-gray-200 rounded-xl pl-11 pr-4 py-3" placeholder="Scansiona o cerca un ordine"></div><select id="filtroStatoOrdine" onchange="filtraOrdini()" class="border-2 border-gray-200 rounded-xl px-3 py-3 bg-white" aria-label="Filtra stato ordine"><option value="">Tutti gli stati</option><option value="da_ordinare">Da ordinare</option><option value="ordinato">Ordinato</option><option value="in_arrivo">In arrivo</option><option value="parzialmente_ricevuto">Parzialmente ricevuto</option><option value="ricevuto">Ricevuto</option></select><button id="cameraOrdineButton" onclick="toggleOrdineCamera()" type="button" class="px-5 py-3 bg-blue-700 text-white rounded-xl font-semibold whitespace-nowrap"><i class="fas fa-camera mr-2"></i>Fotocamera</button></div><div id="cameraOrdineContainer" class="hidden mt-4 bg-black rounded-xl p-3"><div id="cameraOrdineReader"></div></div><p id="scannerOrdineFeedback" class="hidden mt-3 p-3 rounded-lg text-sm font-semibold"></p></div>
+            <div id="ordiniList" class="flex-1 overflow-y-auto p-4"></div>
+        </div>
+    </div>
+
+    <div id="prodottiModal" class="hidden fixed inset-0 z-[60] bg-gray-950/70 p-3 sm:p-6 flex items-center justify-center" role="dialog" aria-modal="true" aria-labelledby="prodottiTitle">
+        <div class="bg-white w-full max-w-4xl max-h-[92vh] rounded-2xl overflow-hidden flex flex-col">
+            <div class="bg-gray-900 text-white px-5 py-4 flex justify-between items-center"><div><h2 id="prodottiTitle" class="text-xl font-bold">Componente di magazzino</h2><p class="text-sm text-gray-300">Barcode principale, secondario, codice o descrizione</p></div><button onclick="chiudiProdottiModal()" class="w-10 h-10 hover:bg-white/15 rounded-full" title="Chiudi" aria-label="Chiudi"><i class="fas fa-times"></i></button></div>
+            <div class="p-4 border-b bg-gray-50"><div class="flex flex-col sm:flex-row gap-3"><div class="relative flex-1"><i class="fas fa-barcode absolute left-4 top-1/2 -translate-y-1/2 text-amber-700"></i><input id="ricercaProdotto" type="search" oninput="filtraProdotti()" onkeydown="gestisciScannerInput(event)" autocomplete="off" class="w-full border-2 border-gray-200 rounded-xl pl-11 pr-4 py-3" placeholder="Scansiona o digita"></div><button id="cameraButton" onclick="toggleCamera()" type="button" class="px-5 py-3 bg-amber-700 text-white rounded-xl font-semibold"><i class="fas fa-camera mr-2"></i>Fotocamera</button></div><div id="cameraContainer" class="hidden mt-4 bg-black rounded-xl p-3"><div id="cameraReader"></div></div><p id="scannerFeedback" class="hidden mt-3 p-3 rounded-lg text-sm font-semibold"></p></div>
+            <div id="prodottiList" class="flex-1 overflow-y-auto p-4"></div>
+        </div>
+    </div>
+
+    <script>
+        let currentUser = null;
+        let danni = [], lavorazioni = [], prodotti = [], utenti = [], ordini = [], ordiniInterni = [];
+        let editingId = null, camera = null, lavorazioneCamera = null, ordineCamera = null, tipoOrdineAttivo = 'fornitore', dataPicker = null;
+        const causaLabel = { errore_installazione:'Errore di installazione', collegamento_errato:'Collegamento elettrico errato', sovratensione:'Sovratensione / tensione errata', urto_caduta:'Urto o caduta', uso_improprio:'Uso improprio', difetto_rilevato:'Difetto rilevato durante il lavoro', altro:'Altro' };
+        const statoConfig = { da_riordinare:['Da riordinare','bg-amber-100 text-amber-800'], riordinato:['Riordinato','bg-blue-100 text-blue-800'], reintegrato:['Reintegrato','bg-emerald-100 text-emerald-800'], annullato:['Annullato','bg-gray-200 text-gray-700'] };
+
+        document.addEventListener('DOMContentLoaded', async () => {
+            if (!await AuthHelper.requireLogin()) return;
+            currentUser = AuthHelper.getCurrentUser();
+            document.getElementById('userName').textContent = currentUser ? `${currentUser.nome || ''} ${currentUser.cognome || ''}`.trim() : '';
+            dataPicker = flatpickr('#dataDanno', { locale:'it', dateFormat:'Y-m-d', altInput:true, altFormat:'d/m/Y', disableMobile:true });
+            await Promise.all([caricaAnagrafiche(), caricaDanni()]);
+        });
+
+        const oggi = () => new Date().toISOString().split('T')[0];
+        const escapeHtml = value => String(value ?? '').replace(/[&<>'"]/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[char]));
+        const formatData = value => value ? new Date(`${value}T12:00:00`).toLocaleDateString('it-IT') : '-';
+
+        async function caricaAnagrafiche() {
+            const [tasksResult, productsResult, usersResult, ordersResult, internalOrdersResult] = await Promise.all([
+                supabase.from('tasks').select('id,titolo,stato,parent_task_id,seriale_lavorazione,codice_lavorazione,barcode_lavorazione,assigned_user_id,users:assigned_user_id(nome,cognome)').neq('stato','annullato').order('created_at',{ascending:false}),
+                supabase.from('components').select('id,codice,nome,descrizione,barcode,giacenza,unita_misura,component_barcodes(barcode)').order('codice'),
+                supabase.from('users').select('id,nome,cognome,ruolo').order('cognome'),
+                supabase.from('ordini_fornitore').select('id,numero,stato,fornitore_nome,data_ordine,data_consegna_prevista,totale_ordine,seriale_ordine,codice_ordine,barcode_ordine').neq('stato','annullato').order('created_at',{ascending:false}),
+                supabase.from('ordini_interni').select('id,numero,tipo,stato,fornitore_nome,data_ordine,totale,seriale_ordine,codice_ordine,barcode_ordine').neq('stato','annullato').order('created_at',{ascending:false})
+            ]);
+            for (const result of [tasksResult, productsResult, usersResult, ordersResult, internalOrdersResult]) if (result.error) return mostraErrore('Impossibile caricare le anagrafiche', result.error);
+            lavorazioni = tasksResult.data || []; prodotti = productsResult.data || []; utenti = usersResult.data || []; ordini = ordersResult.data || []; ordiniInterni = internalOrdersResult.data || [];
+            document.getElementById('responsabileId').innerHTML = '<option value="">Non indicato</option>' + utenti.map(item => `<option value="${item.id}">${escapeHtml(item.nome)} ${escapeHtml(item.cognome)} · ${escapeHtml(item.ruolo || '')}</option>`).join('');
+            renderProdotti(prodotti);
+        }
+
+        async function caricaDanni() {
+            const { data, error } = await supabase.from('danni_lavorazione').select('*,lavorazione:tasks(titolo,stato,codice_lavorazione,seriale_lavorazione),prodotto:components(nome,codice),responsabile:users!responsabile_id(nome,cognome),ordine_interno:ordini_interni(numero,codice_ordine),ordine:ordini_fornitore(numero,codice_ordine)').order('data_danno',{ascending:false}).order('created_at',{ascending:false});
+            if (error) return mostraErrore('Impossibile caricare i danni. Verifica di aver eseguito create-danni-lavorazione.sql', error);
+            danni = data || []; aggiornaStatistiche(); renderDanni();
+        }
+
+        function aggiornaStatistiche() {
+            const attivi = danni.filter(item => item.stato !== 'annullato');
+            document.getElementById('statEventi').textContent = attivi.length;
+            document.getElementById('statPezzi').textContent = attivi.reduce((totale,item) => totale + Number(item.quantita || 0), 0);
+            document.getElementById('statRiordinare').textContent = attivi.filter(item => item.stato === 'da_riordinare').reduce((totale,item) => totale + Number(item.quantita || 0), 0);
+            document.getElementById('statReintegrati').textContent = attivi.filter(item => item.stato === 'reintegrato').reduce((totale,item) => totale + Number(item.quantita || 0), 0);
+        }
+
+        function renderDanni() {
+            const stato = document.getElementById('filtroStato').value;
+            const query = document.getElementById('ricerca').value.trim().toLowerCase();
+            const lista = danni.filter(item => {
+                const testo = [item.lavorazione?.titolo,item.lavorazione?.codice_lavorazione,item.lavorazione?.seriale_lavorazione,item.codice,item.descrizione,item.responsabile?.nome,item.responsabile?.cognome,causaLabel[item.causa],item.ordine_interno?.numero,item.ordine_interno?.codice_ordine,item.ordine?.numero,item.ordine?.codice_ordine].filter(Boolean).join(' ').toLowerCase();
+                return (!stato || item.stato === stato) && (!query || testo.includes(query));
+            });
+            document.getElementById('danniTable').innerHTML = lista.length ? lista.map(item => {
+                const statoInfo = item.stato === 'da_riordinare' && item.ordine_interno_id && !item.ordine_fornitore_id ? ['Da completare','bg-amber-100 text-amber-900'] : (statoConfig[item.stato] || [item.stato,'bg-gray-100 text-gray-700']);
+                const responsabile = item.responsabile ? `${item.responsabile.nome} ${item.responsabile.cognome}` : '-';
+                return `<tr onclick="modificaDanno('${item.id}')" tabindex="0" onkeydown="if(event.key==='Enter') modificaDanno('${item.id}')" class="hover:bg-amber-50 cursor-pointer focus:outline-none focus:ring-2 focus:ring-inset focus:ring-amber-400"><td class="px-4 py-4 whitespace-nowrap">${formatData(item.data_danno)}</td><td class="px-4 py-4"><div class="font-semibold">${escapeHtml(item.lavorazione?.titolo || '-')}</div><div class="text-xs font-semibold text-blue-700">${escapeHtml(item.lavorazione?.codice_lavorazione || '')}</div><div class="text-xs text-gray-500">${escapeHtml(item.lavorazione?.stato?.replaceAll('_',' ') || '')}</div></td><td class="px-4 py-4"><div class="font-semibold">${escapeHtml(item.descrizione)}</div><div class="text-xs text-gray-500">${escapeHtml(item.codice || '-')} · ${item.quantita} pezzi</div></td><td class="px-4 py-4">${escapeHtml(causaLabel[item.causa] || item.causa)}</td><td class="px-4 py-4">${escapeHtml(responsabile)}</td><td class="px-4 py-4"><span class="px-2.5 py-1 rounded-full text-xs font-semibold ${statoInfo[1]}">${statoInfo[0]}</span>${item.ordine_interno?.numero ? `<div class="text-xs text-amber-700 mt-1">Interno: ${escapeHtml(item.ordine_interno.numero)}</div>` : ''}${item.ordine?.numero ? `<div class="text-xs text-blue-700 mt-1">Fornitore: ${escapeHtml(item.ordine.numero)}</div>` : ''}</td><td class="px-4 py-4 text-right"><button onclick="event.stopPropagation(); modificaDanno('${item.id}')" class="w-9 h-9 text-blue-700 hover:bg-blue-100 rounded-lg" title="Apri e modifica" aria-label="Apri e modifica"><i class="fas fa-pen"></i></button></td></tr>`;
+            }).join('') : '<tr><td colspan="7" class="px-4 py-14 text-center text-gray-500"><i class="fas fa-shield-halved text-4xl text-gray-300 block mb-3"></i>Nessun danno registrato</td></tr>';
+        }
+
+        function apriNuovoDanno() {
+            editingId = null; document.getElementById('dannoForm').reset(); dataPicker.setDate(oggi(),false); document.getElementById('dannoModalTitle').textContent = 'Registra componente danneggiato'; document.getElementById('salvaButton').innerHTML = '<i class="fas fa-save mr-2"></i>Registra danno'; document.getElementById('sezioneApprovvigionamento').classList.add('hidden');
+            ['lavorazioneId','prodottoId','quantita','dataDanno','causa','responsabileId','dinamica'].forEach(id => document.getElementById(id).disabled = false); document.getElementById('lavorazioneButton').disabled = false; document.getElementById('prodottoButton').disabled = false; selezionaLavorazione(''); selezionaProdotto(''); document.getElementById('dannoModal').classList.remove('hidden');
+        }
+
+        function modificaDanno(id) {
+            const item = danni.find(danno => danno.id === id); if (!item) return;
+            editingId = id; document.getElementById('dannoModalTitle').textContent = `Danno · ${item.codice || item.descrizione}`; document.getElementById('salvaButton').innerHTML = '<i class="fas fa-save mr-2"></i>Aggiorna gestione'; document.getElementById('lavorazioneId').value = item.lavorazione_id; document.getElementById('prodottoId').value = item.prodotto_id; document.getElementById('quantita').value = item.quantita; dataPicker.setDate(item.data_danno,false); document.getElementById('causa').value = item.causa; document.getElementById('responsabileId').value = item.responsabile_id || ''; document.getElementById('dinamica').value = item.dinamica || ''; document.getElementById('stato').value = item.stato; selezionaOrdine(item.ordine_interno_id || '', 'interno'); selezionaOrdine(item.ordine_fornitore_id || '', 'fornitore'); selezionaLavorazione(item.lavorazione_id); selezionaProdotto(item.prodotto_id); aggiornaApprovvigionamento();
+            ['lavorazioneId','prodottoId','quantita','dataDanno','causa','responsabileId'].forEach(id => document.getElementById(id).disabled = true); document.getElementById('lavorazioneButton').disabled = true; document.getElementById('prodottoButton').disabled = true; document.getElementById('sezioneApprovvigionamento').classList.remove('hidden'); document.getElementById('dannoModal').classList.remove('hidden');
+        }
+
+        async function salvaDanno(event) {
+            event.preventDefault(); const button = document.getElementById('salvaButton'); button.disabled = true;
+            try {
+                if (editingId) {
+                    const stato = document.getElementById('stato').value; const ordineInternoId = document.getElementById('ordineInternoId').value || null; const ordineId = document.getElementById('ordineFornitoreId').value || null;
+                    if (['riordinato','reintegrato'].includes(stato) && !ordineId) { mostraErroreApprovvigionamento('Per questo stato devi collegare l’ordine fornitore.'); return; }
+                    const { error } = await supabase.from('danni_lavorazione').update({ stato, ordine_interno_id:ordineInternoId, ordine_fornitore_id:ordineId, dinamica:document.getElementById('dinamica').value.trim() }).eq('id',editingId); if (error) throw error;
+                } else {
+                    const prodotto = prodotti.find(item => item.id === document.getElementById('prodottoId').value); const quantita = Number(document.getElementById('quantita').value);
+                    if (!lavorazioni.some(item => item.id === document.getElementById('lavorazioneId').value)) throw new Error('Seleziona una lavorazione'); if (!prodotto) throw new Error('Seleziona un componente di magazzino'); if (!Number.isInteger(quantita) || quantita < 1) throw new Error('La quantità deve essere un numero intero positivo'); if (quantita > Math.floor(Number(prodotto.giacenza || 0))) throw new Error(`Disponibili soltanto ${Math.floor(Number(prodotto.giacenza || 0))} pezzi`);
+                    const { error } = await supabase.from('danni_lavorazione').insert({ lavorazione_id:document.getElementById('lavorazioneId').value, prodotto_id:prodotto.id, responsabile_id:document.getElementById('responsabileId').value || null, codice:prodotto.codice || null, descrizione:prodotto.nome || prodotto.descrizione || 'Componente', quantita, causa:document.getElementById('causa').value, dinamica:document.getElementById('dinamica').value.trim(), data_danno:document.getElementById('dataDanno').value, registrato_da:currentUser?.id || null }); if (error) throw error;
+                }
+                chiudiDannoModal(); await Promise.all([caricaDanni(), caricaAnagrafiche()]);
+            } catch (error) { mostraErrore('Impossibile salvare il danno',error); } finally { button.disabled = false; }
+        }
+
+        function chiudiDannoModal() { document.getElementById('dannoModal').classList.add('hidden'); }
+        function apriLavorazioniModal() { if (document.getElementById('lavorazioneButton').disabled) return; document.getElementById('lavorazioniModal').classList.remove('hidden'); document.getElementById('ricercaLavorazione').value=''; renderLavorazioni(lavorazioni); setTimeout(()=>document.getElementById('ricercaLavorazione').focus(),50); }
+        async function chiudiLavorazioniModal() { await stopLavorazioneCamera(); document.getElementById('lavorazioniModal').classList.add('hidden'); }
+        function testoLavorazione(item) { const parent=lavorazioni.find(task=>task.id===item.parent_task_id); return [item.titolo,item.codice_lavorazione,item.barcode_lavorazione,item.seriale_lavorazione,item.stato,parent?.titolo,parent?.codice_lavorazione].filter(Boolean).join(' ').toLowerCase(); }
+        function filtraLavorazioni() { const query=document.getElementById('ricercaLavorazione').value.trim().toLowerCase(); document.getElementById('scannerLavorazioneFeedback').classList.add('hidden'); renderLavorazioni(query?lavorazioni.filter(item=>testoLavorazione(item).includes(query)):lavorazioni); }
+        function renderLavorazioni(lista) { const el=document.getElementById('lavorazioniList'); if(!el)return; el.innerHTML=lista.length?`<div class="border rounded-xl divide-y">${lista.map(item=>{const parent=lavorazioni.find(task=>task.id===item.parent_task_id);return `<button type="button" onclick="selezionaLavorazione('${item.id}');chiudiLavorazioniModal()" class="w-full p-4 text-left hover:bg-amber-50 flex justify-between gap-4"><span><strong class="block">${escapeHtml(item.titolo)}</strong><span class="text-sm text-gray-500">${escapeHtml(item.codice_lavorazione)} · seriale ${escapeHtml(item.seriale_lavorazione)}</span>${parent?`<span class="block text-xs text-blue-700 mt-1"><i class="fas fa-link mr-1"></i>Collegata a ${escapeHtml(parent.titolo)}</span>`:''}</span><span class="text-xs font-semibold px-2 py-1 h-fit rounded-full bg-gray-100 text-gray-700">${escapeHtml(item.stato.replaceAll('_',' '))}</span></button>`}).join('')}</div>`:'<p class="py-12 text-center text-gray-500">Nessuna lavorazione trovata</p>'; }
+        function selezionaLavorazione(id) { document.getElementById('lavorazioneId').value=id; const item=lavorazioni.find(task=>task.id===id); const placeholder=document.getElementById('lavorazionePlaceholder'), selected=document.getElementById('lavorazioneSelezionata'); if(!item){placeholder.classList.remove('hidden');selected.classList.add('hidden');return;} placeholder.classList.add('hidden');selected.classList.remove('hidden');selected.innerHTML=`<strong class="block">${escapeHtml(item.titolo)}</strong><span class="text-xs text-gray-500">${escapeHtml(item.codice_lavorazione)} · seriale ${escapeHtml(item.seriale_lavorazione)}</span>`; }
+        function trovaLavorazione(codice) { const value=String(codice||'').trim().toLowerCase(); return lavorazioni.find(item=>[item.codice_lavorazione,item.barcode_lavorazione,item.seriale_lavorazione].some(candidate=>String(candidate||'').trim().toLowerCase()===value)); }
+        function gestisciScannerLavorazione(event) { if(event.key!=='Enter')return; event.preventDefault(); const query=event.currentTarget.value.trim().toLowerCase(); const risultati=lavorazioni.filter(item=>testoLavorazione(item).includes(query)); const item=trovaLavorazione(query)||(risultati.length===1?risultati[0]:null); if(item){selezionaLavorazione(item.id);chiudiLavorazioniModal();}else if(risultati.length===0){feedbackLavorazione('Lavorazione non trovata',true);}else{feedbackLavorazione(`Trovate ${risultati.length} lavorazioni: seleziona quella corretta`);} }
+        function feedbackLavorazione(message,error=false){const el=document.getElementById('scannerLavorazioneFeedback');el.textContent=message;el.className=`mt-3 p-3 rounded-lg text-sm font-semibold ${error?'bg-red-100 text-red-700':'bg-emerald-100 text-emerald-700'}`;}
+        async function toggleLavorazioneCamera(){if(lavorazioneCamera)return stopLavorazioneCamera();document.getElementById('cameraLavorazioneContainer').classList.remove('hidden');try{lavorazioneCamera=new Html5Qrcode('cameraLavorazioneReader');await lavorazioneCamera.start({facingMode:'environment'},{fps:10,qrbox:{width:280,height:120}},text=>{const item=trovaLavorazione(text);if(item){selezionaLavorazione(item.id);chiudiLavorazioniModal();}else feedbackLavorazione(`Codice ${text} non trovato`,true);},()=>{});document.getElementById('cameraLavorazioneButton').innerHTML='<i class="fas fa-stop mr-2"></i>Ferma';}catch(error){lavorazioneCamera=null;feedbackLavorazione(`Fotocamera non disponibile: ${error.message||error}`,true);}}
+        async function stopLavorazioneCamera(){if(lavorazioneCamera){try{await lavorazioneCamera.stop();}catch(_){}lavorazioneCamera=null;}document.getElementById('cameraLavorazioneContainer').classList.add('hidden');document.getElementById('cameraLavorazioneButton').innerHTML='<i class="fas fa-camera mr-2"></i>Fotocamera';}
+        const statoOrdineConfig={da_ordinare:['Da ordinare','bg-amber-100 text-amber-800'],ordinato:['Ordinato','bg-blue-100 text-blue-800'],in_arrivo:['In arrivo','bg-indigo-100 text-indigo-800'],parzialmente_ricevuto:['Parzialmente ricevuto','bg-cyan-100 text-cyan-800'],ricevuto:['Ricevuto','bg-emerald-100 text-emerald-800']};
+        function aggiornaApprovvigionamento(){const stato=document.getElementById('stato').value;const internoId=document.getElementById('ordineInternoId').value;const fornitoreId=document.getElementById('ordineFornitoreId').value;const inAttesa=Boolean(internoId&&!fornitoreId);const aiuti={da_riordinare:inAttesa?'Ordine interno inserito: attendi e collega il codice dell’ordine fornitore.':'Il materiale deve ancora essere ordinato.',riordinato:'Collega l’ordine fornitore con cui è stato riordinato il componente.',reintegrato:'Il materiale è stato ricevuto tramite l’ordine fornitore collegato.',annullato:'Il danno viene annullato e il materiale reintegrato.'};document.querySelector('#stato option[value="da_riordinare"]').textContent=inAttesa?'Da completare':'Da riordinare';document.getElementById('statoAiuto').textContent=aiuti[stato]||'';document.getElementById('ordineInAttesa').classList.toggle('hidden',!inAttesa);document.getElementById('ordineButton').classList.toggle('border-red-300',['riordinato','reintegrato'].includes(stato)&&!fornitoreId);document.getElementById('approvvigionamentoErrore').classList.add('hidden');}
+        function mostraErroreApprovvigionamento(message){const el=document.getElementById('approvvigionamentoErrore');el.textContent=message;el.classList.remove('hidden');document.getElementById('ordineButton').classList.add('border-red-300');el.scrollIntoView({behavior:'smooth',block:'nearest'});}
+        function listaOrdiniAttiva(){return tipoOrdineAttivo==='interno'?ordiniInterni:ordini;}
+        function apriOrdiniModal(tipo='fornitore'){tipoOrdineAttivo=tipo;const interno=tipo==='interno';document.getElementById('ordiniTitle').textContent=interno?'Collega ordine interno':'Collega ordine fornitore';document.getElementById('ordiniSubtitle').textContent=interno?'Numero, codice, seriale, barcode, tipo o fornitore':'Numero, codice, seriale, barcode o fornitore';document.getElementById('ricercaOrdine').value='';document.getElementById('filtroStatoOrdine').value='';document.getElementById('scannerOrdineFeedback').classList.add('hidden');renderOrdiniSelezione(listaOrdiniAttiva());document.getElementById('ordiniModal').classList.remove('hidden');setTimeout(()=>document.getElementById('ricercaOrdine').focus(),50);}
+        async function chiudiOrdiniModal(){await stopOrdineCamera();document.getElementById('ordiniModal').classList.add('hidden');}
+        function testoOrdine(item){return [item.numero,item.codice_ordine,item.barcode_ordine,item.seriale_ordine,item.fornitore_nome,item.tipo,item.stato,item.data_ordine].filter(Boolean).join(' ').toLowerCase();}
+        function filtraOrdini(){const query=document.getElementById('ricercaOrdine').value.trim().toLowerCase();const stato=document.getElementById('filtroStatoOrdine').value;document.getElementById('scannerOrdineFeedback').classList.add('hidden');renderOrdiniSelezione(listaOrdiniAttiva().filter(item=>(!query||testoOrdine(item).includes(query))&&(!stato||item.stato===stato)));}
+        function renderOrdiniSelezione(lista){const el=document.getElementById('ordiniList');const tipo=tipoOrdineAttivo;el.innerHTML=lista.length?`<div class="grid sm:grid-cols-2 gap-3">${lista.map(item=>{const config=statoOrdineConfig[item.stato]||[String(item.stato||'').replaceAll('_',' '),'bg-gray-100 text-gray-700'];const totale=item.totale_ordine??item.totale??0;return `<button type="button" onclick="selezionaOrdine('${item.id}','${tipo}');chiudiOrdiniModal()" class="p-4 text-left border-2 border-gray-100 rounded-xl hover:border-blue-300 hover:bg-blue-50"><div class="flex justify-between gap-3"><span><strong class="block text-gray-900">${escapeHtml(item.numero||item.codice_ordine)}</strong><span class="block text-xs font-semibold text-blue-700 mt-1">${escapeHtml(item.codice_ordine)} · seriale ${escapeHtml(item.seriale_ordine)}</span></span><span class="text-xs font-semibold px-2 py-1 h-fit rounded-full ${config[1]}">${escapeHtml(config[0])}</span></div><div class="text-sm text-gray-700 mt-3"><i class="fas fa-building mr-1 text-gray-400"></i>${escapeHtml(item.fornitore_nome||item.tipo||'Ordine')}</div><div class="flex justify-between text-xs text-gray-500 mt-2"><span>${formatData(item.data_ordine)}</span><span>€ ${Number(totale).toFixed(2)}</span></div></button>`}).join('')}</div>`:'<p class="py-12 text-center text-gray-500"><i class="fas fa-file-circle-xmark text-3xl block mb-3"></i>Nessun ordine trovato</p>';}
+        function selezionaOrdine(id,tipo='fornitore'){const interno=tipo==='interno';const lista=interno?ordiniInterni:ordini;const input=document.getElementById(interno?'ordineInternoId':'ordineFornitoreId');const placeholder=document.getElementById(interno?'ordineInternoPlaceholder':'ordinePlaceholder');const selected=document.getElementById(interno?'ordineInternoSelezionato':'ordineSelezionato');const remove=document.getElementById(interno?'rimuoviOrdineInternoButton':'rimuoviOrdineButton');input.value=id;const item=lista.find(ordine=>ordine.id===id);if(!item){placeholder.classList.remove('hidden');selected.classList.add('hidden');remove.classList.add('hidden');aggiornaApprovvigionamento();return;}const config=statoOrdineConfig[item.stato]||[String(item.stato||'').replaceAll('_',' '),'bg-gray-100 text-gray-700'];placeholder.classList.add('hidden');selected.classList.remove('hidden');remove.classList.remove('hidden');selected.innerHTML=`<span class="flex justify-between gap-3"><span><strong class="block">${escapeHtml(item.numero||item.codice_ordine)}</strong><span class="text-xs text-gray-500">${escapeHtml(item.codice_ordine)} · ${escapeHtml(item.fornitore_nome||item.tipo||'Ordine')}</span></span><span class="text-xs font-semibold px-2 py-1 h-fit rounded-full ${config[1]}">${escapeHtml(config[0])}</span></span>`;aggiornaApprovvigionamento();}
+        function trovaOrdine(codice){const value=String(codice||'').trim().toLowerCase();return listaOrdiniAttiva().find(item=>[item.numero,item.codice_ordine,item.barcode_ordine,item.seriale_ordine].some(candidate=>String(candidate||'').trim().toLowerCase()===value));}
+        function gestisciScannerOrdine(event){if(event.key!=='Enter')return;event.preventDefault();const query=event.currentTarget.value.trim().toLowerCase();const risultati=listaOrdiniAttiva().filter(item=>testoOrdine(item).includes(query));const item=trovaOrdine(query)||(risultati.length===1?risultati[0]:null);if(item){selezionaOrdine(item.id,tipoOrdineAttivo);chiudiOrdiniModal();}else feedbackOrdine(risultati.length?`Trovati ${risultati.length} ordini: seleziona quello corretto`:'Ordine non trovato',risultati.length===0);}
+        function feedbackOrdine(message,error=false){const el=document.getElementById('scannerOrdineFeedback');el.textContent=message;el.className=`mt-3 p-3 rounded-lg text-sm font-semibold ${error?'bg-red-100 text-red-700':'bg-blue-100 text-blue-800'}`;}
+        async function toggleOrdineCamera(){if(ordineCamera)return stopOrdineCamera();document.getElementById('cameraOrdineContainer').classList.remove('hidden');try{ordineCamera=new Html5Qrcode('cameraOrdineReader');await ordineCamera.start({facingMode:'environment'},{fps:10,qrbox:{width:280,height:120}},text=>{const item=trovaOrdine(text);if(item){selezionaOrdine(item.id,tipoOrdineAttivo);chiudiOrdiniModal();}else feedbackOrdine(`Codice ${text} non trovato`,true);},()=>{});document.getElementById('cameraOrdineButton').innerHTML='<i class="fas fa-stop mr-2"></i>Ferma';}catch(error){ordineCamera=null;feedbackOrdine(`Fotocamera non disponibile: ${error.message||error}`,true);}}
+        async function stopOrdineCamera(){if(ordineCamera){try{await ordineCamera.stop();}catch(_){}ordineCamera=null;}document.getElementById('cameraOrdineContainer').classList.add('hidden');document.getElementById('cameraOrdineButton').innerHTML='<i class="fas fa-camera mr-2"></i>Fotocamera';}
+        function apriProdottiModal() { if (document.getElementById('prodottoButton').disabled) return; document.getElementById('prodottiModal').classList.remove('hidden'); document.getElementById('ricercaProdotto').value=''; renderProdotti(prodotti); setTimeout(()=>document.getElementById('ricercaProdotto').focus(),50); }
+        async function chiudiProdottiModal() { await stopCamera(); document.getElementById('prodottiModal').classList.add('hidden'); }
+        function testoProdotto(item) { return [item.codice,item.nome,item.descrizione,item.barcode,...(item.component_barcodes||[]).map(alias=>alias.barcode)].filter(Boolean).join(' ').toLowerCase(); }
+        function filtraProdotti() { const query=document.getElementById('ricercaProdotto').value.trim().toLowerCase(); renderProdotti(query?prodotti.filter(item=>testoProdotto(item).includes(query)):prodotti); }
+        function renderProdotti(lista) { const el=document.getElementById('prodottiList'); if(!el)return; el.innerHTML=lista.length?`<div class="border rounded-xl divide-y">${lista.slice(0,80).map(item=>`<button type="button" onclick="selezionaProdotto('${item.id}');chiudiProdottiModal()" class="w-full p-4 text-left hover:bg-amber-50 flex justify-between gap-4"><span><strong class="block">${escapeHtml(item.nome||item.descrizione||'Componente')}</strong><span class="text-sm text-gray-500">${escapeHtml(item.codice||'S/C')}${item.barcode?` · ${escapeHtml(item.barcode)}`:''}</span></span><span class="font-bold ${Number(item.giacenza)>0?'text-emerald-700':'text-red-700'}">${Math.floor(Number(item.giacenza||0))} ${escapeHtml(item.unita_misura||'pz')}</span></button>`).join('')}</div>`:'<p class="py-12 text-center text-gray-500">Nessun componente trovato</p>'; }
+        function selezionaProdotto(id) { document.getElementById('prodottoId').value=id; const item=prodotti.find(p=>p.id===id); const ph=document.getElementById('prodottoPlaceholder'), sel=document.getElementById('prodottoSelezionato'); if(!item){ph.classList.remove('hidden');sel.classList.add('hidden');return;} ph.classList.add('hidden');sel.classList.remove('hidden');sel.innerHTML=`<strong class="block">${escapeHtml(item.nome||item.descrizione)}</strong><span class="text-xs text-gray-500">${escapeHtml(item.codice||'S/C')} · disponibili ${Math.floor(Number(item.giacenza||0))}</span>`; document.getElementById('quantita').max=Math.floor(Number(item.giacenza||0)); }
+        function trovaCodice(codice) { const value=String(codice||'').trim().toLowerCase(); return prodotti.find(item=>[item.codice,item.barcode,...(item.component_barcodes||[]).map(alias=>alias.barcode)].some(code=>String(code||'').trim().toLowerCase()===value)); }
+        function gestisciScannerInput(event) { if(event.key!=='Enter')return; event.preventDefault(); const item=trovaCodice(event.currentTarget.value); if(item){selezionaProdotto(item.id);chiudiProdottiModal();}else feedbackScanner('Codice non trovato',true); }
+        function feedbackScanner(message,error=false){const el=document.getElementById('scannerFeedback');el.textContent=message;el.className=`mt-3 p-3 rounded-lg text-sm font-semibold ${error?'bg-red-100 text-red-700':'bg-emerald-100 text-emerald-700'}`;}
+        async function toggleCamera(){if(camera)return stopCamera();document.getElementById('cameraContainer').classList.remove('hidden');try{camera=new Html5Qrcode('cameraReader');await camera.start({facingMode:'environment'},{fps:10,qrbox:{width:280,height:120}},text=>{const item=trovaCodice(text);if(item){selezionaProdotto(item.id);chiudiProdottiModal();}else feedbackScanner(`Codice ${text} non trovato`,true);},()=>{});document.getElementById('cameraButton').innerHTML='<i class="fas fa-stop mr-2"></i>Ferma';}catch(error){camera=null;feedbackScanner(`Fotocamera non disponibile: ${error.message||error}`,true);}}
+        async function stopCamera(){if(camera){try{await camera.stop();}catch(_){}camera=null;}document.getElementById('cameraContainer').classList.add('hidden');document.getElementById('cameraButton').innerHTML='<i class="fas fa-camera mr-2"></i>Fotocamera';}
+        function mostraErrore(message,error){console.error(message,error||'');alert(`${message}${error?.message?`: ${error.message}`:''}`);}
+        document.getElementById('dannoModal').addEventListener('click',event=>{if(event.target.id==='dannoModal')chiudiDannoModal();});
+        document.getElementById('lavorazioniModal').addEventListener('click',event=>{if(event.target.id==='lavorazioniModal')chiudiLavorazioniModal();});
+        document.getElementById('ordiniModal').addEventListener('click',event=>{if(event.target.id==='ordiniModal')chiudiOrdiniModal();});
+        document.getElementById('prodottiModal').addEventListener('click',event=>{if(event.target.id==='prodottiModal')chiudiProdottiModal();});
+    </script>
+</body>
+</html>

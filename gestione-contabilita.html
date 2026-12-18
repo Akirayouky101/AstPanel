@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="it">
 <head>
+    <link rel="stylesheet" href="/panel-layout.css">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Contabilità - AST Panel</title>
@@ -9,10 +10,22 @@
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="supabase-client.js"></script>
     <script src="Admin/auth-helper.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
     <style>
         .riga-scaduta td:first-child { box-shadow: inset 3px 0 0 #dc2626; }
         .riga-pagata { color: #6b7280; }
         .riga-pagata .importo { text-decoration: line-through; text-decoration-color: #9ca3af; }
+        #graficoModal { scrollbar-width: none; }
+        #graficoModal::-webkit-scrollbar { display: none; }
+        #graficoModal::backdrop { background: rgb(3 7 18 / 65%); backdrop-filter: blur(4px); }
+        #graficoModal[open] { animation: apri-grafico 250ms ease-out; }
+        @keyframes apri-grafico {
+            from { opacity: 0; transform: translateY(12px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            #graficoModal[open] { animation: none; }
+        }
         @media print {
             header, #toolbar, .no-print, [role="dialog"] { display: none !important; }
             main { padding: 0 !important; }
@@ -21,6 +34,7 @@
     </style>
 </head>
 <body class="bg-gray-50 text-gray-800">
+    <nav class="panel-topbar" aria-label="Navigazione principale"><a href="/admin-functional.html"><span aria-hidden="true">←</span> Torna alla Dashboard</a></nav>
     <header class="bg-indigo-700 text-white shadow-lg">
         <div class="container mx-auto px-4 py-4 flex items-center justify-between gap-4">
             <div class="flex items-center gap-4 min-w-0">
@@ -51,10 +65,11 @@
                 <select id="filtroStato" onchange="renderTutto()" class="border border-gray-300 rounded-lg px-3 py-2 bg-white text-sm" aria-label="Filtra per stato">
                     <option value="">Tutti gli stati</option>
                     <option value="previsto">Da pagare / incassare</option>
-                    <option value="scaduto">Scaduti / in ritardo (&gt;30 gg)</option>
+                    <option value="scaduto">Scaduti / in ritardo</option>
                     <option value="pagato">Pagati / incassati</option>
                 </select>
                 <input id="ricerca" type="search" oninput="renderTutto()" placeholder="Cerca creditore, debitore, riferimento..." class="border border-gray-300 rounded-lg px-3 py-2 w-64 max-w-full text-sm">
+                <button onclick="apriGrafico()" class="px-4 py-2 bg-indigo-700 hover:bg-indigo-800 text-white rounded-lg text-sm font-semibold"><i class="fas fa-chart-line mr-1"></i>Grafico</button>
                 <button onclick="apriRicorrenti()" class="px-4 py-2 bg-gray-900 hover:bg-black text-white rounded-lg text-sm font-semibold"><i class="fas fa-rotate mr-1"></i>Ricorrenti</button>
                 <button onclick="esportaCsv()" class="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-sm font-semibold" title="Esporta CSV"><i class="fas fa-file-csv mr-1"></i>CSV</button>
                 <button onclick="window.print()" class="px-4 py-2 border border-gray-300 hover:bg-gray-100 rounded-lg text-sm font-semibold" title="Stampa"><i class="fas fa-print"></i></button>
@@ -85,7 +100,12 @@
                             </div>
                         </div>
                         <label class="block"><span id="mCollegaLabel" class="block text-sm font-semibold mb-2">Collega a fornitore</span><select id="mCollega" onchange="collegaAnagrafica()" class="w-full border-2 border-gray-200 rounded-xl px-4 py-3 bg-white"><option value="">Nessuno (testo libero)</option></select></label>
-                        <label class="block"><span id="mControparteLabel" class="block text-sm font-semibold mb-2">Creditore *</span><input id="mControparte" required list="controparteList" autocomplete="off" class="w-full border-2 border-indigo-100 rounded-xl px-4 py-3" placeholder="Es. F24 IVA, STIPENDI DIPENDENTI"><datalist id="controparteList"></datalist></label>
+                        <div class="block">
+                            <label id="mControparteLabel" for="mControparte" class="block text-sm font-semibold mb-2">Creditore *</label>
+                            <select id="mControparteScelta" onchange="selezionaControparte('m')" aria-label="Seleziona creditore o debitore salvato" class="w-full border-2 border-indigo-100 rounded-xl px-4 py-3 bg-white mb-2"></select>
+                            <input id="mControparte" required oninput="modificaControparte('m')" autocomplete="off" class="w-full border-2 border-indigo-100 rounded-xl px-4 py-3" placeholder="Oppure scrivi un nuovo nome">
+                            <p class="text-xs text-gray-500 mt-1">Scegli dal menu o scrivi un nome nuovo: dopo il salvataggio lo ritroverai nel menu anche negli altri mesi.</p>
+                        </div>
                         <label class="block md:col-span-2"><span class="block text-sm font-semibold mb-2">Descrizione</span><input id="mDescrizione" class="w-full border-2 border-gray-200 rounded-xl px-4 py-3" placeholder="Dettaglio facoltativo"></label>
                         <label class="block"><span class="block text-sm font-semibold mb-2">Importo € *</span><input id="mImporto" type="number" step="0.01" min="0" required class="w-full border-2 border-indigo-100 rounded-xl px-4 py-3 text-right font-semibold"></label>
                         <label class="block"><span id="mDataLabel" class="block text-sm font-semibold mb-2">Data scadenza *</span><input id="mData" type="date" required onchange="sincronizzaMese()" class="w-full border-2 border-indigo-100 rounded-xl px-4 py-3"></label>
@@ -94,7 +114,8 @@
                     </section>
                     <section class="bg-white border border-gray-200 rounded-xl p-4 sm:p-5 grid md:grid-cols-2 gap-4">
                         <label class="block"><span class="block text-sm font-semibold mb-2">Stato</span><select id="mStato" onchange="aggiornaStatoForm()" class="w-full border-2 border-gray-200 rounded-xl px-4 py-3 bg-white"><option value="previsto">Previsto</option><option value="pagato">Pagato / incassato</option><option value="annullato">Annullato</option></select></label>
-                        <label class="block"><span class="block text-sm font-semibold mb-2">Metodo</span><select id="mMetodo" class="w-full border-2 border-gray-200 rounded-xl px-4 py-3 bg-white"><option value="">-</option><option value="bonifico">Bonifico</option><option value="riba">Ri.Ba.</option><option value="sdd">SDD / RID</option><option value="f24">F24</option><option value="carta">Carta</option><option value="contanti">Contanti</option><option value="assegno">Assegno</option></select></label>
+                        <label class="block"><span class="block text-sm font-semibold mb-2">Metodo</span><select id="mMetodo" onchange="aggiornaMetodo()" class="w-full border-2 border-gray-200 rounded-xl px-4 py-3 bg-white"><option value="">-</option><option value="bonifico">Bonifico</option><option value="riba">Ri.Ba.</option><option value="riba_30">Ri.Ba. 30 gg fine mese</option><option value="riba_60">Ri.Ba. 60 gg fine mese</option><option value="riba_90">Ri.Ba. 90 gg fine mese</option><option value="riba_120">Ri.Ba. 120 gg fine mese</option><option value="sdd">SDD / RID</option><option value="f24">F24</option><option value="carta">Carta</option><option value="contanti">Contanti</option><option value="assegno">Assegno</option></select></label>
+                        <label id="mScadenzaWrap" class="hidden block md:col-span-2"><span class="block text-sm font-semibold mb-2">Scadenza Ri.Ba. (automatica)</span><input id="mScadenza" type="date" readonly class="w-full border-2 border-indigo-100 rounded-xl px-4 py-3 bg-indigo-50"><span class="block text-xs text-gray-500 mt-1">Giorni esatti dalla data del documento, poi ultimo giorno del mese risultante.</span></label>
                         <label class="block pagato-only"><span class="block text-sm font-semibold mb-2">Data pagamento / incasso</span><input id="mDataPagamento" type="date" class="w-full border-2 border-gray-200 rounded-xl px-4 py-3"></label>
                         <label class="block pagato-only"><span class="block text-sm font-semibold mb-2">Importo effettivo € (se diverso)</span><input id="mImportoPagato" type="number" step="0.01" min="0" class="w-full border-2 border-gray-200 rounded-xl px-4 py-3 text-right"></label>
                         <label class="block"><span class="block text-sm font-semibold mb-2">Riferimento (n. fattura / documento)</span><input id="mRiferimento" class="w-full border-2 border-gray-200 rounded-xl px-4 py-3"></label>
@@ -120,7 +141,11 @@
                     <input type="hidden" id="rId">
                     <label class="block"><span class="block text-xs font-semibold mb-1">Azienda *</span><select id="rAzienda" required class="w-full border-2 border-gray-200 rounded-lg px-3 py-2 bg-white text-sm"></select></label>
                     <label class="block"><span class="block text-xs font-semibold mb-1">Tipo *</span><select id="rTipo" required onchange="popolaCollegaRicorrente()" class="w-full border-2 border-gray-200 rounded-lg px-3 py-2 bg-white text-sm"><option value="uscita">Uscita</option><option value="entrata">Entrata</option></select></label>
-                    <label class="block md:col-span-2"><span class="block text-xs font-semibold mb-1">Creditore / debitore *</span><input id="rControparte" required list="controparteList" autocomplete="off" class="w-full border-2 border-gray-200 rounded-lg px-3 py-2 text-sm"></label>
+                    <div class="block md:col-span-2">
+                        <label for="rControparte" class="block text-xs font-semibold mb-1">Creditore / debitore *</label>
+                        <select id="rControparteScelta" onchange="selezionaControparte('r')" aria-label="Seleziona creditore o debitore ricorrente salvato" class="w-full border-2 border-gray-200 rounded-lg px-3 py-2 bg-white text-sm mb-2"></select>
+                        <input id="rControparte" required oninput="modificaControparte('r')" autocomplete="off" placeholder="Oppure scrivi un nuovo nome" class="w-full border-2 border-gray-200 rounded-lg px-3 py-2 text-sm">
+                    </div>
                     <label class="block"><span class="block text-xs font-semibold mb-1">Collega anagrafica</span><select id="rCollega" class="w-full border-2 border-gray-200 rounded-lg px-3 py-2 bg-white text-sm"><option value="">Nessuna</option></select></label>
                     <label class="block"><span class="block text-xs font-semibold mb-1">Importo € *</span><input id="rImporto" type="number" step="0.01" min="0" required class="w-full border-2 border-gray-200 rounded-lg px-3 py-2 text-sm text-right"></label>
                     <label class="block"><span class="block text-xs font-semibold mb-1">Giorno del mese * (31 = ultimo)</span><input id="rGiorno" type="number" min="1" max="31" value="31" required class="w-full border-2 border-gray-200 rounded-lg px-3 py-2 text-sm"></label>
@@ -164,11 +189,28 @@
         </form>
     </div>
 
+    <dialog id="graficoModal" onclose="distruggiGrafici()" class="bg-white text-gray-800 w-[calc(100%-1.5rem)] max-w-6xl max-h-[92vh] p-0 rounded-2xl shadow-2xl" aria-labelledby="graficoTitle">
+        <div class="bg-indigo-700 text-white px-5 sm:px-7 py-5 flex items-center justify-between gap-4">
+            <div><h2 id="graficoTitle" class="text-xl sm:text-2xl font-bold">Grafico contabilità</h2><p class="text-sm text-indigo-100">Tutti i periodi, con dati separati per azienda</p></div>
+            <button type="button" onclick="document.getElementById('graficoModal').close()" class="w-10 h-10 hover:bg-white/15 rounded-full" aria-label="Chiudi grafico" autofocus><i class="fas fa-times"></i></button>
+        </div>
+        <div class="p-4 sm:p-6 bg-gray-50 space-y-5">
+            <div class="flex flex-wrap gap-3">
+                <label class="text-sm font-semibold">Azienda<select id="graficoAzienda" onchange="renderGrafici()" class="block border border-gray-300 rounded-lg px-3 py-2 bg-white mt-1"></select></label>
+                <label class="text-sm font-semibold">Periodo<select id="graficoAnno" onchange="renderGrafici()" class="block border border-gray-300 rounded-lg px-3 py-2 bg-white mt-1"></select></label>
+                <label class="text-sm font-semibold">Visualizzazione<select id="graficoTipo" onchange="renderGrafici()" class="block border border-gray-300 rounded-lg px-3 py-2 bg-white mt-1"><option value="line">Linee</option><option value="bar">Barre</option></select></label>
+            </div>
+            <p class="text-sm text-gray-600">Previsioni nel mese del foglio, senza duplicare gli arretrati. Incassi e pagamenti nel mese effettivo di pagamento. Movimenti annullati esclusi; ricerca e filtri della pagina non si applicano. Tocca la legenda per mostrare o nascondere le serie e i punti per vedere gli importi.</p>
+            <div id="graficiAziende" class="space-y-5"></div>
+        </div>
+    </dialog>
+
     <script>
         const CATEGORIE = { stipendi:'Stipendi', tasse:'Tasse / F24', contributi:'Contributi', finanziamento:'Finanziamento / rate', fornitore:'Fornitore', utenze:'Utenze', carburante:'Carburante', multe:'Multe / sanzioni', fattura_cliente:'Fattura cliente', altro:'Altro' };
         let currentUser = null;
-        let aziende = [], fornitori = [], clienti = [], movimenti = [], saldi = [], ricorrenti = [];
+        let aziende = [], fornitori = [], clienti = [], movimenti = [], movimentiTotali = [], saldi = [], ricorrenti = [];
         let aziendaCorrente = 'tutte', mese = oggi().slice(0, 7), editingId = null;
+        let graficiContabilita = [];
 
         document.addEventListener('DOMContentLoaded', async () => {
             if (!await AuthHelper.requireLogin()) return;
@@ -194,8 +236,31 @@
         const nomeAzienda = id => aziende.find(a => a.id === id)?.nome || '?';
         const importoEffettivo = m => m.stato === 'pagato' ? Number(m.importo_pagato ?? m.importo) : Number(m.importo);
         const giorniDa = data => Math.floor((new Date(`${oggi()}T12:00:00`) - new Date(`${data}T12:00:00`)) / 86400000);
+        function scadenzaRiba(data, metodo) {
+            const termine = /^riba_(30|60|90|120)$/.exec(metodo || '');
+            if (!termine || !data) return null;
+            const scadenza = new Date(`${data}T00:00:00Z`);
+            scadenza.setUTCDate(scadenza.getUTCDate() + Number(termine[1]));
+            scadenza.setUTCMonth(scadenza.getUTCMonth() + 1, 0);
+            return scadenza.toISOString().slice(0, 10);
+        }
         // Uscite: scadute oltre la data; entrate: da incassare da più di 30 giorni dall'emissione
-        const isScaduto = m => m.stato === 'previsto' && (m.tipo === 'uscita' ? m.data_riferimento < oggi() : giorniDa(m.data_riferimento) > 30);
+        const isScaduto = m => m.stato === 'previsto' && (scadenzaRiba(m.data_riferimento, m.metodo)
+            ? scadenzaRiba(m.data_riferimento, m.metodo) < oggi()
+            : m.tipo === 'uscita' ? m.data_riferimento < oggi() : giorniDa(m.data_riferimento) > 30);
+        const previstoNelFoglio = m => m.stato !== 'annullato' && (m.mese_competenza === meseIso(mese) || (m.mese_competenza < meseIso(mese) && m.stato === 'previsto'));
+        const pagatoNelMese = m => m.stato === 'pagato' && m.data_pagamento?.slice(0, 7) === mese;
+        const sommaMovimenti = (lista, fn = m => Number(m.importo)) => lista.reduce((totale, movimento) => totale + fn(movimento), 0);
+
+        function riepilogoMensile(lista) {
+            const previsti = lista.filter(previstoNelFoglio);
+            return {
+                totale: sommaMovimenti(previsti),
+                effettivo: sommaMovimenti(lista.filter(pagatoNelMese), importoEffettivo),
+                aperto: sommaMovimenti(previsti.filter(m => m.stato === 'previsto')),
+                scaduto: sommaMovimenti(previsti.filter(isScaduto))
+            };
+        }
 
         async function caricaAnagrafiche() {
             const [aziendeRes, fornitoriRes, clientiRes] = await Promise.all([
@@ -223,19 +288,38 @@
         async function impostaMese(valore) { if (!/^\d{4}-\d{2}$/.test(valore)) return; mese = valore; document.getElementById('meseInput').value = mese; aggiornaUrl(); await caricaMese(); }
         function aggiornaUrl() { history.replaceState(null, '', `?mese=${mese}${aziendaCorrente !== 'tutte' ? `&azienda=${aziendaCorrente}` : ''}`); }
 
-        // Il foglio del mese include le voci di competenza del mese e gli arretrati ancora aperti dei mesi precedenti.
+        // Previsioni per competenza e arretrati aperti; movimenti effettivi per data di pagamento.
         async function caricaMese() {
             const inizio = meseIso(mese);
-            const [movRes, saldiRes] = await Promise.all([
+            const prossimoMese = new Date(`${inizio}T00:00:00Z`);
+            prossimoMese.setUTCMonth(prossimoMese.getUTCMonth() + 1);
+            const fine = prossimoMese.toISOString().slice(0, 10);
+            const [movRes, saldiRes, totaliRes] = await Promise.all([
                 supabase.from('contabilita_movimenti').select('*')
-                    .or(`mese_competenza.eq.${inizio},and(mese_competenza.lt.${inizio},stato.eq.previsto)`)
+                    .or(`mese_competenza.eq.${inizio},and(mese_competenza.lt.${inizio},stato.eq.previsto),and(stato.eq.pagato,data_pagamento.gte.${inizio},data_pagamento.lt.${fine})`)
                     .order('data_riferimento').order('created_at'),
-                supabase.from('contabilita_saldi').select('*').eq('mese', inizio)
+                supabase.from('contabilita_saldi').select('*').eq('mese', inizio),
+                caricaMovimentiTotali()
             ]);
             if (movRes.error) return mostraErrore('Errore caricamento movimenti', movRes.error);
+            if (totaliRes.error) return mostraErrore('Errore caricamento panoramica complessiva', totaliRes.error);
             movimenti = movRes.data || [];
+            movimentiTotali = totaliRes.data;
             saldi = saldiRes.data || [];
             renderTutto();
+        }
+
+        async function caricaMovimentiTotali() {
+            const pagina = 1000;
+            const risultati = [];
+            for (let inizio = 0; ; inizio += pagina) {
+                const { data, error } = await supabase.from('contabilita_movimenti')
+                    .select('azienda_id,tipo,importo,importo_pagato,stato,controparte,mese_competenza,data_pagamento')
+                    .order('id').range(inizio, inizio + pagina - 1);
+                if (error) return { data: null, error };
+                risultati.push(...(data || []));
+                if (!data || data.length < pagina) return { data: risultati, error: null };
+            }
         }
 
         function filtra(lista) {
@@ -258,14 +342,128 @@
             fogli.innerHTML = visibili.map(renderFoglio).join('');
         }
 
+        function datiGrafico(aziendaId, anno = '') {
+            const mensili = new Map();
+            const aggiungi = (periodo, campo, valore) => {
+                if (anno && !periodo.startsWith(`${anno}-`)) return;
+                if (!mensili.has(periodo)) mensili.set(periodo, { mese: periodo, entratePreviste: 0, uscitePreviste: 0, incassi: 0, pagamenti: 0 });
+                mensili.get(periodo)[campo] += valore;
+            };
+            for (const movimento of movimentiTotali) {
+                if (movimento.azienda_id !== aziendaId || movimento.stato === 'annullato') continue;
+                aggiungi(movimento.mese_competenza.slice(0, 7), movimento.tipo === 'entrata' ? 'entratePreviste' : 'uscitePreviste', Number(movimento.importo));
+                if (movimento.stato === 'pagato' && movimento.data_pagamento) {
+                    aggiungi(movimento.data_pagamento.slice(0, 7), movimento.tipo === 'entrata' ? 'incassi' : 'pagamenti', importoEffettivo(movimento));
+                }
+            }
+            if (!mensili.size) return [];
+            const periodi = [...mensili.keys()].sort();
+            const data = new Date(`${anno ? `${anno}-01` : periodi[0]}-01T00:00:00Z`);
+            const ultimo = anno ? `${anno}-12` : periodi.at(-1);
+            const righe = [];
+            while (data.toISOString().slice(0, 7) <= ultimo) {
+                const periodo = data.toISOString().slice(0, 7);
+                righe.push(mensili.get(periodo) || { mese: periodo, entratePreviste: 0, uscitePreviste: 0, incassi: 0, pagamenti: 0 });
+                data.setUTCMonth(data.getUTCMonth() + 1);
+            }
+            return righe;
+        }
+
+        function apriGrafico() {
+            if (typeof Chart === 'undefined') return mostraErrore('Grafico non disponibile', new Error('Impossibile caricare la libreria dei grafici. Ricarica la pagina e riprova.'));
+            const anni = [...new Set(movimentiTotali.filter(m => m.stato !== 'annullato').flatMap(m => [
+                m.mese_competenza.slice(0, 4), ...(m.stato === 'pagato' && m.data_pagamento ? [m.data_pagamento.slice(0, 4)] : [])
+            ]))].sort().reverse();
+            document.getElementById('graficoAzienda').innerHTML = `<option value="tutte">Tutte (grafici separati)</option>${aziende.map(a => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.nome)}</option>`).join('')}`;
+            document.getElementById('graficoAzienda').value = aziendaCorrente;
+            document.getElementById('graficoAnno').innerHTML = `<option value="">Tutti i periodi</option>${anni.map(anno => `<option value="${anno}">${anno}</option>`).join('')}`;
+            document.getElementById('graficoAnno').value = '';
+            document.getElementById('graficoModal').showModal();
+            renderGrafici();
+        }
+
+        function distruggiGrafici() {
+            graficiContabilita.forEach(grafico => grafico.destroy());
+            graficiContabilita = [];
+        }
+
+        function renderGrafici() {
+            distruggiGrafici();
+            const aziendaId = document.getElementById('graficoAzienda').value;
+            const anno = document.getElementById('graficoAnno').value;
+            const tipo = document.getElementById('graficoTipo').value;
+            const visibili = aziende.filter(a => aziendaId === 'tutte' || a.id === aziendaId);
+            const serie = [
+                { campo: 'entratePreviste', nome: 'Entrate previste', colore: '#0d9488', previsione: true },
+                { campo: 'uscitePreviste', nome: 'Uscite previste', colore: '#f59e0b', previsione: true },
+                { campo: 'incassi', nome: 'Incassi effettivi', colore: '#16a34a' },
+                { campo: 'pagamenti', nome: 'Pagamenti effettivi', colore: '#dc2626' }
+            ];
+            const pannelli = visibili.map(azienda => ({ azienda, righe: datiGrafico(azienda.id, anno) }));
+            document.getElementById('graficiAziende').innerHTML = pannelli.map(({ azienda, righe }, indice) => {
+                const mancanti = movimentiTotali.filter(m => m.azienda_id === azienda.id && m.stato === 'pagato' && !m.data_pagamento).length;
+                const avviso = mancanti ? `<p role="status" class="text-sm text-red-700">${mancanti} movimenti pagati senza data: correggi la data di pagamento per includerli negli effettivi del grafico.</p>` : '';
+                if (!righe.length) return `<section class="bg-white border rounded-xl p-4"><h3 class="font-bold text-indigo-900">${escapeHtml(azienda.nome)}</h3>${avviso}<p class="text-gray-500 mt-3">Nessun movimento nel periodo selezionato.</p></section>`;
+                const totali = serie.map(s => sommaMovimenti(righe, r => r[s.campo]));
+                return `<section class="bg-white border border-gray-200 rounded-xl p-4 sm:p-5 space-y-4">
+                    <h3 class="text-xl font-bold text-indigo-900">${escapeHtml(azienda.nome)}</h3>${avviso}
+                    <div class="grid grid-cols-2 lg:grid-cols-5 gap-3">
+                        ${serie.map((s, i) => `<div class="bg-gray-50 rounded-lg p-3"><p class="text-xs text-gray-500">${s.nome}</p><p class="font-bold">${formatEuro(totali[i])}</p></div>`).join('')}
+                        <div class="bg-indigo-50 rounded-lg p-3"><p class="text-xs text-gray-500">Risultato effettivo</p><p class="font-bold ${totali[2] - totali[3] < 0 ? 'text-red-700' : 'text-indigo-700'}">${formatEuro(totali[2] - totali[3])}</p></div>
+                    </div>
+                    <div class="relative h-80 sm:h-96"><canvas id="graficoContabilita-${indice}" role="img" aria-label="Andamento mensile ${escapeHtml(azienda.nome)}: previsioni, incassi e pagamenti. Dati disponibili nella tabella sottostante."></canvas></div>
+                    <details><summary class="cursor-pointer text-sm font-semibold text-indigo-700">Dati mensili</summary>
+                        <div class="overflow-x-auto mt-3"><table class="w-full text-sm"><caption class="sr-only">Dati mensili ${escapeHtml(azienda.nome)}</caption>
+                            <thead class="bg-gray-100"><tr><th scope="col" class="p-2 text-left">Mese</th>${serie.map(s => `<th scope="col" class="p-2 text-right">${s.nome}</th>`).join('')}<th scope="col" class="p-2 text-right">Risultato effettivo</th></tr></thead>
+                            <tbody>${righe.map(r => `<tr class="border-b"><th scope="row" class="p-2 text-left whitespace-nowrap">${escapeHtml(meseLabel(r.mese))}</th>${serie.map(s => `<td class="p-2 text-right whitespace-nowrap">${formatEuro(r[s.campo])}</td>`).join('')}<td class="p-2 text-right whitespace-nowrap">${formatEuro(r.incassi - r.pagamenti)}</td></tr>`).join('')}</tbody>
+                        </table></div>
+                    </details>
+                </section>`;
+            }).join('') || '<p class="text-center text-gray-500 py-6">Nessuna azienda disponibile.</p>';
+            pannelli.forEach(({ righe }, indice) => {
+                if (!righe.length) return;
+                graficiContabilita.push(new Chart(document.getElementById(`graficoContabilita-${indice}`), {
+                    type: tipo,
+                    data: {
+                        labels: righe.map(r => meseLabel(r.mese)),
+                        datasets: serie.map(s => ({
+                            label: s.nome, data: righe.map(r => r[s.campo]),
+                            borderColor: s.colore, backgroundColor: `${s.colore}99`,
+                            borderWidth: 2, borderDash: s.previsione ? [6, 4] : [],
+                            tension: 0.25, pointRadius: 3, pointHoverRadius: 6
+                        }))
+                    },
+                    options: {
+                        responsive: true, maintainAspectRatio: false,
+                        animation: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? false : { duration: 900, easing: 'easeOutQuart' },
+                        interaction: { mode: 'index', intersect: false },
+                        plugins: {
+                            legend: { position: 'bottom' },
+                            tooltip: { callbacks: { label: item => `${item.dataset.label}: ${formatEuro(item.parsed.y)}` } }
+                        },
+                        scales: { y: { beginAtZero: true, ticks: { callback: valore => formatEuro(valore) } } }
+                    }
+                }));
+            });
+        }
+
         function renderFoglio(azienda) {
             const tutti = movimenti.filter(m => m.azienda_id === azienda.id && m.stato !== 'annullato');
             const uscite = tutti.filter(m => m.tipo === 'uscita');
             const entrate = tutti.filter(m => m.tipo === 'entrata');
-            const somma = (lista, fn = m => Number(m.importo)) => lista.reduce((t, m) => t + fn(m), 0);
-            const totUscite = somma(uscite), evase = somma(uscite.filter(m => m.stato === 'pagato'), importoEffettivo);
-            const scadute = somma(uscite.filter(isScaduto));
-            const previsione = somma(entrate), entrati = somma(entrate.filter(m => m.stato === 'pagato'), importoEffettivo);
+            const somma = sommaMovimenti;
+            const movimentiAzienda = movimentiTotali.filter(m => m.azienda_id === azienda.id && m.stato !== 'annullato');
+            const usciteAzienda = movimentiAzienda.filter(m => m.tipo === 'uscita');
+            const entrateAzienda = movimentiAzienda.filter(m => m.tipo === 'entrata');
+            const totaleUsciteAzienda = somma(usciteAzienda);
+            const pagateAzienda = somma(usciteAzienda.filter(m => m.stato === 'pagato'), importoEffettivo);
+            const totaleEntrateAzienda = somma(entrateAzienda);
+            const incassateAzienda = somma(entrateAzienda.filter(m => m.stato === 'pagato'), importoEffettivo);
+            const utilePrevistoAzienda = totaleEntrateAzienda - totaleUsciteAzienda;
+            const utileEffettivoAzienda = incassateAzienda - pagateAzienda;
+            const riepilogoUscite = riepilogoMensile(uscite), riepilogoEntrate = riepilogoMensile(entrate);
+            const { totale: totUscite, effettivo: evase, scaduto: scadute } = riepilogoUscite;
+            const { totale: previsione, effettivo: entrati } = riepilogoEntrate;
             const saldo = saldi.find(s => s.azienda_id === azienda.id);
             const prevUtile = previsione - totUscite;
             const kpi = (label, valore, classe = '', extra = '') => `<div class="bg-white border border-gray-200 rounded-lg p-3"><p class="text-xs text-gray-500 uppercase">${label}</p><p class="text-lg font-bold mt-0.5 ${classe}">${valore}</p>${extra}</div>`;
@@ -278,11 +476,28 @@
                         <button onclick="apriMovimento('entrata','${azienda.id}')" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold"><i class="fas fa-plus mr-1"></i>Entrata</button>
                     </div>
                 </div>
+                <section class="bg-indigo-50 border border-indigo-200 rounded-lg p-3 space-y-3" aria-label="Panoramica complessiva ${escapeHtml(azienda.nome)}">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <h3 class="font-bold text-indigo-900"><i class="fas fa-chart-pie mr-2 text-indigo-600"></i>Panoramica complessiva · ${escapeHtml(azienda.nome)}</h3>
+                        <p class="text-xs text-indigo-800">Tutti i periodi · escluse le voci annullate · non influenzata dai filtri</p>
+                    </div>
+                    <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+                        ${kpi('Uscite complessive', formatEuro(totaleUsciteAzienda), 'text-red-700', `<p class="text-xs text-gray-500">${usciteAzienda.length} voci</p>`)}
+                        ${kpi('Pagate effettivamente', formatEuro(pagateAzienda), 'text-gray-700')}
+                        ${kpi('Da pagare / differenza', formatEuro(totaleUsciteAzienda - pagateAzienda), 'text-amber-700')}
+                        ${kpi('Entrate complessive', formatEuro(totaleEntrateAzienda), 'text-emerald-700', `<p class="text-xs text-gray-500">${entrateAzienda.length} voci</p>`)}
+                        ${kpi('Incassate effettivamente', formatEuro(incassateAzienda), 'text-gray-700')}
+                        ${kpi('Da incassare / differenza', formatEuro(totaleEntrateAzienda - incassateAzienda), 'text-amber-700')}
+                        ${kpi('Risultato previsto', formatEuro(utilePrevistoAzienda), utilePrevistoAzienda < 0 ? 'text-red-700' : 'text-indigo-700')}
+                        ${kpi('Risultato effettivo', formatEuro(utileEffettivoAzienda), utileEffettivoAzienda < 0 ? 'text-red-700' : 'text-indigo-700')}
+                    </div>
+                </section>
+                <p class="text-xs text-gray-600">Previsioni: mese del foglio e arretrati aperti. Incassi e pagamenti effettivi: solo alla data di pagamento del mese selezionato, anche per scadenze di altri mesi.</p>
                 <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
                     ${kpi('Totale uscite', formatEuro(totUscite), 'text-red-700')}
-                    ${kpi('Uscite evase', formatEuro(evase), 'text-gray-700', `<p class="text-xs text-gray-500">da pagare ${formatEuro(totUscite - evase)}${scadute ? ` · <span class="text-red-600 font-semibold">scadute ${formatEuro(scadute)}</span>` : ''}</p>`)}
+                    ${kpi('Uscite evase nel mese', formatEuro(evase), 'text-gray-700', `<p class="text-xs text-gray-500">da pagare ${formatEuro(riepilogoUscite.aperto)}${scadute ? ` · <span class="text-red-600 font-semibold">scadute ${formatEuro(scadute)}</span>` : ''}</p>`)}
                     ${kpi('Previsione entrate', formatEuro(previsione), 'text-emerald-700')}
-                    ${kpi('Effettivi entrati', formatEuro(entrati), 'text-gray-700', `<p class="text-xs text-gray-500">da incassare ${formatEuro(previsione - entrati)}</p>`)}
+                    ${kpi('Effettivi entrati nel mese', formatEuro(entrati), 'text-gray-700', `<p class="text-xs text-gray-500">da incassare ${formatEuro(riepilogoEntrate.aperto)}</p>`)}
                     ${kpi('Prev. utile', formatEuro(prevUtile), prevUtile < 0 ? 'text-red-700' : 'text-indigo-700')}
                     ${kpi('Utile effettivo', formatEuro(entrati - evase), entrati - evase < 0 ? 'text-red-700' : 'text-indigo-700', '<p class="text-xs text-gray-500">incassato − pagato</p>')}
                     <button onclick="apriSaldo('${azienda.id}')" class="text-left bg-white border border-indigo-200 rounded-lg p-3 hover:border-indigo-400 md:col-span-2"><p class="text-xs text-gray-500 uppercase">Saldo banca attuale <i class="fas fa-pen text-indigo-400 ml-1 no-print"></i></p><p class="text-lg font-bold mt-0.5 ${Number(saldo?.saldo_banca) < 0 ? 'text-red-700' : ''}">${saldo?.saldo_banca != null ? formatEuro(saldo.saldo_banca) : '<span class="text-gray-400 text-sm">clicca per inserire</span>'}</p>${saldo?.note ? `<p class="text-xs text-gray-500">${escapeHtml(saldo.note)}</p>` : ''}</button>
@@ -296,18 +511,21 @@
             const uscita = tipo === 'uscita';
             const righe = lista.map(m => {
                 const riportato = m.mese_competenza < meseIso(mese);
+                const altroFoglio = m.mese_competenza !== meseIso(mese);
                 const scaduto = isScaduto(m);
+                const scadenza = scadenzaRiba(m.data_riferimento, m.metodo);
                 const anagrafica = uscita ? fornitori.find(f => f.id === m.fornitore_id)?.ragione_sociale : nomeCliente(clienti.find(c => c.id === m.cliente_id));
                 const badge = m.stato === 'pagato'
                     ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-semibold"><i class="fas fa-check"></i>${uscita ? 'Pagato' : 'Incassato'} ${formatData(m.data_pagamento)}</span>`
-                    : scaduto ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-100 text-red-800 text-xs font-semibold"><i class="fas fa-triangle-exclamation"></i>${uscita ? 'Scaduto' : `Da incassare · ${giorniDa(m.data_riferimento)} gg`}</span>`
-                    : `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-xs font-semibold">${uscita ? 'Da pagare' : `Da incassare${giorniDa(m.data_riferimento) > 0 ? ` · ${giorniDa(m.data_riferimento)} gg` : ''}`}</span>`;
+                    : scaduto ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-100 text-red-800 text-xs font-semibold"><i class="fas fa-triangle-exclamation"></i>${uscita ? 'Scaduto' : `Da incassare · ${giorniDa(scadenza || m.data_riferimento)} gg`}</span>`
+                    : `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-xs font-semibold">${uscita ? 'Da pagare' : `Da incassare${!scadenza && giorniDa(m.data_riferimento) > 0 ? ` · ${giorniDa(m.data_riferimento)} gg` : ''}`}</span>`;
                 return `<tr class="${m.stato === 'pagato' ? 'riga-pagata' : ''} ${scaduto ? 'riga-scaduta bg-red-50/40' : ''} hover:bg-indigo-50/40">
                     <td class="px-3 py-2"><div class="font-semibold">${escapeHtml(m.controparte)}${m.ricorrente_id ? ' <i class="fas fa-rotate text-gray-400 text-xs" title="Voce ricorrente"></i>' : ''}</div>
                         <div class="text-xs text-gray-500">${[anagrafica && anagrafica !== m.controparte ? anagrafica : '', m.descrizione, m.riferimento ? `Rif. ${m.riferimento}` : '', CATEGORIE[m.categoria] && m.categoria !== 'altro' ? CATEGORIE[m.categoria] : ''].filter(Boolean).map(escapeHtml).join(' · ')}</div>
-                        ${riportato ? `<div class="text-xs text-indigo-600 font-semibold"><i class="fas fa-share"></i> riportato da ${escapeHtml(meseLabel(m.mese_competenza.slice(0, 7)))}</div>` : ''}</td>
+                        ${pagatoNelMese(m) && altroFoglio ? `<div class="text-xs text-indigo-600 font-semibold">${uscita ? 'Pagamento' : 'Incasso'} del mese · riferimento al foglio di ${escapeHtml(meseLabel(m.mese_competenza.slice(0, 7)))}</div>` : riportato ? `<div class="text-xs text-indigo-600 font-semibold"><i class="fas fa-share"></i> riportato da ${escapeHtml(meseLabel(m.mese_competenza.slice(0, 7)))}</div>` : ''}
+                        ${m.stato === 'pagato' && !pagatoNelMese(m) ? `<div class="text-xs text-gray-500">Conteggiato negli effettivi di ${m.data_pagamento ? escapeHtml(meseLabel(m.data_pagamento.slice(0, 7))) : 'data pagamento mancante: verificare la voce'}</div>` : ''}</td>
                     <td class="px-3 py-2 text-right font-semibold whitespace-nowrap"><span class="importo">${formatEuro(m.importo)}</span>${m.stato === 'pagato' && m.importo_pagato != null && Number(m.importo_pagato) !== Number(m.importo) ? `<div class="text-xs text-emerald-700">eff. ${formatEuro(m.importo_pagato)}</div>` : ''}</td>
-                    <td class="px-3 py-2 whitespace-nowrap ${scaduto ? 'text-red-700 font-semibold' : ''}">${formatData(m.data_riferimento)}</td>
+                    <td class="px-3 py-2 whitespace-nowrap ${scaduto ? 'text-red-700 font-semibold' : ''}">${formatData(scadenza || m.data_riferimento)}${scadenza ? `<div class="text-xs text-gray-500">Ri.Ba. ${escapeHtml(m.metodo.slice(5))} gg FM<br>Documento: ${formatData(m.data_riferimento)}</div>` : ''}</td>
                     <td class="px-3 py-2">${badge}</td>
                     <td class="px-3 py-2 text-right whitespace-nowrap no-print">
                         ${m.stato === 'pagato'
@@ -321,9 +539,9 @@
             return `<div class="bg-white border ${uscita ? 'border-red-200' : 'border-emerald-200'} rounded-lg overflow-hidden">
                 <div class="px-3 py-2 ${uscita ? 'bg-red-600' : 'bg-emerald-600'} text-white font-bold text-sm flex justify-between"><span><i class="fas ${uscita ? 'fa-arrow-up' : 'fa-arrow-down'} mr-2"></i>${uscita ? 'USCITE — Creditori' : 'ENTRATE — Debitori'}</span><span>${lista.length} voci</span></div>
                 <div class="overflow-x-auto"><table class="w-full text-sm">
-                    <thead class="bg-gray-100 text-gray-600 uppercase text-xs"><tr><th class="px-3 py-2 text-left">${uscita ? 'Creditore' : 'Debitore'}</th><th class="px-3 py-2 text-right">Importo</th><th class="px-3 py-2 text-left">${uscita ? 'Scadenza' : 'Emissione'}</th><th class="px-3 py-2 text-left">Stato</th><th class="px-3 py-2 no-print"></th></tr></thead>
+                    <thead class="bg-gray-100 text-gray-600 uppercase text-xs"><tr><th class="px-3 py-2 text-left">${uscita ? 'Creditore' : 'Debitore'}</th><th class="px-3 py-2 text-right">Importo</th><th class="px-3 py-2 text-left">${uscita ? 'Scadenza' : 'Emissione / scadenza Ri.Ba.'}</th><th class="px-3 py-2 text-left">Stato</th><th class="px-3 py-2 no-print"></th></tr></thead>
                     <tbody class="divide-y divide-gray-100">${righe || `<tr><td colspan="5" class="px-3 py-6 text-center text-gray-400">Nessuna voce</td></tr>`}</tbody>
-                    <tfoot class="bg-gray-50 font-bold text-sm"><tr><td class="px-3 py-2 text-right">${uscita ? 'Totale uscite' : 'Previsione'}</td><td class="px-3 py-2 text-right">${formatEuro(totale)}</td><td colspan="3" class="px-3 py-2 text-gray-600">${uscita ? 'Uscite evase' : 'Effettivi entrati'}: <span class="text-gray-900">${formatEuro(effettivo)}</span></td></tr></tfoot>
+                    <tfoot class="bg-gray-50 font-bold text-sm"><tr><td class="px-3 py-2 text-right">${uscita ? 'Totale uscite previste' : 'Previsione'}</td><td class="px-3 py-2 text-right">${formatEuro(totale)}</td><td colspan="3" class="px-3 py-2 text-gray-600">${uscita ? 'Uscite evase nel mese' : 'Effettivi entrati nel mese'}: <span class="text-gray-900">${formatEuro(effettivo)}</span></td></tr></tfoot>
                 </table></div></div>`;
         }
 
@@ -335,10 +553,37 @@
             document.getElementById('movimentoHeader').className = `${uscita ? 'bg-red-600' : 'bg-emerald-600'} text-white px-5 sm:px-7 py-5 flex items-center justify-between gap-4 flex-shrink-0`;
             document.getElementById('movimentoTitle').textContent = `${editingId ? 'Modifica' : 'Nuova'} ${uscita ? 'uscita' : 'entrata'}`;
             document.getElementById('mControparteLabel').textContent = uscita ? 'Creditore *' : 'Debitore *';
-            document.getElementById('mDataLabel').textContent = uscita ? 'Data scadenza *' : 'Data emissione *';
+            aggiornaMetodo(false);
             document.getElementById('mCollegaLabel').textContent = uscita ? 'Collega a fornitore' : 'Collega a cliente';
             popolaCollega('mCollega', uscita);
-            document.getElementById('controparteList').innerHTML = [...new Set(movimenti.filter(m => m.tipo === tipoForm()).map(m => m.controparte))].map(n => `<option value="${escapeHtml(n)}">`).join('');
+            popolaControparti(tipoForm());
+        }
+
+        function popolaControparti(tipo, prefisso = 'm') {
+            const predefiniti = tipo === 'uscita' ? ['Unicredit', 'INPS', 'Agenzia delle Entrate'] : [];
+            const salvati = [...movimentiTotali, ...ricorrenti].filter(m => m.tipo === tipo).map(m => m.controparte);
+            const nomi = new Map();
+            for (const valore of [...predefiniti, ...salvati]) {
+                const nome = (valore || '').trim();
+                if (nome && !nomi.has(nome.toLocaleLowerCase('it-IT'))) nomi.set(nome.toLocaleLowerCase('it-IT'), nome);
+            }
+            const scelta = document.getElementById(`${prefisso}ControparteScelta`);
+            scelta.innerHTML = '<option value="">Inserisci un nuovo nome...</option>' + [...nomi.values()].sort((a, b) => a.localeCompare(b, 'it-IT')).map(nome => `<option value="${escapeHtml(nome)}">${escapeHtml(nome)}</option>`).join('');
+            const corrente = document.getElementById(`${prefisso}Controparte`).value.trim().toLocaleLowerCase('it-IT');
+            scelta.value = nomi.get(corrente) || '';
+        }
+
+        function selezionaControparte(prefisso) {
+            const nome = document.getElementById(`${prefisso}ControparteScelta`).value;
+            const campo = document.getElementById(`${prefisso}Controparte`);
+            campo.value = nome;
+            document.getElementById(`${prefisso}Collega`).value = '';
+            if (!nome) campo.focus();
+        }
+
+        function modificaControparte(prefisso) {
+            document.getElementById(`${prefisso}ControparteScelta`).value = '';
+            document.getElementById(`${prefisso}Collega`).value = '';
         }
 
         function popolaCollega(selectId, uscita, selezionato = '') {
@@ -350,10 +595,26 @@
             const id = document.getElementById('mCollega').value;
             if (!id) return;
             const nome = tipoForm() === 'uscita' ? fornitori.find(f => f.id === id)?.ragione_sociale : nomeCliente(clienti.find(c => c.id === id));
-            if (nome) document.getElementById('mControparte').value = nome;
+            if (nome) {
+                document.getElementById('mControparte').value = nome;
+                popolaControparti(tipoForm());
+            }
         }
 
-        function sincronizzaMese() { const d = document.getElementById('mData').value; if (d) document.getElementById('mMese').value = d.slice(0, 7); }
+        function aggiornaMetodo(sincronizza = true) {
+            const metodo = document.getElementById('mMetodo').value;
+            const riba = /^riba_(30|60|90|120)$/.test(metodo);
+            document.getElementById('mDataLabel').textContent = riba ? 'Data fattura / documento *' : tipoForm() === 'uscita' ? 'Data scadenza *' : 'Data emissione *';
+            document.getElementById('mScadenzaWrap').classList.toggle('hidden', !riba);
+            document.getElementById('mScadenza').value = scadenzaRiba(document.getElementById('mData').value, metodo) || '';
+            if (sincronizza) sincronizzaMese();
+        }
+        function sincronizzaMese() {
+            const data = document.getElementById('mData').value;
+            const scadenza = scadenzaRiba(data, document.getElementById('mMetodo').value);
+            document.getElementById('mScadenza').value = scadenza || '';
+            if (data) document.getElementById('mMese').value = (scadenza || data).slice(0, 7);
+        }
         function aggiornaStatoForm() { const pagato = document.getElementById('mStato').value === 'pagato'; document.querySelectorAll('.pagato-only').forEach(el => el.classList.toggle('hidden', !pagato)); if (pagato && !document.getElementById('mDataPagamento').value) document.getElementById('mDataPagamento').value = oggi(); }
 
         function apriMovimento(tipo, aziendaId = null, dati = null) {
@@ -381,7 +642,7 @@
             popolaCollega('mCollega', (dati?.tipo || tipo) === 'uscita', dati?.fornitore_id || dati?.cliente_id || '');
             aggiornaStatoForm();
             document.getElementById('movimentoModal').classList.remove('hidden');
-            document.getElementById('mControparte').focus();
+            document.getElementById('mControparteScelta').focus();
         }
 
         function chiudiMovimento() { document.getElementById('movimentoModal').classList.add('hidden'); editingId = null; }
@@ -513,6 +774,7 @@
             const { data, error } = await supabase.from('contabilita_ricorrenti').select('*').order('tipo').order('giorno').order('controparte');
             if (error) return mostraErrore('Errore caricamento ricorrenti', error);
             ricorrenti = data || [];
+            popolaControparti(document.getElementById('rTipo').value, 'r');
             const righe = ricorrenti.map(r => `<tr class="${r.attivo ? '' : 'text-gray-400'}">
                 <td class="px-3 py-2 font-semibold">${escapeHtml(nomeAzienda(r.azienda_id))}</td>
                 <td class="px-3 py-2"><span class="px-2 py-0.5 rounded-full text-xs font-semibold ${r.tipo === 'uscita' ? 'bg-red-100 text-red-800' : 'bg-emerald-100 text-emerald-800'}">${r.tipo}</span></td>
@@ -526,7 +788,11 @@
             document.getElementById('ricorrentiVuote').classList.toggle('hidden', ricorrenti.length > 0);
         }
 
-        function popolaCollegaRicorrente(selezionato = '') { popolaCollega('rCollega', document.getElementById('rTipo').value === 'uscita', selezionato); }
+        function popolaCollegaRicorrente(selezionato = '') {
+            const tipo = document.getElementById('rTipo').value;
+            popolaCollega('rCollega', tipo === 'uscita', selezionato);
+            popolaControparti(tipo, 'r');
+        }
 
         function resetRicorrenteForm() {
             document.getElementById('ricorrenteForm').reset();
@@ -613,9 +879,9 @@
         // ---------- Export ----------
         function esportaCsv() {
             const visibili = aziendaCorrente === 'tutte' ? aziende : aziende.filter(a => a.id === aziendaCorrente);
-            const righe = [['Azienda', 'Tipo', 'Controparte', 'Descrizione', 'Categoria', 'Importo', 'Data', 'Mese foglio', 'Stato', 'Data pagamento', 'Importo effettivo', 'Metodo', 'Riferimento', 'Note']];
+            const righe = [['Azienda', 'Tipo', 'Controparte', 'Descrizione', 'Categoria', 'Importo', 'Data', 'Mese foglio', 'Stato', 'Data pagamento', 'Importo effettivo', 'Metodo', 'Riferimento', 'Note', 'Scadenza Ri.Ba.', 'Previsione nel foglio selezionato', 'Effettivo nel mese selezionato']];
             for (const a of visibili) for (const m of filtra(movimenti.filter(m => m.azienda_id === a.id))) {
-                righe.push([a.nome, m.tipo, m.controparte, m.descrizione, CATEGORIE[m.categoria] || m.categoria, Number(m.importo).toFixed(2).replace('.', ','), formatData(m.data_riferimento), meseLabel(m.mese_competenza.slice(0, 7)), m.stato, m.data_pagamento ? formatData(m.data_pagamento) : '', m.importo_pagato != null ? Number(m.importo_pagato).toFixed(2).replace('.', ',') : '', m.metodo, m.riferimento, m.note]);
+                righe.push([a.nome, m.tipo, m.controparte, m.descrizione, CATEGORIE[m.categoria] || m.categoria, Number(m.importo).toFixed(2).replace('.', ','), formatData(m.data_riferimento), meseLabel(m.mese_competenza.slice(0, 7)), m.stato, m.data_pagamento ? formatData(m.data_pagamento) : '', m.importo_pagato != null ? Number(m.importo_pagato).toFixed(2).replace('.', ',') : '', m.metodo, m.riferimento, m.note, scadenzaRiba(m.data_riferimento, m.metodo) ? formatData(scadenzaRiba(m.data_riferimento, m.metodo)) : '', (previstoNelFoglio(m) ? Number(m.importo) : 0).toFixed(2).replace('.', ','), (pagatoNelMese(m) ? importoEffettivo(m) : 0).toFixed(2).replace('.', ',')]);
             }
             const csv = righe.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
             const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' })), download: `contabilita-${mese}${aziendaCorrente !== 'tutte' ? `-${nomeAzienda(aziendaCorrente)}` : ''}.csv` });

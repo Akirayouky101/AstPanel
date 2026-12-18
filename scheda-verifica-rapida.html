@@ -1,12 +1,16 @@
 <!DOCTYPE html>
 <html lang="it">
 <head>
+    <link rel="stylesheet" href="/panel-layout.css">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Schede Verifica Elettrica</title>
     <link rel="icon" href="logo_zg.jpg" type="image/jpeg">
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="/verification-access.js"></script>
+    <script src="/verification-rounds.js"></script>
+    <link rel="stylesheet" href="/verification-rounds.css">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.4/jspdf.plugin.autotable.min.js"></script>
@@ -96,15 +100,23 @@
     </style>
 </head>
 <body class="bg-gray-100 min-h-screen">
+    <nav class="panel-topbar" aria-label="Navigazione principale"><a href="/admin-functional.html"><span aria-hidden="true">←</span> Torna alla Dashboard</a></nav>
+<div id="verificheAccessGate" class="max-w-lg mx-auto mt-12 bg-white rounded-2xl p-6" role="status">
+    <h1 class="text-xl font-bold mb-3">Verifiche</h1>
+    <p id="verificheAccessMessage">Verifica dell'abilitazione...</p>
+    <button onclick="window.location.reload()" class="mt-4 px-4 py-2 bg-green-700 text-white rounded-lg">Riprova</button>
+    <a href="/" class="ml-3 underline">Torna all'accesso</a>
+</div>
 
 <!-- ═══════════════════════════════════════════════════════════ -->
 <!-- VIEW 1: LISTA SCHEDE                                        -->
 <!-- ═══════════════════════════════════════════════════════════ -->
 <div id="viewLista" class="view no-print">
+    <div id="activeRoundPanel" hidden class="mx-6 mt-4 p-4 bg-white border border-green-200 rounded-xl"></div>
     <!-- Top bar -->
     <div class="bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between flex-wrap gap-3">
         <div class="flex items-center gap-3">
-            <a href="admin-functional.html" class="flex items-center gap-2 text-gray-500 hover:text-green-700 text-sm font-bold transition">
+            <a href="pannello-utente.html" id="verificheDashboardLink" class="flex items-center gap-2 text-gray-500 hover:text-green-700 text-sm font-bold transition">
                 <i class="fas fa-arrow-left"></i> Dashboard
             </a>
             <span class="text-gray-200">|</span>
@@ -117,6 +129,9 @@
             </div>
         </div>
         <div class="flex gap-2 flex-wrap">
+            <button id="nuovaTornataButton" hidden style="display:none" onclick="apriNuovaTornata()" class="px-4 py-2 bg-blue-700 text-white rounded-xl text-sm font-bold">
+                Nuova tornata senza esiti
+            </button>
             <button onclick="esportaTutti()" class="flex items-center gap-1.5 px-3 py-2 bg-amber-50 text-amber-700 border border-amber-200 rounded-xl text-xs font-bold hover:bg-amber-100 transition" title="Esporta tutte le schede in un unico file Excel">
                 <i class="fas fa-file-excel"></i> Esporta Excel
             </button>
@@ -173,6 +188,7 @@
         </div>
 
         <!-- Griglia schede -->
+        <p id="selezioneTornataStatus" class="mb-3 text-sm text-gray-600" role="status"></p>
         <div id="listaGrid" class="hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
     </div>
 </div>
@@ -393,22 +409,52 @@
         }
     }
 
+    function localDateToISO(date) {
+        if (!(date instanceof Date) || Number.isNaN(date.getTime())) return '';
+        const year = String(date.getFullYear()).padStart(4, '0');
+        const month = String(date.getMonth() + 1).padStart(2, '0');
+        const day = String(date.getDate()).padStart(2, '0');
+        return `${year}-${month}-${day}`;
+    }
+
+    function getTodayISODate() {
+        return localDateToISO(new Date());
+    }
+
+    function dateFromISO(iso) {
+        const match = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!match) return null;
+        const year = Number(match[1]);
+        const month = Number(match[2]);
+        const day = Number(match[3]);
+        const date = new Date(year, month - 1, day);
+        return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day
+            ? date
+            : null;
+    }
+
     function toISODate(value) {
         if (!value) return '';
-        const match = String(value).match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})$/);
-        if (match) {
-            const [, dd, mm, yyyy] = match;
-            const d = new Date(`${yyyy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}T00:00:00`);
-            if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+        const text = String(value).trim();
+        const localMatch = text.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})$/);
+        const isoMatch = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (localMatch || isoMatch) {
+            const parts = (localMatch || isoMatch).slice(1).map(Number);
+            const [year, month, day] = localMatch
+                ? [parts[2], parts[1], parts[0]]
+                : parts;
+            const date = new Date(year, month - 1, day);
+            if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return '';
+            return localDateToISO(date);
         }
-        const d = new Date(value);
-        return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
+        const date = new Date(text);
+        return localDateToISO(date);
     }
 
     function formatDateForDisplay(iso) {
         if (!iso) return '';
-        const [y, m, d] = iso.split('-');
-        const date = new Date(`${y}-${m}-${d}T00:00:00`);
+        const date = dateFromISO(iso);
+        if (!date) return '';
         return date.toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric' });
     }
 
@@ -422,7 +468,7 @@
             allowInput: true,
             clickOpens: true,
             onChange: (selectedDates) => {
-                const iso = selectedDates[0] ? selectedDates[0].toISOString().slice(0, 10) : '';
+                const iso = selectedDates[0] ? localDateToISO(selectedDates[0]) : '';
                 setDataVerificaValue(iso, true);
             }
         });
@@ -431,10 +477,11 @@
     function setDataVerificaValue(iso, save = true) {
         const input = document.getElementById('campoDataVerifica');
         const hidden = document.getElementById('campoDataVerificaIso');
-        hidden.value = iso || '';
-        input.value = iso ? formatDateForDisplay(iso) : '';
+        const date = iso ? dateFromISO(iso) : null;
+        hidden.value = date ? localDateToISO(date) : '';
+        input.value = date ? formatDateForDisplay(hidden.value) : '';
         if (calendarioDataVerificaInstance) {
-            calendarioDataVerificaInstance.setDate(iso ? new Date(`${iso}T00:00:00`) : null, false);
+            calendarioDataVerificaInstance.setDate(date, false);
         }
         if (save) autoSalva();
     }
@@ -454,6 +501,31 @@
     const SUPABASE_URL = 'https://hrqhckksrunniqnzqogk.supabase.co';
     const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_5ELJc_IthD1LTrZ9P9v1NA_CpA5G-4j';
     const sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+    let verificheAllowed = false;
+    let gestoreTornate = false;
+    const schedeSelezionateTornata = new Set();
+    let verificationViewBeforeDenial = 'viewLista';
+    async function checkVerificheAccess() {
+        try {
+            verificheAllowed = await window.VerificationAccess.allowed(sbClient);
+            if (!verificheAllowed) throw new Error('Accesso non abilitato. Chiedi a Tecnico, Titolare o Segreteria.');
+            document.getElementById('verificheAccessGate').classList.add('hidden');
+            if (!document.querySelector('.view.active')) mostraView(verificationViewBeforeDenial);
+            return true;
+        } catch (error) {
+            verificheAllowed = false;
+            clearTimeout(saveTimeout);
+            const activeView = document.querySelector('.view.active');
+            if (activeView) verificationViewBeforeDenial = activeView.id;
+            document.querySelectorAll('.view').forEach(view => view.classList.remove('active'));
+            document.querySelectorAll('body > div[id^="modal"]').forEach(modal => modal.classList.add('hidden'));
+            document.getElementById('modalNuovaTornata')?.remove();
+            document.getElementById('verificheAccessGate').classList.remove('hidden');
+            document.getElementById('verificheAccessMessage').textContent = error.message;
+            console.error('Accesso Verifiche:', error);
+            return false;
+        }
+    }
 
     let righe = [];
     let schedaId = new URLSearchParams(window.location.search).get('id') || null;
@@ -470,6 +542,7 @@
 
     // -- Navigazione viste -----------------------------------------
     function mostraView(id) {
+        if (!verificheAllowed) return;
         document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
         document.getElementById(id).classList.add('active');
     }
@@ -489,27 +562,34 @@
         document.getElementById('listaGrid').classList.add('hidden');
         document.getElementById('barraRicerca').classList.add('hidden');
 
-        // Fetch gruppi (può fallire se la migration non è ancora stata eseguita)
-        const gruppiRes = await sbClient.from('gruppi_schede').select('id, nome, note, parent_id').order('nome');
-        listaGruppi = gruppiRes.error ? [] : (gruppiRes.data || []);
+        if (!await checkVerificheAccess()) return;
+        const gruppiRes = await sbClient.from('gruppi_schede').select('*').order('nome');
+        if (gruppiRes.error) {
+            document.getElementById('listaLoading').classList.add('hidden');
+            alert('Errore caricamento gruppi: ' + gruppiRes.error.message);
+            return;
+        }
+        listaGruppi = gruppiRes.data || [];
 
-        // Fetch schede: prima prova con gruppo_id, poi fallback senza
-        let schedeRes = await sbClient.from('schede_verifica')
+        const schedeRes = await sbClient.from('schede_verifica')
             .select('id, luogo, quadro, righe, gruppo_id, data_verifica, updated_at, created_at')
             .order('updated_at', { ascending: false });
-        if (schedeRes.error) {
-            // fallback senza gruppo_id (migration non ancora eseguita)
-            schedeRes = await sbClient.from('schede_verifica')
-                .select('id, luogo, quadro, righe, data_verifica, updated_at, created_at')
-                .order('updated_at', { ascending: false });
-        }
 
         document.getElementById('listaLoading').classList.add('hidden');
+        if (schedeRes.error) {
+            alert('Errore caricamento schede: ' + schedeRes.error.message);
+            return;
+        }
         listaSchede = schedeRes.data || [];
+        await loadActiveVerificationRound();
+        for (const id of schedeSelezionateTornata) {
+            if (!listaSchede.some(s => s.id === id)) schedeSelezionateTornata.delete(id);
+        }
         renderLista();
     }
 
     function renderLista() {
+        renderActiveVerificationRound();
         const grid = document.getElementById('listaGrid');
 
         _aggiornaBreadcrumb();
@@ -540,6 +620,7 @@
         grid.classList.remove('hidden');
         document.getElementById('barraRicerca').classList.remove('hidden');
         grid.innerHTML = html;
+        aggiornaSelezioneTornata();
 
         const cercaVal = document.getElementById('cercaSchede').value;
         if (cercaVal) filtraSchede(cercaVal);
@@ -573,18 +654,24 @@
 
     function _htmlSchedaCard(s) {
         const rows    = Array.isArray(s.righe) ? s.righe : [];
+        const pending = rows.filter(r => r.tipo !== 'divisore' && !r.esito).length;
         const nonOk   = rows.filter(r => r.esito === 'NON OK').length;
         const data_str = new Date(s.updated_at).toLocaleDateString('it-IT', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' });
         const luogo   = s.luogo  || '<span class="italic text-gray-300">Luogo non inserito</span>';
         const quadro  = s.quadro || '<span class="italic text-gray-300">Quadro non inserito</span>';
         const badge   = nonOk > 0
             ? `<span class="px-2 py-0.5 bg-red-100 text-red-700 rounded-full text-xs font-bold">${nonOk} NON OK</span>`
-            : `<span class="px-2 py-0.5 bg-green-100 text-green-700 rounded-full text-xs font-bold">Tutti OK</span>`;
+            : pending > 0
+                ? `<span class="px-2 py-0.5 bg-gray-100 text-gray-700 rounded-full text-xs font-bold">${pending} da verificare</span>`
+                : `<span class="px-2 py-0.5 bg-green-100 text-green-700 rounded-full text-xs font-bold">${rows.filter(r => r.tipo !== 'divisore').length ? 'Tutti OK' : 'Nessuna verifica'}</span>`;
         return `
         <div class="bg-white rounded-2xl shadow-sm border-2 border-gray-100 hover:border-green-300 hover:shadow-md transition-all cursor-pointer group"
              onclick="apriScheda('${s.id}')"
              data-search="${(s.luogo||'').toLowerCase()} ${(s.quadro||'').toLowerCase()}">
             <div class="p-5">
+                ${gestoreTornate ? `<label onclick="event.stopPropagation()" class="flex gap-2 mb-3 text-xs text-gray-600">
+                    <input type="checkbox" ${schedeSelezionateTornata.has(s.id) ? 'checked' : ''} onchange="selezionaPerTornata('${s.id}',this.checked)"> Seleziona per nuova tornata
+                </label>` : ''}
                 <div class="flex items-start justify-between mb-3">
                     <div class="w-9 h-9 bg-green-50 rounded-xl flex items-center justify-center group-hover:bg-green-100 transition">
                         <i class="fas fa-clipboard-check text-green-600 text-sm"></i>
@@ -622,7 +709,7 @@
     function _htmlGruppoCard(g) {
         const subGruppi  = listaGruppi.filter(sg => sg.parent_id === g.id);
         const schedeDir  = listaSchede.filter(s => s.gruppo_id === g.id);
-        const allSchede  = [...schedeDir, ...subGruppi.flatMap(sg => listaSchede.filter(s => s.gruppo_id === sg.id))];
+        const allSchede  = _getSchedeGruppo(g.id);
         const nSchede    = allSchede.length;
         const nSub       = subGruppi.length;
         const nonOk      = allSchede.reduce((acc, s) => acc + (Array.isArray(s.righe) ? s.righe.filter(r => r.esito === 'NON OK').length : 0), 0);
@@ -647,6 +734,7 @@
                 </div>
                 <div class="font-bold text-gray-800 text-sm leading-snug mb-1 truncate">${esc(g.nome)}</div>
                 <div class="text-gray-400 text-xs mb-4">${subtitle}</div>
+                <div class="mb-3">${verificationVisibilityButton(g)}</div>
                 <div class="flex items-center justify-end gap-1">
                     <button onclick="event.stopPropagation(); esportaGruppoPDF('${g.id}','${escJS(g.nome)}')"
                         class="text-gray-200 hover:text-rose-500 transition p-1" title="Esporta PDF">
@@ -699,7 +787,7 @@
         righe = [];
         document.getElementById('campoLuogo').value = '';
         document.getElementById('campoQuadro').value = '';
-        setDataVerificaValue('', false);
+        setDataVerificaValue(getTodayISODate(), false);
         window.history.replaceState({}, '', window.location.pathname);
         document.getElementById('saveStatus').innerHTML = '';
         mostraView('viewScheda');
@@ -778,6 +866,7 @@
 
     // -- Salva su Supabase -----------------------------------------
     async function salvaScheda() {
+        if (!verificheAllowed) { setSaveStatus('error'); return; }
         if (isSaving) return;
         isSaving = true;
         clearTimeout(saveTimeout);
@@ -852,7 +941,7 @@
     }
 
     function aggiungiRiga(skipSave = false) {
-        righe.push({ ubicazione: '', marca: '', npoli: '', codice: '', esito: 'OK' });
+        righe.push({ ubicazione: '', marca: '', npoli: '', codice: '', esito: '' });
         renderRighe();
         setTimeout(() => {
             const inputs = document.querySelectorAll('#righeBody input[data-ubicazione]');
@@ -888,7 +977,7 @@
     }
 
     function toggleEsito(idx) {
-        righe[idx].esito = righe[idx].esito === 'OK' ? 'NON OK' : 'OK';
+        righe[idx].esito = righe[idx].esito === 'OK' ? 'NON OK' : righe[idx].esito === 'NON OK' ? '' : 'OK';
         renderRighe();
         autoSalva();
     }
@@ -961,10 +1050,10 @@
                 </td>
                 <td class="px-1 py-1 text-center">
                     <button onclick="toggleEsito(${i})"
-                        class="px-3 py-1 rounded-lg text-xs font-bold no-print ${r.esito === 'NON OK' ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'}">
-                        ${r.esito}
+                        class="px-3 py-1 rounded-lg text-xs font-bold no-print ${r.esito === 'NON OK' ? 'bg-red-100 text-red-700' : r.esito === 'OK' ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-600'}">
+                        ${r.esito || 'Da verificare'}
                     </button>
-                    <span class="hidden print-only text-xs font-bold ${r.esito === 'NON OK' ? 'text-red-600' : 'text-green-700'}">${r.esito}</span>
+                    <span class="hidden print-only text-xs font-bold ${r.esito === 'NON OK' ? 'text-red-600' : 'text-green-700'}">${r.esito || ''}</span>
                 </td>
                 <td class="px-1 py-1 text-center no-print">
                     <button onclick="spostaRiga(${i}, -1)" class="text-gray-300 hover:text-green-500 transition p-0.5" title="Sposta su" ${i === 0 ? 'disabled style="opacity:0.25;cursor:default"' : ''}>
@@ -1014,7 +1103,7 @@
         return [
             ['SCHEDA_ID', id],
             ['#', 'UBICAZIONE', 'MARCA', 'N\u00b0 POLI', 'CODICE', 'ESITO'],
-            ...(() => { let n=0; return rows.map(r => r.tipo === 'divisore' ? ['---', r.testo||'', '', '', '', ''] : [++n, r.ubicazione||'', r.marca||'', r.npoli||'', r.codice||'', r.esito||'OK']); })()
+            ...(() => { let n=0; return rows.map(r => r.tipo === 'divisore' ? ['---', r.testo||'', '', '', '', ''] : [++n, r.ubicazione||'', r.marca||'', r.npoli||'', r.codice||'', r.esito||'']); })()
         ];
     }
     function _buildWs(wsData) {
@@ -1027,12 +1116,14 @@
             .filter(r => r.some(c => String(c).trim() !== ''))
             .map(r => {
                 if (String(r[0]).trim() === '---') return { tipo: 'divisore', testo: String(r[1]||'').trim() };
+                const esito = String(r[5]||'').trim().toUpperCase();
+                if (!['', 'OK', 'NON OK'].includes(esito)) throw new Error('Esito Excel non valido: ' + esito);
                 return {
                     ubicazione: String(r[1]||'').trim().toUpperCase(),
                     marca:      String(r[2]||'').trim(),
                     npoli:      String(r[3]||'').trim(),
                     codice:     String(r[4]||'').trim().toUpperCase(),
-                    esito:      String(r[5]||'OK').trim().toUpperCase() === 'NON OK' ? 'NON OK' : 'OK'
+                    esito
                 };
             });
     }
@@ -1595,6 +1686,16 @@
 
     // -- Init ----------------------------------------------------------------
     (async () => {
+        if (!await checkVerificheAccess()) return;
+        const { data: canManage, error: managementError } = await sbClient.rpc('can_manage_verifiche_access');
+        if (managementError) console.error('Verifica ruolo per navigazione:', managementError);
+        gestoreTornate = canManage === true;
+        const roundButton = document.getElementById('nuovaTornataButton');
+        roundButton.hidden = !gestoreTornate;
+        roundButton.style.display = gestoreTornate ? '' : 'none';
+        document.getElementById('verificheDashboardLink').href = canManage === true ? 'admin-functional.html' : 'pannello-utente.html';
+        window.addEventListener('focus', checkVerificheAccess);
+        setInterval(checkVerificheAccess, 30000);
         if (schedaId) {
             mostraView('viewScheda');
             const loaded = await caricaScheda();
@@ -1802,7 +1903,8 @@
 
             y += 21;
             doc.setFontSize(7.5); doc.setFont('helvetica', 'normal'); doc.setTextColor(107, 114, 128);
-            doc.text(`Componenti: ${totalRows}   |   OK: ${totalRows - nonOk}   |   NON OK: ${nonOk}`, ML, y);
+            const ok = rows.filter(r => r.tipo !== 'divisore' && r.esito === 'OK').length;
+            doc.text(`Componenti: ${totalRows}   |   OK: ${ok}   |   NON OK: ${nonOk}   |   Da verificare: ${totalRows - ok - nonOk}`, ML, y);
             y += 5;
 
             // ----- TABELLA -----
@@ -1833,7 +1935,7 @@
                             styles: { fillColor: verdeTh, textColor: verdeFontTh, fontStyle: 'bold', fontSize: 8 } }];
                     }
                     _pn++;
-                    return [_pn, r.ubicazione||'', r.marca||'', r.npoli||'', r.codice||'', r.esito||'OK'];
+                    return [_pn, r.ubicazione||'', r.marca||'', r.npoli||'', r.codice||'', r.esito||''];
                 }),
                 styles: { fontSize: 8, cellPadding: { top: 2.5, bottom: 2.5, left: 3, right: 3 }, lineColor: [209, 213, 219], lineWidth: 0.2 },
                 headStyles: { fillColor: verdeTh, textColor: verdeFontTh, fontStyle: 'bold', fontSize: 8, lineColor: [55, 65, 81], lineWidth: 0.3 },

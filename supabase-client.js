@@ -24,6 +24,15 @@ window.supabaseClient = supabaseClient;
 window.supabase = supabaseClient; // Compatibilità con codice esistente
 window.supabaseAdmin = null; // Compatibilità temporanea: le operazioni privilegiate passano dal server.
 
+const firebasePushScript = document.createElement('script');
+firebasePushScript.src = '/firebase-web.js';
+window.ZGFirebaseReady = new Promise((resolve, reject) => {
+    firebasePushScript.onload = resolve;
+    firebasePushScript.onerror = () => reject(new Error('Impossibile caricare il servizio notifiche Firebase.'));
+});
+window.ZGFirebaseReady.catch(error => console.error(error.message));
+document.head.appendChild(firebasePushScript);
+
 console.log('✅ Supabase client initialized successfully');
 
 // ── Uppercase globale ──────────────────────────────────────────────────────
@@ -119,12 +128,21 @@ window.AdminUsersAPI = {
         return this.request('create', { user });
     },
 
+    createProfileOnly(user) {
+        return this.request('create-profile-only', { user });
+    },
+
     update(id, user) {
         return this.request('update', { id, user });
     },
 
     delete(id) {
         return this.request('delete', { id });
+    },
+
+    async list() {
+        const result = await this.request('list');
+        return result.users;
     },
 
     changeOwnPassword(password) {

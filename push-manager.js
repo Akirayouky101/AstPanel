@@ -103,6 +103,9 @@
 
     async function initPush(dipId) {
         if (!dipId) return;
+        await window.ZGFirebaseReady;
+        await window.ZGFirebase?.ready();
+        if (window.ZGFirebase?.enabled()) return;
         if (!('Notification' in window)) return;
 
         // Se già bloccate non chiedere

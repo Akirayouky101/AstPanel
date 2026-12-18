@@ -30,9 +30,10 @@
                 <i class="fas fa-bars"></i>
             </button>
             <h1 style="color: #10b981; font-weight: 700; font-size: 16px; white-space: nowrap;">⚡ ZG IMPIANTI S.R.L. ⚡</h1>
-            <div style="width: 40px;"></div>
+            <div data-zg-notifications-host="mobile"></div>
         `;
         document.body.insertBefore(header, document.body.firstChild);
+        window.dispatchEvent(new Event('zgNotificationHostReady'));
         
         // Add mobile badge to communications menu item
         const commNavItem = document.getElementById('nav-communications');

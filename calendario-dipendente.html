@@ -263,12 +263,6 @@
     </style>
 
     <script>
-        // Current user (should be loaded from session)
-        const currentUser = {
-            id: 'mario',
-            nome: 'Mario Rossi'
-        };
-
         let calendar;
         let currentTaskId = null;
 
@@ -345,6 +339,7 @@
                     headerToolbar: false,
                     locale: 'it',
                     events: myEvents,
+                    displayEventEnd: true,
                     dayMaxEvents: true,
                     height: '100%',
                     datesSet: function() { updateCalTopTitle(); },
@@ -446,67 +441,38 @@
             await showEventDetails(fakeEvent);
         };
 
-        async function updateStats() {
+        async function refreshCalendar() {
             try {
+                if (!calendar) return;
                 const user = window.AuthHelper.getCurrentUser();
-                const tasks = await window.dataManager.getLavorazioni();
-                
-                // Carica multi-assignments (solo se user.id è definito)
-                let calMultiTaskIds = [];
-                if (user && user.id) {
-                    const { data: calMultiAssignments, error: assignError } = await supabaseClient
-                        .from('task_assignments')
-                        .select('task_id')
-                        .eq('user_id', user.id);
-                    
-                    if (!assignError) {
-                        calMultiTaskIds = calMultiAssignments?.map(a => a.task_id) || [];
-                    }
-                }
-                
-                // Filtra tasks: assigned_user_id O in task_assignments (escludi standby)
-                const myTasks = tasks.filter(t => 
-                    (t.assigned_user_id === user.id ||
-                    calMultiTaskIds.includes(t.id)) &&
-                    t.visibile !== false
-                );
-                
-                const total = myTasks.length;
-                const completed = myTasks.filter(t => t.stato === 'completato').length;
-                const inProgress = myTasks.filter(t => t.stato === 'in_corso').length;
-                
-                document.getElementById('totalTasks').textContent = total;
-                document.getElementById('completedTasks').textContent = completed;
-                document.getElementById('inProgressTasks').textContent = inProgress;
+                if (!user?.id) throw new Error('Utente non disponibile.');
+                const allEvents = await window.dataManager.syncCalendarFromTasks();
+                const myEvents = allEvents.filter(event => event.extendedProps?.userId === user.id);
+                calendar.removeAllEvents();
+                calendar.addEventSource(myEvents);
+                await updateStats();
             } catch (error) {
-                console.error('Errore aggiornamento statistiche:', error);
+                console.error('Errore aggiornamento calendario:', error);
+                alert(`Impossibile aggiornare il calendario: ${error.message}`);
             }
-            
-            // Listen for calendar updates from admin
-            window.addEventListener('calendarSynced', function() {
-                refreshCalendar();
-            });
         }
 
-        function refreshCalendar() {
-            const myEvents = window.syncData.getCalendarEventsForUser(currentUser.id);
-            calendar.removeAllEvents();
-            calendar.addEventSource(myEvents);
-            updateStats();
-        }
-
+        window.addEventListener('calendarSynced', () => refreshCalendar());
         // Auto-refresh quando una lavorazione viene eliminata/archiviata
         window.addEventListener('lavorazione-deleted', () => refreshCalendar());
 
         async function updateStats() {
             try {
+                const currentUser = window.AuthHelper.getCurrentUser();
+                if (!currentUser?.id) throw new Error('Utente non disponibile.');
                 const allTasks = await window.dataManager.getLavorazioni();
                 
                 // Carica multi-assignments per secondo updateStats
-                const { data: calMultiAssignments2 } = await supabaseClient
+                const { data: calMultiAssignments2, error: assignmentError } = await supabaseClient
                     .from('task_assignments')
                     .select('task_id')
                     .eq('user_id', currentUser.id);
+                if (assignmentError) throw assignmentError;
                 
                 const calMultiTaskIds2 = calMultiAssignments2?.map(a => a.task_id) || [];
                 
@@ -514,6 +480,7 @@
                 const myTasks = allTasks.filter(t => 
                     (t.assigned_user_id || t.assegnatario) === currentUser.id ||
                     calMultiTaskIds2.includes(t.id)
+                ).filter(t => t.visibile !== false
                 );
                 
                 document.getElementById('totalMyTasks').textContent = myTasks.length;

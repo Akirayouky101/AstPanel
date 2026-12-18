@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="it">
 <head>
+    <link rel="stylesheet" href="/panel-layout.css">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Gestione Impegni Magazzino - AST Panel</title>
@@ -10,6 +11,7 @@
     <script src="supabase-client.js"></script>
 </head>
 <body class="bg-gray-50">
+    <nav class="panel-topbar" aria-label="Navigazione principale"><a href="/admin-functional.html"><span aria-hidden="true">←</span> Torna alla Dashboard</a></nav>
     <!-- Header -->
     <div class="bg-gradient-to-r from-orange-600 to-amber-600 text-white shadow-lg">
         <div class="container mx-auto px-4 py-4">
@@ -468,8 +470,10 @@
 
         function apriLiberaModal(impegnoId, prodottoNome) {
             impegnoIdDaLiberare = impegnoId;
-            document.getElementById('liberaMessage').textContent = 
-                `Vuoi liberare l'impegno su "${prodottoNome}"?`;
+            const impegno = impegni.find(i => i.id === impegnoId);
+            document.getElementById('liberaMessage').textContent =
+                `Vuoi liberare l'impegno su "${prodottoNome}"?` +
+                (impegno?.kit_id ? ' Il prodotto sarà rimosso anche dal kit; la giacenza fisica non cambia.' : '');
             document.getElementById('confermaLiberaModal').classList.remove('hidden');
         }
 
@@ -502,13 +506,7 @@
             if (!impegnoIdDaLiberare) return;
 
             try {
-                const { error } = await window.supabase
-                    .from('impegni_magazzino')
-                    .update({ 
-                        stato: 'annullato',
-                        completed_at: new Date().toISOString()
-                    })
-                    .eq('id', impegnoIdDaLiberare);
+                const { error } = await window.supabase.rpc('release_warehouse_reservation', { p_id: impegnoIdDaLiberare });
 
                 if (error) throw error;
 

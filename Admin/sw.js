@@ -3,7 +3,9 @@
 // Features: Offline Cache + Push Notifications + Background Sync
 // ================================================
 
-const CACHE_VERSION = 'ast-panel-v2.2';
+importScripts('/firebase-sw.js');
+
+const CACHE_VERSION = 'ast-panel-v2.3';
 const CACHE_STATIC = `${CACHE_VERSION}-static`;
 const CACHE_DYNAMIC = `${CACHE_VERSION}-dynamic`;
 const CACHE_IMAGES = `${CACHE_VERSION}-images`;
@@ -150,6 +152,7 @@ self.addEventListener('push', (event) => {
   if (event.data) {
     try {
       const payload = event.data.json();
+      if (payload.from || payload.fcmMessageId) return;
       notificationData = {
         title: payload.title || notificationData.title,
         body: payload.body || notificationData.body,
@@ -185,6 +188,7 @@ self.addEventListener('push', (event) => {
 
 // ========== NOTIFICATION CLICK EVENT ==========
 self.addEventListener('notificationclick', (event) => {
+  if (event.notification.data?.zgFirebase) return;
   console.log('[SW] Notification clicked:', event.action);
   
   event.notification.close();

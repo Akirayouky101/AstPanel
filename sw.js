@@ -3,7 +3,9 @@
  * Gestisce: Offline caching, Push Notifications, Badge API
  */
 
-const CACHE_VERSION = 'v14';
+importScripts('/firebase-sw.js');
+
+const CACHE_VERSION = 'v22-internal-calendar';
 const STATIC_CACHE  = `zg-static-${CACHE_VERSION}`;
 const PAGES_CACHE   = `zg-pages-${CACHE_VERSION}`;
 
@@ -120,6 +122,7 @@ self.addEventListener('push', event => {
     let payload;
     try { payload = event.data.json(); }
     catch { payload = { title: '🔔 ZG Impianti', body: event.data.text() }; }
+    if (payload.from || payload.fcmMessageId) return;
 
     const options = {
         body:             payload.body || 'Hai un aggiornamento',
@@ -142,6 +145,7 @@ self.addEventListener('push', event => {
 
 // ===== NOTIFICATION CLICK =====
 self.addEventListener('notificationclick', event => {
+    if (event.notification.data?.zgFirebase) return;
     event.notification.close();
     if (event.action === 'dismiss') return;
 

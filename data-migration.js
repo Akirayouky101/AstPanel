@@ -68,9 +68,11 @@ window.dataManager = {
     async saveUtente(utente) {
         try {
             if (utente.id) {
-                return await window.UsersAPI.update(utente.id, utente);
+                await window.AdminUsersAPI.update(utente.id, utente);
+                return await window.UsersAPI.getById(utente.id);
             } else {
-                return await window.UsersAPI.create(utente);
+                const result = await window.AdminUsersAPI.create(utente);
+                return result.user;
             }
         } catch (error) {
             console.error('Errore salvataggio utente:', error);
@@ -248,26 +250,11 @@ window.dataManager = {
     async _syncParentProgress(parentId) {
         try {
             const client = window.supabaseAdmin || window.supabase;
-            const { data: siblings } = await client
-                .from('tasks')
-                .select('progresso')
-                .eq('parent_task_id', parentId)
-                .neq('stato', 'annullato');
-
-            if (!siblings || siblings.length === 0) return;
-
-            const avg = Math.round(
-                siblings.reduce((sum, t) => sum + (t.progresso || 0), 0) / siblings.length
-            );
-
-            await client
-                .from('tasks')
-                .update({ progresso: avg, updated_at: new Date().toISOString() })
-                .eq('id', parentId);
-
-            console.log(`🔗 Progresso madre aggiornato a ${avg}% (media ${siblings.length} figli)`);
+            const { error } = await client.rpc('task_auth_sync_parent_progress', { p_parent_id: parentId });
+            if (error) throw error;
         } catch (e) {
-            console.warn('[_syncParentProgress] Errore:', e);
+            console.error('[_syncParentProgress] Errore:', e);
+            throw e;
         }
     },
 
@@ -386,9 +373,9 @@ window.dataManager = {
     },
 
     // ==================== CALENDAR SYNC ====================
-    async syncCalendarFromTasks() {
+    async syncCalendarFromTasks({ tasks, throwOnError = false } = {}) {
         try {
-            const lavorazioni = await this.getLavorazioni();
+            const lavorazioni = tasks ?? await this.getLavorazioni();
             const events = [];
 
             // Helper: split a date range into contiguous weekday-only segments
@@ -450,9 +437,10 @@ window.dataManager = {
                             }
                             const exclusiveEnd = new Date(day.data + 'T00:00:00');
                             exclusiveEnd.setDate(exclusiveEnd.getDate() + 1);
+                            const endDate = `${exclusiveEnd.getFullYear()}-${String(exclusiveEnd.getMonth() + 1).padStart(2, '0')}-${String(exclusiveEnd.getDate()).padStart(2, '0')}`;
                             return {
                                 start: day.data,
-                                end: exclusiveEnd.toISOString().split('T')[0],
+                                end: endDate,
                                 allDay: true
                             };
                         });
@@ -543,6 +531,7 @@ window.dataManager = {
                             borderColor: teamColore,
                             extendedProps: {
                                 taskId: task.id,
+                                parentTaskId: task.parent_task_id || null,
                                 teamId: task.assigned_team_id,
                                 teamName: teamNome,
                                 userId: member.id,
@@ -566,6 +555,7 @@ window.dataManager = {
                             borderColor: teamColore,
                             extendedProps: {
                                 taskId: task.id,
+                                parentTaskId: task.parent_task_id || null,
                                 teamId: task.assigned_team_id,
                                 teamName: teamNome,
                                 userId: null,
@@ -597,6 +587,7 @@ window.dataManager = {
                             borderColor: userColor,
                             extendedProps: {
                                 taskId: task.id,
+                                parentTaskId: task.parent_task_id || null,
                                 assignee: userId,
                                 userId: userId,
                                 assigneeName: assigneeName,
@@ -623,6 +614,7 @@ window.dataManager = {
                         borderColor: userColor,
                         extendedProps: {
                             taskId: task.id,
+                            parentTaskId: task.parent_task_id || null,
                             userId: task.assigned_user_id,
                             userName: task.assigned_user_name,
                             clientName: task.client_name,
@@ -639,6 +631,7 @@ window.dataManager = {
             return events;
         } catch (error) {
             console.error('Errore sync calendario:', error);
+            if (throwOnError) throw error;
             return [];
         }
     }

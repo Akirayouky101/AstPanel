@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="it">
 <head>
+    <link rel="stylesheet" href="/panel-layout.css">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Calendario Lavorazioni - AST Panel</title>
@@ -10,6 +11,9 @@
     <script src="supabase-client.js"></script>
     <script src="Admin/auth-helper.js"></script>
     <script src="data-migration.js"></script>
+    <script src="attendance-utils.js"></script>
+    <script src="task-work-summary.js"></script>
+    <script src="task-work-summary-ui.js"></script>
     <!-- FullCalendar -->
     
     <script src='https://unpkg.com/fullcalendar@6.1.15/index.global.min.js'></script>
@@ -136,15 +140,160 @@
         .priority-pill[data-active="true"][data-priority="alta"]  { border-color:#f87171!important; background:#fef2f2!important; color:#dc2626!important; box-shadow:0 0 0 3px #fecaca; }
         .priority-pill[data-active="false"] { border-color:#e5e7eb!important; background:white!important; color:#9ca3af!important; box-shadow:none; }
         .priority-pill[data-active="false"]:hover { border-color:#d1d5db!important; color:#374151!important; }
+        #employeeAbsenceModal {
+            position: fixed;
+            inset: 0;
+            z-index: 100000 !important;
+            overflow-y: auto;
+            pointer-events: auto;
+        }
+        #employeeAbsenceModal .employee-absence-dialog {
+            position: relative;
+            z-index: 1;
+            width: min(620px, calc(100vw - 32px));
+            max-height: calc(100vh - 32px);
+            display: flex;
+            flex-direction: column;
+        }
+        #employeeAbsenceModal .employee-absence-header {
+            padding: 22px 26px;
+        }
+        #employeeAbsenceModal .employee-absence-body {
+            padding: 26px;
+            overflow-y: auto;
+        }
+        #employeeAbsenceModal .employee-absence-field {
+            display: block;
+            width: 100%;
+            min-width: 0;
+            min-height: 48px;
+            box-sizing: border-box;
+            padding: 11px 14px;
+            border: 1px solid #cbd5e1;
+            border-radius: 10px;
+            background: #fff;
+            color: #1f2937;
+            font-size: 16px;
+            line-height: 1.4;
+        }
+        #employeeAbsenceModal .employee-absence-dates {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 16px;
+        }
+        #employeeAbsenceModal .employee-absence-date-button {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            width: 100%;
+            min-height: 48px;
+            box-sizing: border-box;
+            padding: 10px 14px;
+            border: 1px solid #cbd5e1;
+            border-radius: 10px;
+            background: #fff;
+            color: #1f2937;
+            font-size: 15px;
+            text-align: left;
+            cursor: pointer;
+        }
+        #employeeAbsenceModal .employee-absence-date-button[aria-pressed="true"] {
+            border-color: #e11d48;
+            box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.12);
+        }
+        #employeeAbsenceCalendar {
+            padding: 14px;
+            border: 1px solid #e5e7eb;
+            border-radius: 12px;
+            background: #fff;
+        }
+        #employeeAbsenceCalendarGrid {
+            display: grid;
+            grid-template-columns: repeat(7, minmax(0, 1fr));
+            gap: 4px;
+        }
+        #employeeAbsenceCalendarGrid button {
+            min-width: 0;
+            min-height: 38px;
+            border: 0;
+            border-radius: 8px;
+            background: transparent;
+            color: #374151;
+            font-size: 14px;
+            cursor: pointer;
+        }
+        #employeeAbsenceCalendarGrid button:hover {
+            background: #fff1f2;
+        }
+        #employeeAbsenceCalendarGrid button.is-outside-month {
+            color: #9ca3af;
+        }
+        #employeeAbsenceCalendarGrid button.is-in-range {
+            background: #ffe4e6;
+            color: #9f1239;
+        }
+        #employeeAbsenceCalendarGrid button.is-range-edge {
+            background: #e11d48;
+            color: #fff;
+            font-weight: 700;
+        }
+        #employeeAbsenceCalendarGrid .weekday {
+            padding: 6px 0;
+            color: #6b7280;
+            font-size: 11px;
+            font-weight: 700;
+            text-align: center;
+        }
+        #employeeAbsenceModal .employee-absence-actions button {
+            min-height: 48px;
+        }
+        @media (max-width: 520px) {
+            #employeeAbsenceModal .employee-absence-dialog {
+                width: calc(100vw - 24px);
+                max-height: calc(100vh - 24px);
+            }
+            #employeeAbsenceModal .employee-absence-header {
+                padding: 18px 20px;
+            }
+            #employeeAbsenceModal .employee-absence-body {
+                padding: 20px;
+            }
+            #employeeAbsenceModal .employee-absence-dates {
+                grid-template-columns: minmax(0, 1fr);
+                gap: 12px;
+            }
+        }
+        #mobileAgenda, .calendar-mobile-only { display:none; }
+        @media (max-width: 700px) {
+            body { height:auto !important; min-height:100dvh; overflow-y:auto !important; }
+            #calendarSidebar { display:none; }
+            #calendarSidebar.mobile-open { display:flex; width:min(256px, 85vw) !important; box-shadow:0 0 0 100vmax #0006; }
+            .calendar-mobile-only { display:block; }
+            #calendarMain { margin-left:0 !important; width:100%; min-width:0; height:auto !important; min-height:100dvh; }
+            #calendarToolbar { height:auto !important; position:static !important; padding:10px 12px !important; flex-wrap:wrap; }
+            #calendarToolbar > .cal-desktop-nav, #calendarToolbar > #calToolbarSpacer, #calendarViewSelector { display:none !important; }
+            #calendarToolbar select { max-width:100%; }
+            #calendarHolder { flex:none !important; overflow:visible !important; min-width:0; }
+            #calendar { display:none; }
+            #mobileAgenda { display:block; padding:16px; }
+            #mobileAgenda input { min-width:0; max-width:100%; }
+            .mobile-agenda-actions { display:grid; gap:8px; margin:14px 0; }
+            .mobile-agenda-actions button { padding:10px 12px; border-radius:9px; font-weight:600; text-align:left; }
+            #mobileAgendaEvents { display:grid; gap:8px; }
+            #mobileAgendaEvents button { width:100%; min-width:0; padding:12px; border:1px solid #e5e7eb; border-left:4px solid #6366f1; border-radius:8px; background:white; text-align:left; overflow-wrap:anywhere; }
+        }
     </style>
 </head>
 <body class="bg-white" style="height:100vh;overflow:hidden;">
+    <nav class="panel-topbar" aria-label="Navigazione principale"><a href="/admin-functional.html"><span aria-hidden="true">←</span> Torna alla Dashboard</a></nav>
     <!-- Sidebar Google-style -->
-    <div class="fixed inset-y-0 left-0 bg-white z-50 flex flex-col" style="width:256px;border-right:1px solid #e8eaed;overflow:hidden;">
+    <div id="calendarSidebar" class="fixed inset-y-0 left-0 bg-white z-50 flex flex-col" style="width:256px;border-right:1px solid #e8eaed;overflow:hidden;">
         <!-- Logo -->
         <div style="display:flex;align-items:center;gap:10px;padding:0 16px;height:64px;flex-shrink:0;">
             <svg width="30" height="30" viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="18" height="18" rx="2" stroke="#1a73e8" stroke-width="1.5"/><line x1="16" y1="2" x2="16" y2="6" stroke="#1a73e8" stroke-width="1.5" stroke-linecap="round"/><line x1="8" y1="2" x2="8" y2="6" stroke="#1a73e8" stroke-width="1.5" stroke-linecap="round"/><line x1="3" y1="10" x2="21" y2="10" stroke="#1a73e8" stroke-width="1.5"/></svg>
             <span style="font-size:20px;color:#3c4043;font-weight:400;letter-spacing:-0.2px;">AST Panel</span>
+            <button type="button" class="calendar-mobile-only" onclick="toggleCalendarMenu()" aria-label="Chiudi menu" style="margin-left:auto;font-size:24px">×</button>
         </div>
         <!-- Crea button -->
         <div style="padding:4px 12px 10px;flex-shrink:0;">
@@ -203,20 +352,21 @@
     </div>
 
     <!-- Main Content -->
-    <div style="margin-left:256px;display:flex;flex-direction:column;height:100vh;">
+    <div id="calendarMain" style="margin-left:256px;display:flex;flex-direction:column;height:100vh;">
         <!-- Top bar Google-style -->
-        <div style="display:flex;align-items:center;gap:8px;height:64px;padding:0 20px;border-bottom:1px solid #e8eaed;flex-shrink:0;background:white;position:sticky;top:0;z-index:40;">
-            <button onclick="calendar.today();updateCalTopTitle();"
+        <div id="calendarToolbar" style="display:flex;align-items:center;gap:8px;height:64px;padding:0 20px;border-bottom:1px solid #e8eaed;flex-shrink:0;background:white;position:sticky;top:0;z-index:40;">
+            <button type="button" class="calendar-mobile-only" onclick="toggleCalendarMenu()" style="padding:6px 10px;border:1px solid #dadce0;border-radius:4px">Calendari e filtri</button>
+            <button class="cal-desktop-nav" onclick="calendar.today();updateCalTopTitle();"
                     style="padding:7px 16px;border:1px solid #dadce0;border-radius:4px;background:white;font-size:14px;font-weight:500;color:#3c4043;cursor:pointer;transition:background 0.1s;"
                     onmouseover="this.style.background='#f8f9fa'" onmouseout="this.style.background='white'">Oggi</button>
-            <button onclick="calendar.prev();updateCalTopTitle();"
+            <button class="cal-desktop-nav" onclick="calendar.prev();updateCalTopTitle();"
                     style="width:32px;height:32px;border-radius:50%;border:none;background:none;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:22px;color:#3c4043;line-height:1;"
                     onmouseover="this.style.background='#f1f3f4'" onmouseout="this.style.background='none'">&#8249;</button>
-            <button onclick="calendar.next();updateCalTopTitle();"
+            <button class="cal-desktop-nav" onclick="calendar.next();updateCalTopTitle();"
                     style="width:32px;height:32px;border-radius:50%;border:none;background:none;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:22px;color:#3c4043;line-height:1;"
                     onmouseover="this.style.background='#f1f3f4'" onmouseout="this.style.background='none'">&#8250;</button>
-            <h1 id="calTopTitle" style="font-size:22px;font-weight:400;color:#3c4043;min-width:180px;white-space:nowrap;margin:0;"></h1>
-            <div style="flex:1;"></div>
+            <h1 class="cal-desktop-nav" id="calTopTitle" style="font-size:22px;font-weight:400;color:#3c4043;min-width:180px;white-space:nowrap;margin:0;"></h1>
+            <div id="calToolbarSpacer" style="flex:1;"></div>
             <!-- Filtri -->
             <select id="filterPriority" onchange="filterCalendar()"
                     style="padding:6px 10px;border:1px solid #dadce0;border-radius:4px;font-size:13px;color:#3c4043;background:white;cursor:pointer;outline:none;">
@@ -241,7 +391,7 @@
             <div id="employeeFilterWrap" class="hidden"></div>
             <button type="button" id="filterEmployeeBtn" class="hidden"><span id="filterEmployeeBtnLabel"></span></button>
             <!-- View selector -->
-            <div style="display:flex;border:1px solid #dadce0;border-radius:4px;overflow:hidden;margin-left:4px;">
+            <div id="calendarViewSelector" style="display:flex;border:1px solid #dadce0;border-radius:4px;overflow:hidden;margin-left:4px;">
                 <button id="viewBtnMonth" onclick="calendar.changeView('dayGridMonth');updateCalTopTitle();setActiveViewBtn('viewBtnMonth');"
                         style="padding:6px 14px;border:none;border-right:1px solid #dadce0;font-size:13px;font-weight:600;color:#1a73e8;background:#e8f0fe;cursor:pointer;">Mese</button>
                 <button id="viewBtnWeek" onclick="calendar.changeView('timeGridWeek');updateCalTopTitle();setActiveViewBtn('viewBtnWeek');"
@@ -257,8 +407,19 @@
             </button>
         </div>
         <!-- Calendar fills the rest -->
-        <div style="flex:1;overflow:hidden;">
+        <div id="calendarHolder" style="flex:1;overflow:hidden;">
             <div id="calendar" style="height:100%;"></div>
+            <section id="mobileAgenda" aria-label="Agenda giornaliera">
+                <h1 style="font-size:22px;font-weight:600;margin:0 0 12px">Calendario</h1>
+                <label for="mobileAgendaDate" style="display:block;font-weight:600;margin-bottom:6px">Seleziona giorno</label>
+                <input id="mobileAgendaDate" type="date" onchange="changeMobileAgendaDate()" style="width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:8px">
+                <div class="mobile-agenda-actions">
+                    <button type="button" onclick="mobileAgendaAction('nuova')" style="background:#2563eb;color:white">Nuova lavorazione</button>
+                    <button type="button" onclick="mobileAgendaAction('rientro')" style="background:#eef2ff;color:#3730a3;border:1px solid #c7d2fe">Rientro su lavorazione aperta</button>
+                </div>
+                <h2 style="font-weight:600;margin:18px 0 10px">Appuntamenti</h2>
+                <div id="mobileAgendaEvents"></div>
+            </section>
         </div>
         <!-- Task Summary (compact bottom bar) -->
         <div style="background:white;border-top:1px solid #e8eaed;flex-shrink:0;">
@@ -288,9 +449,64 @@
             <!-- Body: eventi come chip del calendario -->
             <div id="dayViewBody" class="flex-1 overflow-y-auto px-3 py-3" style="display:flex;flex-direction:column;gap:4px;"></div>
             <!-- Footer: azioni -->
-            <div class="px-4 py-4 border-t border-gray-100 flex gap-2 flex-shrink-0">
-                <button onclick="_dayViewAction('nuova')" class="flex-1 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg transition-colors">+ Nuova Lavorazione</button>
-                <button onclick="_dayViewAction('giornata')" class="flex-1 py-2 bg-blue-500 hover:bg-blue-600 text-white text-sm font-semibold rounded-lg transition-colors">Giornata Dipendente</button>
+            <div class="px-4 py-4 border-t border-gray-100 grid grid-cols-2 gap-2 flex-shrink-0">
+                <button onclick="_dayViewAction('nuova')" class="py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold rounded-lg transition-colors">Nuova lavorazione</button>
+                <button onclick="_dayViewAction('rientro')" class="py-2 bg-indigo-100 hover:bg-indigo-200 text-indigo-900 text-xs sm:text-sm font-semibold rounded-lg transition-colors">Rientro su lavorazione aperta</button>
+                <button onclick="_dayViewAction('giornata')" class="py-2 bg-blue-500 hover:bg-blue-600 text-white text-xs sm:text-sm font-semibold rounded-lg transition-colors">Giornata</button>
+                <button onclick="_dayViewAction('assenza')" class="py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-semibold rounded-lg transition-colors">Assenza</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="employeeAbsenceModal" class="hidden fixed inset-0 z-[100000] flex items-center justify-center p-4" style="background:rgba(15,23,42,0.65);backdrop-filter:blur(5px);" onclick="if(event.target===this)closeEmployeeAbsenceModal()">
+        <div class="employee-absence-dialog bg-white rounded-2xl shadow-2xl overflow-hidden">
+            <div class="employee-absence-header bg-rose-600 text-white flex items-center justify-between gap-4">
+                <div>
+                    <h2 class="font-bold text-xl">Registra un’assenza</h2>
+                    <p class="text-rose-100 text-sm mt-1">Seleziona il dipendente e il periodo da inserire nel calendario</p>
+                </div>
+                <button type="button" onclick="closeEmployeeAbsenceModal()" class="text-white text-2xl leading-none px-2" aria-label="Chiudi">&times;</button>
+            </div>
+            <div class="employee-absence-body space-y-5">
+                <div>
+                    <label for="employeeAbsenceType" class="block text-sm font-semibold text-gray-700 mb-2">Tipo di assenza</label>
+                    <select id="employeeAbsenceType" class="employee-absence-field">
+                        <option value="Mutua">Mutua</option>
+                        <option value="Permesso">Permesso</option>
+                        <option value="Ferie">Ferie</option>
+                        <option value="Aspettativa">Aspettativa</option>
+                        <option value="Maternità">Maternità</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="employeeAbsenceUser" class="block text-sm font-semibold text-gray-700 mb-2">Dipendente</label>
+                    <select id="employeeAbsenceUser" class="employee-absence-field">
+                        <option value="">Caricamento dipendenti…</option>
+                    </select>
+                </div>
+                <div class="employee-absence-dates">
+                    <div>
+                        <label for="employeeAbsenceStart" class="block text-sm font-semibold text-gray-700 mb-2">Dal giorno</label>
+                        <button id="employeeAbsenceStart" type="button" class="employee-absence-date-button" aria-pressed="true" onclick="setEmployeeAbsenceActiveField('start')"></button>
+                    </div>
+                    <div>
+                        <label for="employeeAbsenceEnd" class="block text-sm font-semibold text-gray-700 mb-2">Al giorno</label>
+                        <button id="employeeAbsenceEnd" type="button" class="employee-absence-date-button" aria-pressed="false" onclick="setEmployeeAbsenceActiveField('end')"></button>
+                    </div>
+                </div>
+                <div id="employeeAbsenceCalendar" aria-label="Seleziona le date dell’assenza">
+                    <div class="flex items-center justify-between mb-3">
+                        <button type="button" onclick="changeEmployeeAbsenceCalendarMonth(-1)" aria-label="Mese precedente" class="w-10 h-10 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50">‹</button>
+                        <strong id="employeeAbsenceCalendarTitle" class="text-sm text-gray-800"></strong>
+                        <button type="button" onclick="changeEmployeeAbsenceCalendarMonth(1)" aria-label="Mese successivo" class="w-10 h-10 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50">›</button>
+                    </div>
+                    <div id="employeeAbsenceCalendarGrid"></div>
+                </div>
+                <p id="employeeAbsenceDuration" class="text-sm font-semibold text-rose-700 bg-rose-50 rounded-lg px-4 py-3">Durata: 1 giorno</p>
+                <div class="employee-absence-actions flex flex-col-reverse sm:flex-row gap-3 pt-1">
+                    <button type="button" onclick="closeEmployeeAbsenceModal()" class="flex-1 py-2.5 border border-gray-300 text-gray-700 font-semibold rounded-lg">Annulla</button>
+                    <button type="button" onclick="saveEmployeeAbsence()" class="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-semibold rounded-lg">Salva assenza</button>
+                </div>
             </div>
         </div>
     </div>
@@ -343,7 +559,7 @@
                             <i data-lucide="calendar" class="w-6 h-6 text-white"></i>
                         </div>
                         <div class="flex-1 min-w-0">
-                            <p class="text-xs text-orange-700 font-medium mb-1">Scadenza</p>
+                            <p class="text-xs text-orange-700 font-medium mb-1">Data appuntamento</p>
                             <p class="text-sm font-bold text-gray-900" id="modalDeadline"></p>
                         </div>
                     </div>
@@ -356,7 +572,7 @@
                             <i data-lucide="clock" class="w-6 h-6 text-white"></i>
                         </div>
                         <div class="flex-1 min-w-0">
-                            <p class="text-xs text-sky-700 font-medium mb-1">Orari</p>
+                            <p class="text-xs text-sky-700 font-medium mb-1">Orario pianificato</p>
                             <div class="space-y-2" id="modalHours"></div>
                         </div>
                     </div>
@@ -520,22 +736,7 @@
                     <label class="block text-xs font-bold text-gray-700 mb-1.5"><i data-lucide="file-text" class="w-3.5 h-3.5 inline mr-1"></i>Descrizione</label>
                     <textarea id="calEditDesc" rows="3" class="w-full px-3 py-2 border-2 border-gray-300 rounded-lg bg-white text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none resize-none"></textarea>
                 </div>
-                <!-- Interventi Collegati - VIOLA -->
-                <div style="background:linear-gradient(135deg,#f5f3ff,#ede9fe);border:2px solid #ddd6fe;border-radius:14px;padding:14px">
-                    <input type="hidden" id="form-parent-task-id">
-                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
-                        <label style="font-size:12px;font-weight:700;color:#5b21b6;display:flex;align-items:center;gap:5px">
-                            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#6d28d9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-                            Interventi Collegati
-                        </label>
-                        <button type="button"
-                                onclick="window.LinkedTasks && window.LinkedTasks.openPickerForForm(window._calEditTaskId)"
-                                style="background:linear-gradient(135deg,#7c3aed,#6d28d9);color:white;border:none;border-radius:8px;padding:5px 11px;font-size:11px;font-weight:700;cursor:pointer">
-                            + Collega
-                        </button>
-                    </div>
-                    <div id="form-linked-display"></div>
-                </div>
+                <input type="hidden" id="form-parent-task-id">
             </div>
             <!-- Footer -->
             <div class="bg-gray-50 px-4 py-3 border-t border-gray-200 flex gap-3 rounded-b-2xl flex-shrink-0">
@@ -1048,7 +1249,11 @@
         // ===== SIDEBAR EMPLOYEE CHECKBOXES =====
         function renderSidebarEmployees() {
             const container = document.getElementById('sidebarEmployees');
-            if (!container || allUsers.length === 0) return;
+            if (!container) return;
+            if (allUsers.length === 0) {
+                container.innerHTML = '<p style="padding:8px;font-size:12px;color:#b91c1c;">Nessun dipendente caricato. Riprova ad aggiornare la pagina.</p>';
+                return;
+            }
             const colors = JSON.parse(localStorage.getItem('calUserColors') || '{}');
             const sorted = [...allUsers].sort((a,b) => (a.nome+a.cognome).localeCompare(b.nome+b.cognome));
             container.innerHTML = sorted.map(u => {
@@ -1085,7 +1290,7 @@
 
         async function loadEmployees() {
             try {
-                allUsers = await window.UsersAPI.getAll();
+                allUsers = await window.AdminUsersAPI.list();
                 assignUserColors(allUsers);
                 window.getUserColor = getUserColor;
                 updateEmployeeFilterBtn();
@@ -1093,6 +1298,12 @@
                 lucide.createIcons();
             } catch (error) {
                 console.error('Errore caricamento dipendenti:', error);
+                const userSelect = document.getElementById('employeeAbsenceUser');
+                if (userSelect) {
+                    userSelect.replaceChildren(new Option('Errore nel caricamento dipendenti', ''));
+                    userSelect.disabled = true;
+                }
+                showCalToast('Impossibile caricare i dipendenti. Aggiorna la pagina e riprova.', 'error');
             }
         }
 
@@ -1109,6 +1320,7 @@
         }
 
         async function initCalendar() {
+            const todayAppointments = new URLSearchParams(location.search).get('vista') === 'oggi';
             try {
                 const calendarEl = document.getElementById('calendar');
                 
@@ -1133,14 +1345,34 @@
                     },
                     eventClick: function(info) {
                         info.jsEvent.preventDefault();
+                        if (info.event.extendedProps?.tipo === 'assenza') {
+                            showCalToast(info.event.title, 'info');
+                            return;
+                        }
                         console.log('📋 Event clicked');
                         showEventDetails(info.event);
                     },
                     eventDidMount: function(info) {
+                        if (info.event.extendedProps?.tipo === 'assenza') {
+                            info.el.title = info.event.title;
+                            return;
+                        }
+                        if (info.event.extendedProps?.parentTaskId) {
+                            const title = info.el.querySelector('.fc-event-title');
+                            if (title && !/^rientro\b/i.test(title.textContent.trim())) {
+                                title.textContent = `Rientro · ${title.textContent}`;
+                            }
+                        }
                         // Add tooltip
                         info.el.title = `${info.event.title}\n${info.event.extendedProps.assigneeName}\nPriorità: ${info.event.extendedProps.priorita || info.event.extendedProps.priority || 'normale'}`;
                     },
-                    datesSet: function() { updateCalTopTitle(); },
+                    datesSet: function() {
+                        updateCalTopTitle();
+                        const mobileDate = document.getElementById('mobileAgendaDate');
+                        if (mobileDate && window.matchMedia('(min-width: 701px)').matches) {
+                            mobileDate.value = localCalendarDate(calendar.getDate());
+                        }
+                    },
                     height: '100%',
                     slotMinTime: '06:00:00',
                     slotMaxTime: '21:00:00',
@@ -1152,6 +1384,9 @@
             }
             
             calendar.render();
+            const mobileDate = document.getElementById('mobileAgendaDate');
+            if (!mobileDate.value) mobileDate.value = localCalendarDate(calendar.getDate());
+            window.addEventListener('resize', () => calendar.updateSize());
             
             // Listen for calendar sync events
             window.addEventListener('calendarSynced', function() {
@@ -1159,7 +1394,10 @@
             });
             
             // Initial filter
-            filterCalendar();
+            await filterCalendar();
+            if (todayAppointments && window.matchMedia('(min-width: 701px)').matches) {
+                openDayModal(localCalendarDate(calendar.getDate()));
+            }
         }
 
         async function filterCalendar() {
@@ -1189,6 +1427,8 @@
             // Update calendar
             calendar.removeAllEvents();
             calendar.addEventSource(filtered);
+            if (new URLSearchParams(location.search).get('vista') !== 'oggi') await caricaBlocksNelCalendario();
+            renderMobileAgenda();
             
             // Update summary
             await updateTaskSummary(filtered);
@@ -1378,7 +1618,9 @@
                 document.getElementById('modalTitle').textContent = task.titolo || task.title;
                 document.getElementById('modalAssignee').textContent = assigneeName;
                 document.getElementById('modalClient').textContent = clientName;
-                document.getElementById('modalDeadline').textContent = new Date(task.scadenza || task.deadline).toLocaleDateString('it-IT');
+                document.getElementById('modalDeadline').textContent = event.start
+                    ? event.start.toLocaleDateString('it-IT')
+                    : (task.scadenza || task.deadline ? new Date(`${(task.scadenza || task.deadline).slice(0, 10)}T12:00:00`).toLocaleDateString('it-IT') : 'Non programmato');
                 document.getElementById('modalPriority').textContent = priorityText[task.priorita || task.priority || 'normale'];
                 document.getElementById('modalStatus').textContent = statusText[task.stato || task.status] || 'Da Fare';
                 document.getElementById('modalDescription').textContent = task.descrizione || task.description || 'Nessuna descrizione';
@@ -1707,8 +1949,12 @@
                     descrizione:     document.getElementById('calEditDesc').value || null,
                     client_id:       document.getElementById('calEditClientId').value || null,
                     assigned_user_id: document.getElementById('calEditAssignee').value || null,
-                    parent_task_id:  document.getElementById('form-parent-task-id')?.value || null,
                 };
+                const original = (await window.dataManager.getLavorazioni()).find(task => task.id === taskData.id);
+                if (!original) throw new Error('Lavorazione non disponibile.');
+                if (((taskData.progresso >= 100 && (original.progresso || 0) < 100) ||
+                    (taskData.stato === 'completato' && original.stato !== 'completato')) &&
+                    !await window.TaskWorkSummaryUI.confirm(taskData.id)) return;
                 await window.dataManager.saveLavorazione(taskData);
                 showCalToast('✅ Lavorazione aggiornata!', 'success');
                 closeCalEditModal();
@@ -1774,8 +2020,65 @@
         // =====================================================
         let _dayViewDate = null;
 
+        function localCalendarDate(date) {
+            return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+        }
+
+        function toggleCalendarMenu() {
+            document.getElementById('calendarSidebar').classList.toggle('mobile-open');
+        }
+
+        function changeMobileAgendaDate() {
+            const date = document.getElementById('mobileAgendaDate').value;
+            if (!date) return;
+            calendar.gotoDate(date);
+            renderMobileAgenda();
+        }
+
+        function mobileAgendaAction(type) {
+            const date = document.getElementById('mobileAgendaDate').value;
+            if (!date) {
+                showCalToast('Seleziona un giorno.', 'error');
+                return;
+            }
+            _dayViewDate = date;
+            _dayViewAction(type);
+        }
+
+        function renderMobileAgenda() {
+            const date = document.getElementById('mobileAgendaDate').value;
+            const container = document.getElementById('mobileAgendaEvents');
+            container.replaceChildren();
+            if (!calendar || !date) return;
+            const events = calendar.getEvents().filter(event => {
+                if (!event.start || event.display === 'background' || event.extendedProps?.tipo === 'blocco') return false;
+                const start = localCalendarDate(event.start);
+                const end = event.end ? localCalendarDate(new Date(event.end.getTime() - 1)) : start;
+                return date >= start && date <= end;
+            }).sort((a, b) => a.start - b.start);
+            if (!events.length) {
+                container.textContent = 'Nessun appuntamento per questo giorno.';
+                return;
+            }
+            for (const event of events) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.style.borderLeftColor = event.backgroundColor || '#6366f1';
+                const time = event.allDay ? 'Tutto il giorno' : event.start.toLocaleTimeString('it-IT', {hour:'2-digit', minute:'2-digit'});
+                const returnLabel = event.extendedProps?.parentTaskId && !/^rientro\b/i.test(event.title.trim()) ? 'Rientro · ' : '';
+                button.textContent = `${time} · ${returnLabel}${event.title}`;
+                button.addEventListener('click', () => {
+                    if (event.extendedProps?.tipo === 'assenza') showCalToast(event.title, 'info');
+                    else showEventDetails(event);
+                });
+                container.appendChild(button);
+            }
+        }
+
         function openDayModal(dateStr) {
             _dayViewDate = dateStr;
+            document.getElementById('mobileAgendaDate').value = dateStr;
+            renderMobileAgenda();
             const d = new Date(dateStr + 'T12:00:00');
             const label = d.toLocaleDateString('it-IT', { weekday:'long', day:'numeric', month:'long', year:'numeric' });
 
@@ -1783,9 +2086,9 @@
             const events = calendar.getEvents().filter(ev => {
                 if (ev.display === 'background' || ev.extendedProps?.tipo === 'blocco') return false;
                 if (!ev.start) return false;
-                const s = ev.start.toISOString().split('T')[0];
+                const s = localCalendarDate(ev.start);
                 // end in FullCalendar è esclusivo: event su 2026-06-26 ha end=2026-06-27 (all-day)
-                const eEnd = ev.end ? new Date(ev.end.getTime() - 1).toISOString().split('T')[0] : s;
+                const eEnd = ev.end ? localCalendarDate(new Date(ev.end.getTime() - 1)) : s;
                 return dateStr >= s && dateStr <= eEnd;
             }).sort((a, b) => {
                 const ta = a.extendedProps?.oraInizio || a.start?.toISOString() || '';
@@ -1809,11 +2112,12 @@
                     const assegn = props.assigneeName || props.userName || '';
                     const oid    = ev.id;
                     const timeMatch = ev.title.match(/^(\d{1,2}:\d{2})\s/);
-                    const timeLabel = timeMatch ? timeMatch[1] : '';
+                    const timeLabel = timeMatch ? timeMatch[1] : (!ev.allDay ? ev.start.toLocaleTimeString('it-IT', {hour:'2-digit', minute:'2-digit'}) : '');
                     const cleanTitle = ev.title.replace(/^\d{1,2}:\d{2}\s/, '').replace(/\s*\([^)]+\)$/, '');
                     return `<div onclick="_openEventFromDayModal('${oid}')" style="display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:6px;cursor:pointer;background:#fff;border:1px solid #e5e7eb;border-left:4px solid ${color};transition:background 0.1s;" onmouseover="this.style.background='#f9fafb'" onmouseout="this.style.background='#fff'">
                         ${timeLabel ? `<span style="font-size:11px;font-weight:700;color:#6b7280;white-space:nowrap;flex-shrink:0">${timeLabel}</span>` : ''}
                         <span style="font-size:13px;font-weight:600;color:#111827;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${cleanTitle}</span>
+                        ${props.parentTaskId ? '<span style="font-size:11px;font-weight:700;color:#6d28d9">Rientro</span>' : ''}
                         ${assegn ? `<span style="font-size:11px;color:#9ca3af;white-space:nowrap;flex-shrink:0">${assegn}</span>` : ''}
                     </div>`;
                 }).join('');
@@ -1831,7 +2135,12 @@
             closeDayModal();
             setTimeout(() => {
                 const ev = calendar.getEventById(eventId);
-                if (ev) showEventDetails(ev);
+                if (!ev) return;
+                if (ev.extendedProps?.tipo === 'assenza') {
+                    showCalToast(ev.title, 'info');
+                    return;
+                }
+                showEventDetails(ev);
             }, 80);
         }
 
@@ -1840,8 +2149,162 @@
             closeDayModal();
             if (type === 'nuova') {
                 setTimeout(() => openCreateTaskModal(date), 80);
+            } else if (type === 'rientro') {
+                window.TaskReturn.open({
+                    date,
+                    onSaved: async () => {
+                        allEvents = await window.dataManager.syncCalendarFromTasks();
+                        filterCalendar();
+                    }
+                }).catch(error => showCalToast('Errore apertura rientro: ' + error.message, 'error'));
+            } else if (type === 'assenza') {
+                setTimeout(() => openEmployeeAbsenceModal(date), 80);
             } else {
                 window.open('/giornaliero-dipendente.html?date=' + date, '_blank');
+            }
+        }
+
+        let employeeAbsenceCalendarMonth = new Date();
+        let employeeAbsenceActiveField = 'start';
+
+        function formatEmployeeAbsenceDate(dateStr) {
+            return new Date(`${dateStr}T12:00:00`).toLocaleDateString('it-IT', {
+                day: 'numeric',
+                month: 'long',
+                year: 'numeric'
+            });
+        }
+
+        function renderEmployeeAbsenceCalendar() {
+            const start = document.getElementById('employeeAbsenceStart').dataset.date;
+            const end = document.getElementById('employeeAbsenceEnd').dataset.date;
+            const title = document.getElementById('employeeAbsenceCalendarTitle');
+            const grid = document.getElementById('employeeAbsenceCalendarGrid');
+            const month = new Date(employeeAbsenceCalendarMonth.getFullYear(), employeeAbsenceCalendarMonth.getMonth(), 1);
+            title.textContent = month.toLocaleDateString('it-IT', { month: 'long', year: 'numeric' });
+
+            const weekdays = ['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'];
+            const firstDayOffset = (month.getDay() + 6) % 7;
+            const firstCell = new Date(month.getFullYear(), month.getMonth(), 1 - firstDayOffset);
+            const cells = weekdays.map(day => `<span class="weekday">${day}</span>`);
+            for (let index = 0; index < 42; index++) {
+                const day = new Date(firstCell.getFullYear(), firstCell.getMonth(), firstCell.getDate() + index);
+                const date = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
+                const inRange = date >= start && date <= end;
+                const isEdge = date === start || date === end;
+                const classes = [
+                    day.getMonth() !== month.getMonth() ? 'is-outside-month' : '',
+                    inRange ? 'is-in-range' : '',
+                    isEdge ? 'is-range-edge' : ''
+                ].filter(Boolean).join(' ');
+                cells.push(`<button type="button" class="${classes}" aria-label="${formatEmployeeAbsenceDate(date)}" aria-pressed="${isEdge}" onclick="selectEmployeeAbsenceDate('${date}')">${day.getDate()}</button>`);
+            }
+            grid.innerHTML = cells.join('');
+
+            document.getElementById('employeeAbsenceStart').setAttribute('aria-pressed', String(employeeAbsenceActiveField === 'start'));
+            document.getElementById('employeeAbsenceEnd').setAttribute('aria-pressed', String(employeeAbsenceActiveField === 'end'));
+        }
+
+        function setEmployeeAbsenceActiveField(field) {
+            employeeAbsenceActiveField = field === 'end' ? 'end' : 'start';
+            renderEmployeeAbsenceCalendar();
+        }
+
+        function changeEmployeeAbsenceCalendarMonth(offset) {
+            employeeAbsenceCalendarMonth = new Date(
+                employeeAbsenceCalendarMonth.getFullYear(),
+                employeeAbsenceCalendarMonth.getMonth() + offset,
+                1
+            );
+            renderEmployeeAbsenceCalendar();
+        }
+
+        function selectEmployeeAbsenceDate(date) {
+            const startButton = document.getElementById('employeeAbsenceStart');
+            const endButton = document.getElementById('employeeAbsenceEnd');
+            if (employeeAbsenceActiveField === 'start') {
+                startButton.dataset.date = date;
+                if (endButton.dataset.date < date) endButton.dataset.date = date;
+            } else {
+                endButton.dataset.date = date;
+                if (startButton.dataset.date > date) startButton.dataset.date = date;
+            }
+            startButton.textContent = formatEmployeeAbsenceDate(startButton.dataset.date);
+            endButton.textContent = formatEmployeeAbsenceDate(endButton.dataset.date);
+            updateEmployeeAbsenceDuration();
+            renderEmployeeAbsenceCalendar();
+        }
+
+        function openEmployeeAbsenceModal(dateStr) {
+            const userSelect = document.getElementById('employeeAbsenceUser');
+            userSelect.replaceChildren(new Option('Seleziona un dipendente', ''));
+            [...(allUsers || [])]
+                .sort((a, b) => `${a.nome || ''} ${a.cognome || ''}`.localeCompare(`${b.nome || ''} ${b.cognome || ''}`))
+                .forEach(user => {
+                    const option = new Option(`${user.nome || ''} ${user.cognome || ''}`.trim(), user.id);
+                    userSelect.add(option);
+                });
+            userSelect.disabled = allUsers.length === 0;
+            if (allUsers.length === 0) {
+                userSelect.replaceChildren(new Option('Dipendenti non disponibili: aggiorna la pagina', ''));
+            }
+            const date = dateStr || new Date().toISOString().slice(0, 10);
+            const startButton = document.getElementById('employeeAbsenceStart');
+            const endButton = document.getElementById('employeeAbsenceEnd');
+            startButton.dataset.date = date;
+            endButton.dataset.date = date;
+            startButton.textContent = formatEmployeeAbsenceDate(date);
+            endButton.textContent = formatEmployeeAbsenceDate(date);
+            employeeAbsenceActiveField = 'start';
+            employeeAbsenceCalendarMonth = new Date(`${date}T12:00:00`);
+            updateEmployeeAbsenceDuration();
+            renderEmployeeAbsenceCalendar();
+            document.getElementById('employeeAbsenceModal').classList.remove('hidden');
+            userSelect.focus();
+        }
+
+        function updateEmployeeAbsenceDuration() {
+            const start = document.getElementById('employeeAbsenceStart').dataset.date;
+            const end = document.getElementById('employeeAbsenceEnd').dataset.date;
+            const label = document.getElementById('employeeAbsenceDuration');
+            if (!start || !end || end < start) {
+                label.textContent = 'Seleziona un intervallo valido';
+                return;
+            }
+            const days = Math.round((Date.parse(`${end}T12:00:00Z`) - Date.parse(`${start}T12:00:00Z`)) / 86400000) + 1;
+            label.textContent = `Durata: ${days} ${days === 1 ? 'giorno' : 'giorni'}`;
+        }
+
+        function closeEmployeeAbsenceModal() {
+            document.getElementById('employeeAbsenceModal').classList.add('hidden');
+        }
+
+        async function saveEmployeeAbsence() {
+            const userId = document.getElementById('employeeAbsenceUser').value;
+            const startDate = document.getElementById('employeeAbsenceStart').dataset.date;
+            const endDate = document.getElementById('employeeAbsenceEnd').dataset.date;
+            const reason = document.getElementById('employeeAbsenceType').value;
+            if (!allUsers.length) { alert('Elenco dipendenti non disponibile. Aggiorna la pagina e riprova.'); return; }
+            if (!userId) { alert('Seleziona un dipendente'); return; }
+            if (!startDate || !endDate) { alert('Seleziona le date dell’assenza'); return; }
+            if (endDate < startDate) { alert('La data finale deve essere uguale o successiva alla data iniziale'); return; }
+
+            try {
+                const { error } = await window.supabaseClient.from('giorni_bloccati').insert([{
+                    data_inizio: startDate,
+                    data_fine: endDate,
+                    user_ids: [userId],
+                    motivo: reason,
+                    colore: '#ef4444'
+                }]);
+                if (error) throw error;
+                closeEmployeeAbsenceModal();
+                showCalToast(`${reason} salvata nel calendario`, 'success');
+                await caricaListaBlocchi();
+                await aggiornaBlocksNelCalendario();
+            } catch (error) {
+                console.error('Errore salvataggio assenza dipendente:', error);
+                alert(`Impossibile salvare l’assenza: ${error.message || error}`);
             }
         }
 
@@ -1849,6 +2312,12 @@
         window.closeDayModal  = closeDayModal;
         window._openEventFromDayModal = _openEventFromDayModal;
         window._dayViewAction = _dayViewAction;
+        window.openEmployeeAbsenceModal = openEmployeeAbsenceModal;
+        window.setEmployeeAbsenceActiveField = setEmployeeAbsenceActiveField;
+        window.changeEmployeeAbsenceCalendarMonth = changeEmployeeAbsenceCalendarMonth;
+        window.selectEmployeeAbsenceDate = selectEmployeeAbsenceDate;
+        window.closeEmployeeAbsenceModal = closeEmployeeAbsenceModal;
+        window.saveEmployeeAbsence = saveEmployeeAbsence;
 
         // =====================================================
         // MENU AZIONE DATA (click sul giorno del calendario)
@@ -1890,6 +2359,12 @@
                     </span>
                     Nuova Lavorazione
                 </button>
+                <button id="dam-rientro" style="width:100%;display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:600;color:#374151;transition:background 0.12s;">
+                    <span style="width:28px;height:28px;background:#ede9fe;border-radius:8px;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+                        <i data-lucide="calendar-clock" style="width:14px;height:14px;color:#7c3aed;"></i>
+                    </span>
+                    Rientro su lavorazione aperta
+                </button>
                 <button id="dam-giornata-dip" style="width:100%;display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;border:none;background:none;cursor:pointer;font-size:13px;font-weight:600;color:#374151;transition:background 0.12s;"
                         onmouseover="this.style.background='#eff6ff';this.style.color='#2563eb';" 
                         onmouseout="this.style.background='none';this.style.color='#374151';">
@@ -1908,6 +2383,16 @@
                 menu.remove();
                 openCreateTaskModal(dateStr);
             });
+            document.getElementById('dam-rientro').addEventListener('click', () => {
+                menu.remove();
+                window.TaskReturn.open({
+                    date: dateStr,
+                    onSaved: async () => {
+                        allEvents = await window.dataManager.syncCalendarFromTasks();
+                        filterCalendar();
+                    }
+                }).catch(error => showCalToast('Errore apertura rientro: ' + error.message, 'error'));
+            });
             document.getElementById('dam-giornata-dip').addEventListener('click', () => {
                 menu.remove();
                 window.open('/giornaliero-dipendente.html?date=' + dateStr, '_blank');
@@ -1925,9 +2410,131 @@
             }, 10);
         }
 
+        let duplicateTaskSourceId = null;
         async function openCreateTaskModal(dateStr) {
             selectedDate = dateStr;
             await window.taskWizard.iniziaWizard();
+            document.getElementById('wizard-duplicate-team').classList.add('hidden');
+            const params = new URLSearchParams(window.location.search);
+            const duplicateId = params.get('duplica_id') || duplicateTaskSourceId;
+            const kitId = params.get('kit_id');
+            const quoteId = params.get('preventivo_id');
+            const sources = [duplicateId, kitId, quoteId].filter(Boolean);
+            if (sources.length > 1) {
+                window.taskWizard.closeWizard();
+                showCalToast('Apri una sola origine alla volta.', 'error');
+                return;
+            }
+            if (quoteId) {
+                try {
+                    const db = window.supabaseAdmin || window.supabaseClient;
+                    const { data: quote, error } = await db.from('preventivi')
+                        .select('id,numero,oggetto,cliente_id').eq('id', quoteId).single();
+                    if (error) throw error;
+                    if (!quote) throw new Error('Preventivo non disponibile.');
+                    Object.assign(window.taskWizard.wizardData, {
+                        titolo: quote.oggetto || '',
+                        descrizione: `Lavorazione da preventivo ${quote.numero || ''}`,
+                        cliente_id: quote.cliente_id || null
+                    });
+                    await window.taskWizard.loadClienti();
+                    window.taskWizard.populateStep1Form();
+                    window.taskWizard._sourceBlockReason = 'Creazione da preventivo non disponibile: gli impegni e gli scarichi del magazzino devono essere verificati in staging prima del salvataggio.';
+                    const notice = document.getElementById('wizard-source-warning');
+                    notice.textContent = `Preventivo ${quote.numero || ''}: ${window.taskWizard._sourceBlockReason}`;
+                    notice.classList.remove('hidden');
+                    document.getElementById('wizard-submit-btn').disabled = true;
+                } catch (error) {
+                    window.taskWizard.closeWizard();
+                    showCalToast('Errore caricamento preventivo: ' + error.message, 'error');
+                    return;
+                }
+            }
+            if (duplicateId) {
+                try {
+                    const db = window.supabaseAdmin || window.supabaseClient;
+                    const { data: original, error: taskError } = await db.from('tasks')
+                        .select('*')
+                        .eq('id', duplicateId).single();
+                    if (taskError) throw taskError;
+                    if (!original) throw new Error('Lavorazione non disponibile.');
+                    const { data: quotes, error: quotesError } = await db.from('task_preventivi')
+                        .select('preventivo_id').eq('task_id', duplicateId);
+                    if (quotesError) throw quotesError;
+                    if (original.kit_id || original.preventivo_id || original.parent_task_id || quotes.length) {
+                        throw new Error('La copia di lavorazioni collegate a kit, preventivi o interventi non è ancora disponibile: i collegamenti non verrebbero conservati.');
+                    }
+                    const { data: assignments, error: assignmentError } = await db.from('task_assignments')
+                        .select('user_id,ruolo_assegnazione,ore_assegnate').eq('task_id', duplicateId);
+                    if (assignmentError) throw assignmentError;
+                    const ids = [...new Set([original.assigned_user_id, ...assignments.map(a => a.user_id)].filter(Boolean))];
+                    let people = [];
+                    if (ids.length) {
+                        const result = await db.from('users').select('id,nome,cognome,ruolo').in('id', ids);
+                        if (result.error) throw result.error;
+                        people = result.data;
+                        if (people.length !== ids.length) throw new Error('Alcuni assegnatari non sono accessibili.');
+                    }
+                    let teamName = '';
+                    if (original.assigned_team_id) {
+                        const result = await db.from('teams').select('nome').eq('id', original.assigned_team_id).single();
+                        if (result.error) throw result.error;
+                        teamName = result.data.nome;
+                    }
+                    Object.assign(window.taskWizard.wizardData, {
+                        titolo: 'Copia di ' + (original.titolo || ''),
+                        descrizione: original.descrizione || '',
+                        priorita: original.priorita || 'media',
+                        cliente_id: original.client_id || null,
+                        ore_stimate: original.ore_stimate || 0,
+                        assigned_users: ids.map(id => {
+                            const assignment = assignments.find(a => a.user_id === id) || {};
+                            const person = people.find(p => p.id === id);
+                            return { ...assignment, user_id: id, nome: person.nome, cognome: person.cognome };
+                        })
+                    });
+                    window.taskWizard._duplicateTeamId = original.assigned_team_id || null;
+                    const team = document.getElementById('wizard-duplicate-team');
+                    team.classList.toggle('hidden', !original.assigned_team_id);
+                    document.getElementById('wizard-duplicate-team-name').textContent = teamName;
+                    await window.taskWizard.loadClienti();
+                    window.taskWizard.populateStep1Form();
+                    window.taskWizard.populateStep2Form();
+                    duplicateTaskSourceId = duplicateId;
+                    params.delete('duplica_id');
+                    const query = params.toString();
+                    history.replaceState({}, '', window.location.pathname + (query ? '?' + query : '') + window.location.hash);
+                } catch (error) {
+                    window.taskWizard.closeWizard();
+                    showCalToast('Errore caricamento lavorazione da duplicare: ' + error.message, 'error');
+                    return;
+                }
+            }
+            if (kitId) {
+                try {
+                    const { data: kit, error } = await window.supabaseClient.from('v_kits_completi')
+                        .select('id,cliente_id').eq('id', kitId).single();
+                    if (error) throw error;
+                    if (!kit) throw new Error('Kit non disponibile.');
+                    await window.taskWizard.preloadKitComponenti(kit.id);
+                    if (kit.cliente_id) {
+                        const { data: customer, error: customerError } = await window.supabaseClient.from('clients')
+                            .select('ragione_sociale').eq('id', kit.cliente_id).single();
+                        if (customerError) throw customerError;
+                        window.taskWizard.wizardData.cliente_id = kit.cliente_id;
+                        document.getElementById('wizard-cliente-select').value = kit.cliente_id;
+                        document.getElementById('wizardClientPickerLabel').textContent = customer.ragione_sociale || 'Cliente';
+                        document.getElementById('wizardClientPickerActions').classList.remove('hidden');
+                    }
+                    params.delete('kit_id');
+                    const query = params.toString();
+                    history.replaceState({}, '', window.location.pathname + (query ? '?' + query : '') + window.location.hash);
+                } catch (error) {
+                    window.taskWizard.closeWizard();
+                    showCalToast('Errore caricamento kit: ' + error.message, 'error');
+                    return;
+                }
+            }
             // Pre-compila la data cliccata nel wizard (sistema nuovo: wizard-scadenza + wizard-data-inizio)
             if (dateStr) {
                 // Aggiorna il wizardData
@@ -3087,8 +3694,11 @@
                 .select('*')
                 .order('data_inizio');
             if (error) throw error;
-            calendar.getEvents().filter(e => e.extendedProps?.tipo === 'blocco').forEach(e => e.remove());
+            calendar.getEvents()
+                .filter(e => ['blocco', 'assenza'].includes(e.extendedProps?.tipo))
+                .forEach(e => e.remove());
             (data || []).forEach(b => {
+                const tipoAssenza = window.AttendanceUtils.calendarAbsenceLabel(b.motivo);
                 let chi;
                 if (!b.user_ids || b.user_ids.length === 0) {
                     chi = 'Tutti';
@@ -3104,6 +3714,28 @@
                 const endStr = endDate.getFullYear() + '-'
                     + String(endDate.getMonth() + 1).padStart(2, '0') + '-'
                     + String(endDate.getDate()).padStart(2, '0');
+                if (tipoAssenza) {
+                    const dipendente = chi === 'Tutti' ? '' : chi;
+                    calendar.addEvent({
+                        id: 'assenza-' + b.id,
+                        title: `${dipendente ? dipendente + ' ' : ''}${tipoAssenza}`,
+                        start: b.data_inizio,
+                        end: endStr,
+                        allDay: true,
+                        display: 'auto',
+                        backgroundColor: '#3b82f6',
+                        borderColor: '#2563eb',
+                        textColor: '#ffffff',
+                        extendedProps: {
+                            tipo: 'assenza',
+                            assenzaId: b.id,
+                            userIds: b.user_ids || [],
+                            chi,
+                            tipoAssenza
+                        }
+                    });
+                    return;
+                }
                 const orarioLabel = (b.ora_inizio && b.ora_fine)
                     ? ` [${b.ora_inizio.slice(0,5)}–${b.ora_fine.slice(0,5)}]` : '';
                 calendar.addEvent({
@@ -3134,6 +3766,7 @@
     <script src="task-wizard.js"></script>
     <script src="wizard-helpers.js"></script>
     <script src="linked-tasks.js"></script>
+    <script src="task-return.js"></script>
     <script src="component-multi-scanner.js"></script>
     <script src="component-multi-selector.js"></script>
 
@@ -3142,12 +3775,71 @@
     document.addEventListener('DOMContentLoaded', function() {
         // Override renderWizard: mostra il modal
         if (window.taskWizard) {
+            const wizard = window.taskWizard;
+            const basic = document.getElementById('wizard-step-1');
+            const priority = document.getElementById('wizard-priorita').closest('.bg-gradient-to-br');
+            const dateGrid = priority.parentElement;
+            const times = document.getElementById('wizard-ora-inizio').closest('.grid');
+            const category = document.getElementById('wizard-categoria').closest('.bg-gradient-to-br');
+            const description = document.getElementById('wizard-descrizione').closest('.bg-gray-50');
+            const details = document.createElement('details');
+            details.className = 'space-y-4';
+            const summary = document.createElement('summary');
+            summary.className = 'cursor-pointer font-semibold text-indigo-700';
+            summary.textContent = 'Altri dettagli';
+            details.append(summary, priority, times, category, description, document.getElementById('wizard-step-3'));
+            dateGrid.classList.remove('grid-cols-2');
+            basic.append(document.getElementById('wizard-multi-container'), details);
+            document.getElementById('wizard-step-3').classList.remove('hidden');
+            document.getElementById('wizard-progress-bar').parentElement.classList.add('hidden');
+            document.getElementById('wizard-progress-text').classList.add('hidden');
+            document.getElementById('step-indicator-1').parentElement.classList.add('hidden');
+            document.querySelector('#task-wizard-modal h2').textContent = 'Nuova lavorazione';
+            document.getElementById('wizard-prev-btn').classList.add('hidden');
+            document.getElementById('wizard-next-btn').classList.add('hidden');
+            document.getElementById('wizard-submit-btn').classList.remove('hidden');
+            document.getElementById('wizard-submit-btn').textContent = 'Crea lavorazione';
+            const submit = wizard.submitWizard.bind(wizard);
             window.taskWizard.renderWizard = async function() {
                 var modal = document.getElementById('task-wizard-modal');
                 if (modal) modal.classList.remove('hidden');
+                details.open = false;
+                document.getElementById('wizard-source-warning').classList.add('hidden');
+                document.getElementById('wizard-submit-btn').disabled = false;
+                document.getElementById('wizardClientPickerLabel').textContent = 'Seleziona cliente...';
+                document.getElementById('wizardClientPickerActions').classList.add('hidden');
+                document.getElementById('wizard-multi-users-container').textContent = 'Nessun dipendente selezionato';
+                await Promise.all([this.loadClienti(), this.loadDipendentiESquadre()]);
+                this.populateStep1Form();
+                this.populateStep2Form();
+                this.populateStep3Form();
                 if (typeof lucide !== 'undefined') lucide.createIcons();
             };
+            wizard.showStep = function() {
+                document.getElementById('wizard-step-1').classList.remove('hidden');
+            };
+            wizard.saveCurrentStepData = function() {
+                this.saveStep1Data();
+                this.saveStep2Data();
+                this.saveStep3Data();
+            };
+            wizard.submitWizard = async function() {
+                if (this._compactValidating || this._submitting) return;
+                this._compactValidating = true;
+                try {
+                    if (this._sourceBlockReason) {
+                        await showWizardAlert(this._sourceBlockReason, 'error');
+                        return;
+                    }
+                    this.saveCurrentStepData();
+                    if (!(await this.validateStep1()) || !(await this.validateStep2()) || !(await this.validateStep3())) return;
+                    await submit();
+                } finally {
+                    this._compactValidating = false;
+                }
+            };
         }
+        window.onTaskWizardSaved = function() { duplicateTaskSourceId = null; };
 
         // Hook per reset giornate quando wizard resetta
         window._wizardGiornateReset = function() {
@@ -3246,6 +3938,7 @@
                 <!-- STEP 1: Dati Base -->
                 <div id="wizard-step-1" class="space-y-4">
                     <h3 class="text-xl font-bold text-gray-800 mb-4">📋 Informazioni Base</h3>
+                    <p id="wizard-source-warning" role="alert" class="hidden rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"></p>
                     <div class="bg-gradient-to-br from-blue-50 to-indigo-100 border-2 border-blue-200 rounded-xl p-4">
                         <label class="block text-sm font-bold text-blue-900 mb-2"><i data-lucide="file-text" class="w-4 h-4 inline mr-1"></i>Titolo Lavorazione *</label>
                         <input type="text" id="wizard-titolo" class="w-full px-3 py-2 border-2 border-blue-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white" placeholder="Es: Riparazione impianto elettrico">
@@ -3312,6 +4005,10 @@
                     <div id="wizard-squadra-container" class="hidden"></div>
                     <div id="wizard-multi-container">
                         <div class="bg-gradient-to-r from-purple-50 to-blue-50 border border-purple-200 rounded-xl p-6">
+                            <div id="wizard-duplicate-team" class="hidden mb-3">
+                                Squadra: <span id="wizard-duplicate-team-name"></span>
+                                <button type="button" class="text-red-600 ml-2" onclick="window.taskWizard._duplicateTeamId=null; this.parentElement.classList.add('hidden')">Rimuovi squadra</button>
+                            </div>
                             <div class="flex items-center gap-3 mb-4">
                                 <i data-lucide="users-2" class="w-8 h-8 text-purple-600"></i>
                                 <div>
@@ -3339,9 +4036,6 @@
                     </div>
                     <div>
                         <label class="block text-sm font-medium text-gray-700 mb-2">Componenti/Materiali Necessari</label>
-                        <button type="button" onclick="openWizardComponentSelector()" class="w-full mb-4 px-4 py-3 bg-gradient-to-r from-purple-500 to-indigo-500 text-white rounded-lg hover:shadow-lg transition font-semibold flex items-center justify-center gap-2">
-                            <i data-lucide="package" class="w-5 h-5"></i>Seleziona Componenti
-                        </button>
                         <div id="wizard-componenti-selezionati">
                             <div class="text-center text-gray-400 py-8 border-2 border-dashed border-gray-300 rounded-lg">
                                 <i data-lucide="package-open" class="w-12 h-12 mx-auto mb-2 opacity-50"></i>
@@ -3349,24 +4043,7 @@
                             </div>
                         </div>
                     </div>
-                    <!-- INTERVENTI COLLEGATI -->
-                    <div style="background:linear-gradient(135deg,#f5f3ff,#ede9fe);border:2px solid #ddd6fe;border-radius:14px;padding:14px">
-                        <input type="hidden" id="wizard-parent-task-id">
-                        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
-                            <label style="font-size:13px;font-weight:700;color:#5b21b6;display:flex;align-items:center;gap:6px">
-                                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6d28d9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-                                Interventi Collegati
-                            </label>
-                            <button type="button"
-                                    onclick="if(window.LinkedTasks){window.LinkedTasks._calWizardOpenPicker(document.getElementById('wizard-cliente-select').value, document.getElementById('wizard-titolo').value)}"
-                                    style="background:linear-gradient(135deg,#7c3aed,#6d28d9);color:white;border:none;border-radius:8px;padding:6px 12px;font-size:12px;font-weight:700;cursor:pointer;display:flex;align-items:center;gap:4px"
-                                    onmouseover="this.style.opacity='.85'" onmouseout="this.style.opacity='1'">
-                                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
-                                Collega
-                            </button>
-                        </div>
-                        <div id="wizard-linked-tasks-display"></div>
-                    </div>
+                    <input type="hidden" id="wizard-parent-task-id">
                 </div>
 
                 <!-- STEP 4: Riepilogo e Conferma -->

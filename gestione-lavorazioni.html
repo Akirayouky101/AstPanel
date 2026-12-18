@@ -1,9 +1,13 @@
 <!DOCTYPE html>
 <html lang="it">
 <head>
+    <link rel="stylesheet" href="/panel-layout.css">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Gestione Lavorazioni - Admin Panel</title>
+    <script>
+        if (new URLSearchParams(location.search).has('lavorazione')) document.documentElement.classList.add('task-detail-active');
+    </script>
     <link rel="stylesheet" href="/output.css?v=12">
     <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.5/dist/JsBarcode.all.min.js"></script>
@@ -18,6 +22,11 @@
     <script src="task-wizard.js"></script>
     <script src="multi-user-assignment.js"></script>
     <script src="linked-tasks.js"></script>
+    <script src="task-return.js"></script>
+    <script src="task-appointments.js"></script>
+    <script src="panel-today.js"></script>
+    <script src="task-work-summary.js"></script>
+    <script src="task-work-summary-ui.js"></script>
     <script src="product-scanner.js"></script>
     <style>
         .fade-in { animation: fadeIn 0.5s ease-in; }
@@ -26,8 +35,6 @@
         .hover-scale { transition: transform 0.2s; }
         .hover-scale:hover { transform: scale(1.02); }
         .gradient-bg { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); }
-        .kanban-column { min-height: 200px; overflow-y: auto; max-height: calc(100vh - 260px); scrollbar-width: none; -ms-overflow-style: none; }
-        .kanban-column::-webkit-scrollbar { display: none; }
         .hide-scrollbar { scrollbar-width: none; -ms-overflow-style: none; }
         .hide-scrollbar::-webkit-scrollbar { display: none; }
         .task-card { transition: all 0.3s ease; }
@@ -47,6 +54,111 @@
         .priority-pill[data-active="true"][data-priority="alta"]  { border-color:#f87171!important; background:#fef2f2!important; color:#dc2626!important; box-shadow:0 0 0 3px #fecaca; }
         .priority-pill[data-active="false"] { border-color:#e5e7eb!important; background:white!important; color:#9ca3af!important; box-shadow:none; }
         .priority-pill[data-active="false"]:hover { border-color:#d1d5db!important; color:#374151!important; }
+        .task-list-tabs { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:14px; }
+        .task-list-tabs button { border:1px solid #d1d5db; border-radius:8px; padding:7px 12px; font-size:13px; font-weight:600; color:#4b5563; background:#fff; cursor:pointer; }
+        .task-list-tabs button[aria-pressed="true"] { background:#2563eb; border-color:#2563eb; color:#fff; }
+        .task-list-head, .task-list-row, .task-return-row { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1.3fr) minmax(0,.9fr) minmax(0,1.25fr) minmax(0,1.4fr); gap:12px; align-items:start; }
+        .task-list-head { padding:11px 16px; background:#f9fafb; color:#6b7280; font-size:11px; font-weight:700; text-transform:uppercase; }
+        .task-list-entry { border-top:1px solid #e5e7eb; }
+        .task-list-row { padding:16px; font-size:13px; color:#374151; align-items:center; }
+        .task-list-row > *, .task-return-row > * { min-width:0; overflow-wrap:anywhere; }
+        .task-list-title { display:block; text-align:left; color:#1d4ed8; font-size:15px; line-height:1.35; font-weight:700; cursor:pointer; }
+        .task-list-title:hover { text-decoration:underline; }
+        .task-list-state { display:inline-block; padding:4px 10px; border-radius:999px; font-size:12px; font-weight:700; background:#eff6ff; color:#1d4ed8; }
+        .task-list-state.closed { background:#dcfce7; color:#15803d; }
+        .task-list-state.cancelled { background:#f3f4f6; color:#4b5563; }
+        .task-list-next { font-weight:700; color:#4338ca; }
+        .task-list-assignees { line-height:1.55; }
+        .task-list-label { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; color:#6b7280; font-size:11px; font-weight:700; }
+        .task-return-toggle { margin-top:5px; font-size:12px; font-weight:600; color:#4f46e5; cursor:pointer; }
+        .task-return-list { padding:0 16px 10px 28px; background:#f9fafb; }
+        .task-return-row { padding:10px 0; border-top:1px solid #e5e7eb; font-size:12px; color:#4b5563; }
+        .task-list-empty { padding:24px 16px; color:#6b7280; }
+        .task-mobile-nav { display:none; }
+        .task-filter-toggle { display:none; }
+        .task-filter-controls { display:contents; }
+        .task-filter-controls .task-list-tabs { flex-basis:100%; order:-1; }
+        .task-detail-page { color:#1e293b; }
+        .task-detail-page [hidden] { display:none !important; }
+        html.task-detail-active, html.task-edit-active { overscroll-behavior-y:none; }
+        html.task-detail-active .task-mobile-nav, html.task-edit-active .task-main { display:none; }
+        button.panel-actionbar-link { cursor:pointer; }
+        .detail-hero { padding:24px; border-radius:16px; box-shadow:0 10px 24px #0f172a1a; }
+        .detail-hero h1 { display:flex; align-items:center; gap:10px; font-size:clamp(1.5rem,3vw,2rem); line-height:1.2; font-weight:700; overflow-wrap:anywhere; }
+        .detail-hero h1 svg { flex:none; width:24px; height:24px; }
+        .detail-meta { display:flex; flex-wrap:wrap; gap:10px 24px; margin-top:16px; }
+        .detail-meta div { min-width:120px; }
+        .detail-meta dt { color:#dbeafe; font-size:12px; font-weight:600; }
+        .detail-meta dd { margin-top:3px; font-size:14px; font-weight:700; overflow-wrap:anywhere; }
+        .detail-actions { gap:10px; }
+        .detail-button { display:inline-flex; align-items:center; justify-content:center; min-height:44px; padding:10px 16px; border:1px solid #cbd5e1; border-radius:10px; background:white; color:#334155; font-weight:700; cursor:pointer; }
+        .detail-button.primary { background:#2563eb; border-color:#2563eb; color:white; }
+        .detail-button.schedule { background:#5b21b6; border-color:#c4b5fd; color:white; }
+        .detail-button:disabled { opacity:.6; cursor:not-allowed; }
+        .detail-menu { position:relative; }
+        .detail-menu summary { list-style:none; }
+        .detail-menu summary::-webkit-details-marker { display:none; }
+        .detail-menu-items { position:absolute; z-index:20; top:calc(100% + 6px); right:0; min-width:200px; padding:6px; border:1px solid #e2e8f0; border-radius:10px; background:white; box-shadow:0 12px 25px #0f172a24; }
+        .detail-actions .detail-menu-items { top:auto; bottom:calc(100% + 6px); }
+        .detail-menu-items button { display:block; width:100%; padding:10px; border-radius:6px; color:#334155; text-align:left; font-weight:600; }
+        .detail-menu-items button:hover { background:#f1f5f9; }
+        .detail-columns { display:grid; grid-template-columns:minmax(0,2fr) minmax(260px,1fr); gap:20px; align-items:start; margin-top:20px; }
+        .detail-column { display:grid; gap:16px; min-width:0; }
+        .detail-section { min-width:0; padding:16px; border-width:2px; border-style:solid; border-radius:12px; overflow-wrap:anywhere; }
+        .detail-section h2 { display:flex; align-items:center; gap:8px; margin:0 0 12px; font-size:16px; font-weight:700; }
+        .detail-section h2 svg { flex:none; width:18px; height:18px; }
+        .detail-section:not([class*="border-"]) { border-color:#e5e7eb; background:#f9fafb; }
+        .detail-section p { white-space:pre-wrap; }
+        .detail-section [id^="linked-timeline-container-"] > div:first-child { border-top:0 !important; padding-top:0 !important; margin-top:0 !important; }
+        .detail-identifiers { display:grid; gap:12px; font-size:14px; }
+        .detail-identifiers dt { color:#64748b; font-size:12px; font-weight:600; }
+        .detail-identifiers dd { margin-top:2px; font-weight:700; }
+        .detail-barcode { max-width:100%; overflow-x:auto; }
+        .task-footer { position:sticky; bottom:0; z-index:20; margin-top:20px; border-radius:12px; box-shadow:0 -4px 18px #0f172a10; }
+        .task-edit-confirm { width:min(92vw,440px); max-width:440px; margin:auto; padding:0; border:0; border-radius:20px; color:#1e293b; box-shadow:0 20px 60px #0f172a55; }
+        .task-edit-confirm::backdrop { background:#0f172a99; }
+        .task-edit-confirm-content { padding:28px; }
+        .task-edit-confirm h2 { margin:0 0 10px; font-size:1.35rem; font-weight:700; }
+        .task-edit-confirm p { color:#64748b; line-height:1.5; }
+        .task-edit-confirm-actions { display:flex; flex-wrap:wrap; gap:10px; margin-top:24px; }
+        .task-edit-confirm-actions button { flex:1 1 175px; padding:11px 14px; border-radius:10px; font-weight:700; cursor:pointer; }
+        .task-edit-confirm-primary { color:#fff; background:#2563eb; }
+        .task-edit-confirm-secondary { color:#334155; background:#fff; border:1px solid #cbd5e1; }
+        .task-edit-confirm-actions button:focus-visible { outline:3px solid #93c5fd; outline-offset:2px; }
+        @media (max-width: 700px) {
+            #sidebar { display:none; }
+            .task-mobile-nav { display:flex; gap:16px; padding:12px 16px; background:white; }
+            .task-main { margin-left:0 !important; padding:16px !important; min-width:0; }
+            .task-stats { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-bottom:16px; }
+            .task-stats > div { padding:12px; }
+            .task-filter-bar { display:flex; flex-wrap:wrap; gap:10px; }
+            .task-filter-search { flex:1 1 100%; min-width:0; }
+            .task-filter-toggle { display:flex; align-items:center; gap:6px; padding:9px 14px; border:1px solid #cbd5e1; border-radius:10px; color:#334155; font-weight:700; }
+            .task-filter-controls { display:none; flex:1 1 100%; gap:10px; flex-wrap:wrap; }
+            .task-filter-controls.is-open { display:flex; }
+            .task-filter-controls .task-list-tabs { flex:1 1 100%; margin:0; order:0; }
+            .task-filter-controls > div:not(.task-list-tabs) { flex:1 1 100%; }
+            .task-filter-controls select { width:100%; }
+            .task-page-header, .task-page-actions { flex-wrap:wrap; gap:12px; }
+            .task-page-actions > * { margin-left:0 !important; }
+            .task-page-actions > div { flex-wrap:wrap; }
+            .task-page-header h2 { font-size:1.5rem; }
+            .detail-columns { grid-template-columns:minmax(0,1fr); }
+            .detail-hero, .detail-section { padding:16px; }
+            .detail-actions > button { max-width:100%; }
+            [id^="linked-timeline-container-"] div[style*="flex:1;padding-bottom"] { min-width:0; }
+            [id^="linked-timeline-container-"] p { white-space:normal !important; }
+            .task-list-head { display:none; }
+            #listView { background:transparent; box-shadow:none; overflow:visible; }
+            #listView > div:first-child { padding:12px 0; }
+            .task-list-entry { margin-bottom:10px; border:1px solid #e5e7eb; border-radius:14px; background:white; box-shadow:0 2px 8px #0f172a0a; }
+            .task-list-row { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px 12px; cursor:pointer; }
+            .task-list-row > :first-child, .task-list-row > :nth-child(2), .task-list-row > :last-child { grid-column:1 / -1; }
+            .task-list-row > :nth-child(2) .task-list-label { display:none; }
+            .task-list-row > :last-child { color:#6b7280; font-size:12px; }
+            .task-list-label { position:static; display:block; width:auto; height:auto; margin:0 0 2px; overflow:visible; clip:auto; white-space:normal; }
+            .task-return-list { padding-left:20px; }
+        }
     </style>
 </head>
 <body class="bg-gray-50">
@@ -108,24 +220,16 @@
     </div>
 
     <!-- Main Content -->
-    <div class="ml-64 p-8">
+    <nav class="task-mobile-nav"><a href="calendario-admin.html">Calendario</a></nav>
+    <div class="ml-64 p-8 task-main">
+        <div id="task-list-page">
         <!-- Header -->
-        <div class="flex justify-between items-center mb-8">
+        <div class="flex justify-between items-center mb-8 task-page-header">
             <div>
                 <h2 class="text-3xl font-bold text-gray-800 mb-2">Gestione Lavorazioni</h2>
                 <p class="text-gray-600">Organizza e monitora tutte le attività aziendali</p>
             </div>
-            <div class="flex items-center space-x-4">
-                <div class="flex bg-white rounded-lg shadow-sm border">
-                    <button id="kanbanViewBtn" onclick="switchView('kanban')" class="px-4 py-2 bg-blue-600 text-white rounded-l-lg transition-colors">
-                        <i data-lucide="layout-dashboard" class="w-4 h-4 mr-2 inline"></i>
-                        Kanban
-                    </button>
-                    <button id="listViewBtn" onclick="switchView('list')" class="px-4 py-2 bg-gray-100 text-gray-700 rounded-r-lg hover:bg-gray-200 transition-colors">
-                        <i data-lucide="list" class="w-4 h-4 mr-2 inline"></i>
-                        Lista
-                    </button>
-                </div>
+            <div class="flex items-center space-x-4 task-page-actions">
                 <div class="flex gap-3">
                     <button onclick="window.availabilityChecker.mostraCheckVeloce()" 
                             class="bg-purple-600 text-white px-6 py-3 rounded-lg hover:bg-purple-700 transition-colors flex items-center shadow-lg">
@@ -137,16 +241,12 @@
                         <i data-lucide="bar-chart-3" class="w-5 h-5 mr-2"></i>
                         Dashboard
                     </button>
-                    <button onclick="apriWizard()" class="bg-green-600 text-white px-6 py-3 rounded-lg hover:bg-green-700 transition-colors flex items-center">
-                        <i data-lucide="plus" class="w-5 h-5 mr-2"></i>
-                        Nuova Lavorazione
-                    </button>
                 </div>
             </div>
         </div>
 
         <!-- Stats Cards -->
-        <div class="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8 fade-in">
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8 fade-in task-stats">
             <div class="bg-white rounded-lg shadow-md p-6 hover-scale">
                 <div class="flex items-center justify-between">
                     <div>
@@ -195,23 +295,34 @@
 
         <!-- Filters -->
         <div class="bg-white rounded-xl shadow-sm border border-gray-100 p-4 mb-6 fade-in">
-            <div class="flex flex-wrap gap-3 items-center">
+            <div class="flex flex-wrap gap-3 items-center task-filter-bar">
                 <!-- Search -->
-                <div class="flex-1 min-w-56 relative">
+                <div class="flex-1 min-w-56 relative task-filter-search">
                     <i data-lucide="search" class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"></i>
                     <input type="text" id="searchTasks" placeholder="Titolo, codice, seriale o barcode..."
                            class="w-full pl-9 pr-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-400 focus:border-transparent outline-none transition">
                 </div>
 
+                <button type="button" class="task-filter-toggle" aria-expanded="false" aria-controls="task-filter-controls" onclick="toggleTaskFilters(this)">Filtri <span id="task-filter-count">1</span></button>
+                <div id="task-filter-controls" class="task-filter-controls">
+                <div class="task-list-tabs" role="group" aria-label="Filtra lavorazioni">
+                    <button type="button" data-list-filter="da_fare" aria-pressed="true" onclick="setTaskListFilter('da_fare')">Da fare</button>
+                    <button type="button" data-list-filter="in_corso" aria-pressed="false" onclick="setTaskListFilter('in_corso')">In corso</button>
+                    <button type="button" data-list-filter="completato" aria-pressed="false" onclick="setTaskListFilter('completato')">Completate</button>
+                    <button type="button" data-list-filter="" aria-pressed="false" onclick="setTaskListFilter('')">Tutte</button>
+                </div>
+                <label class="flex items-center gap-2 text-sm font-semibold text-gray-700">
+                    <input type="checkbox" id="overdueFilter"> Solo scadute aperte
+                </label>
                 <!-- Stato -->
                 <div class="relative">
                     <select id="statusFilter" onchange="applyFilterStyles()"
                             class="filter-select appearance-none pl-8 pr-8 py-2.5 rounded-xl text-sm font-semibold border-2 cursor-pointer outline-none transition-all
                                    bg-gray-50 border-gray-200 text-gray-600 hover:border-gray-300 focus:ring-2 focus:ring-indigo-400">
                         <option value="">Tutti gli stati</option>
-                        <option value="da_fare">Da Fare</option>
+                        <option value="da_fare" selected>Da fare</option>
                         <option value="in_corso">In Corso</option>
-                        <option value="completato">Completato</option>
+                        <option value="completato">Completate</option>
                     </select>
                     <i data-lucide="layers" class="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none text-gray-400" id="statusFilterIcon"></i>
                     <i data-lucide="chevron-down" class="w-3.5 h-3.5 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none text-gray-400"></i>
@@ -247,92 +358,25 @@
                         class="hidden items-center gap-1.5 px-3 py-2.5 rounded-xl text-sm font-semibold text-red-500 border-2 border-red-200 bg-red-50 hover:bg-red-100 transition-colors">
                     <i data-lucide="x" class="w-3.5 h-3.5"></i> Reset
                 </button>
-            </div>
-        </div>
-
-        <!-- Kanban Board -->
-        <div id="kanbanView" class="fade-in">
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-6" style="align-items:start">
-                <!-- Da Fare Column -->
-                <div class="bg-white rounded-lg shadow-md overflow-hidden">
-                    <div class="bg-gray-100 px-4 py-3 border-b">
-                        <h3 class="font-medium text-gray-900 flex items-center mb-2">
-                            <i data-lucide="circle" class="w-4 h-4 mr-2 text-gray-500"></i>
-                            Da Fare
-                            <span class="ml-auto bg-gray-500 text-white text-xs px-2 py-1 rounded-full" id="todoCount">4</span>
-                        </h3>
-                        <div class="flex gap-1 mt-1">
-                            <button id="tab-dafere-oggi" onclick="setDaFareFilter('oggi')"
-                                style="flex:1;padding:4px 0;font-size:11px;font-weight:700;border:none;border-radius:6px;cursor:pointer;background:#374151;color:#fff;transition:all .15s">
-                                📅 Oggi
-                            </button>
-                            <button id="tab-dafere-scadute" onclick="setDaFareFilter('scadute')"
-                                style="flex:1;padding:4px 0;font-size:11px;font-weight:700;border:none;border-radius:6px;cursor:pointer;background:#e5e7eb;color:#6b7280;transition:all .15s">
-                                ⏰ Scadute
-                            </button>
-                            <button id="tab-dafere-tutte" onclick="setDaFareFilter('tutte')"
-                                style="flex:1;padding:4px 0;font-size:11px;font-weight:700;border:none;border-radius:6px;cursor:pointer;background:#e5e7eb;color:#6b7280;transition:all .15s">
-                                📋 Tutte
-                            </button>
-                        </div>
-                    </div>
-                    <div class="kanban-column p-4 space-y-4" id="todoColumn" ondrop="drop(event)" ondragover="allowDrop(event)" data-status="da_fare">
-                        <!-- Tasks will be loaded here -->
-                    </div>
-                </div>
-
-                <!-- In Corso Column -->
-                <div class="bg-white rounded-lg shadow-md overflow-hidden">
-                    <div class="bg-blue-100 px-4 py-3 border-b">
-                        <h3 class="font-medium text-gray-900 flex items-center">
-                            <i data-lucide="play-circle" class="w-4 h-4 mr-2 text-blue-500"></i>
-                            In Corso
-                            <span class="ml-auto bg-blue-500 text-white text-xs px-2 py-1 rounded-full" id="inProgressCount">6</span>
-                        </h3>
-                    </div>
-                    <div class="kanban-column p-4 space-y-4" id="inProgressColumn" ondrop="drop(event)" ondragover="allowDrop(event)" data-status="in_corso">
-                        <!-- Tasks will be loaded here -->
-                    </div>
-                </div>
-
-                <!-- Completato Column -->
-                <div class="bg-white rounded-lg shadow-md overflow-hidden">
-                    <div class="bg-green-100 px-4 py-3 border-b">
-                        <h3 class="font-medium text-gray-900 flex items-center">
-                            <i data-lucide="check-circle" class="w-4 h-4 mr-2 text-green-500"></i>
-                            Completato
-                            <span class="ml-auto bg-green-500 text-white text-xs px-2 py-1 rounded-full" id="completedCount">6</span>
-                        </h3>
-                    </div>
-                    <div class="kanban-column p-4 space-y-4" id="completedColumn" ondrop="drop(event)" ondragover="allowDrop(event)" data-status="completato">
-                        <!-- Tasks will be loaded here -->
-                    </div>
                 </div>
             </div>
         </div>
 
         <!-- List View -->
-        <div id="listView" class="hidden bg-white rounded-lg shadow-md overflow-hidden fade-in">
+        <div id="listView" class="bg-white rounded-lg shadow-md overflow-hidden fade-in">
             <div class="px-6 py-4 border-b border-gray-200">
                 <h3 class="text-lg font-medium text-gray-900">Elenco Lavorazioni</h3>
             </div>
-            <div class="overflow-x-auto">
-                <table class="min-w-full divide-y divide-gray-200">
-                    <thead class="bg-gray-50">
-                        <tr>
-                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Lavorazione</th>
-                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Assegnatario</th>
-                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Stato</th>
-                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Priorità</th>
-                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Scadenza</th>
-                        </tr>
-                    </thead>
-                    <tbody id="tasksTableBody" class="bg-white divide-y divide-gray-200">
-                        <!-- Tasks will be loaded here -->
-                    </tbody>
-                </table>
+            <div class="task-list-head" aria-hidden="true">
+                <span>Lavorazione</span><span>Cliente</span><span>Stato</span><span>Prossimo appuntamento</span><span>Assegnatari</span>
             </div>
+            <div id="tasksTableBody" aria-live="polite"></div>
         </div>
+        <footer class="panel-actionbar task-footer">
+            <a class="panel-actionbar-link" href="/admin-functional.html">← Torna alla Dashboard</a>
+        </footer>
+        </div>
+        <main id="task-detail-page" class="task-detail-page" hidden></main>
     </div>
 
     <!-- Task Modal -->
@@ -678,35 +722,6 @@
         </div>
     </div>
 
-    <!-- ── Modal Conferma Completamento Lavorazione ── -->
-    <div id="completaLavorazioneModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:10200;align-items:center;justify-content:center">
-        <div style="background:#fff;border-radius:20px;padding:0;max-width:420px;width:92%;box-shadow:0 24px 64px rgba(0,0,0,.25);overflow:hidden">
-            <div style="background:linear-gradient(135deg,#16a34a,#15803d);padding:20px 24px 16px">
-                <div style="display:flex;align-items:center;gap:12px">
-                    <div style="width:44px;height:44px;background:rgba(255,255,255,.2);border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:24px;flex-shrink:0">✅</div>
-                    <div>
-                        <h3 style="color:#fff;font-size:16px;font-weight:800;margin:0">Chiudi Lavorazione</h3>
-                        <p style="color:#bbf7d0;font-size:12px;margin-top:2px">Conferma completamento</p>
-                    </div>
-                </div>
-            </div>
-            <div style="padding:24px">
-                <p style="font-size:15px;color:#1f2937;font-weight:600;margin:0 0 6px">Vuoi chiudere la lavorazione come completata?</p>
-                <p style="font-size:13px;color:#6b7280;margin:0 0 24px">Il progresso verrà portato al 100% e la lavorazione verrà spostata nella colonna <strong>Completate</strong>.</p>
-                <div style="display:flex;gap:10px">
-                    <button onclick="chiudiCompletaModal()"
-                        style="flex:1;padding:11px;border:2px solid #e5e7eb;background:#fff;color:#374151;border-radius:10px;font-size:14px;font-weight:700;cursor:pointer">
-                        Annulla
-                    </button>
-                    <button id="completaLavorazioneBtn" onclick="eseguiCompletaLavorazione()"
-                        style="flex:1;padding:11px;background:#16a34a;color:#fff;border:none;border-radius:10px;font-size:14px;font-weight:700;cursor:pointer">
-                        ✅ Sì, Completa
-                    </button>
-                </div>
-            </div>
-        </div>
-    </div>
-
     <!-- ── Modal Note Lavorazione ── -->
     <div id="noteLavorazioneModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:10200;align-items:center;justify-content:center">
         <div style="background:#fff;border-radius:20px;padding:0;max-width:480px;width:92%;box-shadow:0 24px 64px rgba(0,0,0,.25);overflow:hidden">
@@ -848,18 +863,41 @@
         function isValidUUID(id) {
             return typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
         }
-        let currentView = 'kanban';
         let taskComponents = [];
         let _tasksCache = null;
+        let detailRequest = 0;
+        const detailParam = 'lavorazione';
+        history.scrollRestoration = 'manual';
 
         // Initialize page
         document.addEventListener('DOMContentLoaded', async function() {
             lucide.createIcons();
+            const initialParams = new URLSearchParams(location.search);
+            if (initialParams.has(detailParam)) {
+                document.getElementById('task-list-page').hidden = true;
+                const page = document.getElementById('task-detail-page');
+                page.hidden = false;
+                page.textContent = 'Caricamento lavorazione…';
+            } else if (!history.state?.taskListState && initialParams.get('vista') === 'tutte') {
+                document.getElementById('statusFilter').value = '';
+            } else if (!history.state?.taskListState && initialParams.get('vista') === 'scadute') {
+                document.getElementById('statusFilter').value = '';
+                document.getElementById('overdueFilter').checked = true;
+                document.querySelector('.task-filter-toggle').setAttribute('aria-expanded', 'true');
+                document.getElementById('task-filter-controls').classList.add('is-open');
+            }
             await loadTasks(true);
             await updateStats();
             setupFilters();
             await loadTeamsDropdown();
             await loadUsersDropdown();
+            const detailId = new URLSearchParams(location.search).get(detailParam);
+            if (detailId) {
+                await renderTaskDetail(detailId);
+                if (new URLSearchParams(location.search).get('modifica') === '1') await openWizardForEdit(detailId, true);
+            } else if (history.state?.taskListState) {
+                await restoreTaskList(history.state.taskListState);
+            }
             // Auto-apri wizard se richiesto da URL
             const _urlP = new URLSearchParams(window.location.search);
             if (_urlP.get('wizard') === '1') {
@@ -908,7 +946,7 @@
             // Check if taskId is in URL parameters
             const urlParams = new URLSearchParams(window.location.search);
             const taskId = urlParams.get('taskId');
-            if (taskId) {
+            if (taskId && !detailId) {
                 // Wait a bit for tasks to load, then open the task
                 setTimeout(() => {
                     editTask(taskId);
@@ -916,21 +954,152 @@
             }
         });
 
-        async function switchView(view) {
-            currentView = view;
-            
-            if (view === 'kanban') {
-                document.getElementById('kanbanView').classList.remove('hidden');
-                document.getElementById('listView').classList.add('hidden');
-                document.getElementById('kanbanViewBtn').className = 'px-4 py-2 bg-blue-600 text-white rounded-l-lg transition-colors';
-                document.getElementById('listViewBtn').className = 'px-4 py-2 bg-gray-100 text-gray-700 rounded-r-lg hover:bg-gray-200 transition-colors';
-            } else {
-                document.getElementById('kanbanView').classList.add('hidden');
-                document.getElementById('listView').classList.remove('hidden');
-                document.getElementById('kanbanViewBtn').className = 'px-4 py-2 bg-gray-100 text-gray-700 rounded-l-lg hover:bg-gray-200 transition-colors';
-                document.getElementById('listViewBtn').className = 'px-4 py-2 bg-blue-600 text-white rounded-r-lg transition-colors';
-                await loadTasksList(false);
+        function captureTaskListState() {
+            return {
+                search: document.getElementById('searchTasks').value,
+                status: document.getElementById('statusFilter').value,
+                priority: document.getElementById('priorityFilter').value,
+                assignee: document.getElementById('assigneeFilter').value,
+                overdue: document.getElementById('overdueFilter').checked,
+                filterOpen: document.querySelector('.task-filter-toggle').getAttribute('aria-expanded') === 'true',
+                scrollX: window.scrollX,
+                scrollY: window.scrollY
+            };
+        }
+
+        async function restoreTaskList(state) {
+            const request = ++detailRequest;
+            document.documentElement.classList.remove('task-detail-active');
+            document.getElementById('task-detail-page').hidden = true;
+            document.getElementById('task-list-page').hidden = false;
+            if (!state) {
+                await loadTasks(true);
+                if (request === detailRequest) window.scrollTo(0, 0);
+                return;
             }
+            document.getElementById('searchTasks').value = state.search || '';
+            document.getElementById('statusFilter').value = state.status ?? 'da_fare';
+            document.getElementById('priorityFilter').value = state.priority || '';
+            document.getElementById('assigneeFilter').value = state.assignee || '';
+            document.getElementById('overdueFilter').checked = Boolean(state.overdue);
+            const toggle = document.querySelector('.task-filter-toggle');
+            toggle.setAttribute('aria-expanded', String(Boolean(state.filterOpen)));
+            document.getElementById('task-filter-controls').classList.toggle('is-open', Boolean(state.filterOpen));
+            applyFilterStyles();
+            await loadTasks(false);
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            if (request === detailRequest) window.scrollTo(state.scrollX || 0, state.scrollY || 0);
+        }
+
+        function viewTask(taskId) {
+            const state = captureTaskListState();
+            history.replaceState({ ...history.state, taskListState: state }, '');
+            const url = new URL(location.href);
+            url.searchParams.delete('taskId');
+            url.searchParams.delete('wizard');
+            url.searchParams.set(detailParam, taskId);
+            history.pushState({ taskListState: state, fromTaskList: true }, '', url);
+            renderTaskDetail(taskId);
+        }
+
+        function returnToTaskList() {
+            if (taskEditSession) {
+                const session = taskEditSession;
+                confirmTaskEditExit(() => {
+                    if (taskEditSession !== session) return;
+                    session.saved = true;
+                    closeTaskEditPage();
+                    navigateToTaskList(true);
+                });
+                return;
+            }
+            navigateToTaskList(false);
+        }
+
+        function navigateToTaskList(fromEdit) {
+            if (history.state?.fromTaskList) {
+                if (fromEdit && history.state.fromTaskDetail) history.go(-2);
+                else history.back();
+            } else {
+                const url = new URL(location.href);
+                url.searchParams.delete(detailParam);
+                url.searchParams.delete('modifica');
+                history.replaceState({ ...history.state, fromTaskList: false, fromTaskDetail: false }, '', url);
+                restoreTaskList(history.state?.taskListState);
+            }
+        }
+
+        window.addEventListener('popstate', () => {
+            if (taskEditSession && !taskEditSession.saved && taskEditIsDirty()) {
+                const session = taskEditSession;
+                history.pushState(session.historyState, '', session.url);
+                confirmTaskEditExit(() => {
+                    if (taskEditSession !== session) return;
+                    session.saved = true;
+                    closeTaskEditPage();
+                    history.back();
+                });
+                return;
+            }
+            ++taskEditRequest;
+            if (taskEditSession) closeTaskEditPage();
+            const params = new URLSearchParams(location.search);
+            const taskId = params.get(detailParam);
+            if (taskId && params.get('modifica') === '1') openWizardForEdit(taskId, true);
+            else if (taskId) renderTaskDetail(taskId);
+            else restoreTaskList(history.state?.taskListState);
+        });
+
+        window.addEventListener('beforeunload', event => {
+            if (taskEditSession && !taskEditSession.saved && taskEditIsDirty()) {
+                event.preventDefault();
+                event.returnValue = '';
+            }
+        });
+
+        document.addEventListener('click', event => {
+            if (!taskEditSession || taskEditSession.saved || event.defaultPrevented || event.button !== 0 ||
+                event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            const link = event.target.closest('a[href]');
+            if (!link || link.hasAttribute('download') || (link.target && link.target.toLowerCase() !== '_self')) return;
+            const destination = new URL(link.href, location.href);
+            if (destination.origin !== location.origin ||
+                (destination.pathname === location.pathname && destination.search === location.search &&
+                    (destination.hash || link.getAttribute('href').startsWith('#')))) return;
+            if (!taskEditIsDirty()) return;
+            event.preventDefault();
+            confirmTaskEditExit(() => {
+                taskEditSession.saved = true;
+                location.assign(destination.href);
+            });
+        });
+
+        const previousTaskWizardSaved = window.onTaskWizardSaved;
+        window.onTaskWizardSaved = function(task) {
+            if (typeof previousTaskWizardSaved === 'function') previousTaskWizardSaved(task);
+            const taskId = new URLSearchParams(location.search).get(detailParam);
+            if (taskId && task?.id === taskId) {
+                if (taskEditSession) {
+                    taskEditSession.saved = true;
+                    loadTasks(true).catch(error => {
+                        showNotification('Lavorazione salvata, ma aggiornamento elenco non riuscito: ' + error.message, 'error');
+                    }).finally(() => finishTaskEdit());
+                    return;
+                }
+                loadTasks(true).then(() => {
+                    if (new URLSearchParams(location.search).get(detailParam) === taskId) return renderTaskDetail(taskId);
+                })
+                    .catch(error => showNotification('Impossibile aggiornare il dettaglio: ' + error.message, 'error'));
+            }
+        };
+
+        function setTaskListFilter(status) {
+            document.getElementById('statusFilter').value = status;
+            document.querySelectorAll('[data-list-filter]').forEach(button => {
+                button.setAttribute('aria-pressed', String(button.dataset.listFilter === status));
+            });
+            applyFilterStyles();
+            loadTasks(false);
         }
 
         // ===== PRIORITY PILL BUTTONS =====
@@ -947,97 +1116,156 @@
         window.setPriorityBtn = setPriorityBtn;
         window.syncPriorityBtns = syncPriorityBtns;
 
-        // ── Filtro colonna Da Fare ──
-        let dafareFilter = 'oggi';
-        function setDaFareFilter(filter) {
-            dafareFilter = filter;
-            const tabs = { oggi: 'tab-dafere-oggi', scadute: 'tab-dafere-scadute', tutte: 'tab-dafere-tutte' };
-            Object.entries(tabs).forEach(([k, id]) => {
-                const btn = document.getElementById(id);
-                if (!btn) return;
-                if (k === filter) {
-                    btn.style.background = k === 'scadute' ? '#dc2626' : k === 'oggi' ? '#374151' : '#3b82f6';
-                    btn.style.color = '#fff';
-                } else {
-                    btn.style.background = '#e5e7eb';
-                    btn.style.color = '#6b7280';
-                }
-            });
-            loadKanbanTasks(false);
-        }
-        function applyDaFareFilter(tasks) {
-            const now = new Date();
-            const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-            return tasks.filter(t => {
-                if (t.stato !== 'da_fare') return true; // non-da_fare tasks: non filtrate
-
-                let schedules = t.giornate_json || [];
-                if (typeof schedules === 'string') {
-                    try { schedules = JSON.parse(schedules); } catch (_) { schedules = []; }
-                }
-                const scheduledDates = Array.isArray(schedules)
-                    ? schedules.map(day => day?.data).filter(Boolean).sort()
-                    : [];
-                const startDate = scheduledDates[0] || t.data_inizio || t.scadenza || null;
-                const endDate = scheduledDates[scheduledDates.length - 1] || t.scadenza || startDate;
-                if (!startDate || !endDate) return dafareFilter === 'tutte';
-
-                if (dafareFilter === 'oggi') {
-                    return scheduledDates.length > 0
-                        ? scheduledDates.includes(today)
-                        : startDate <= today && today <= endDate;
-                }
-                if (dafareFilter === 'scadute') return endDate < today;
-                return true; // tutte
-            });
-        }
-
         async function loadTasks(refresh = true) {
-            if (currentView === 'kanban') {
-                await loadKanbanTasks(refresh);
-            } else {
-                await loadTasksList(refresh);
-            }
+            await loadTasksList(refresh);
         }
 
-        async function loadKanbanTasks(refresh = true) {
-            try {
-                const filteredTasks = applyDaFareFilter(await getFilteredTasks(refresh));
-                
-                // Clear all columns
-                ['todoColumn', 'inProgressColumn', 'completedColumn'].forEach(columnId => {
-                    document.getElementById(columnId).innerHTML = '';
-                });
+        function taskListFamilies(tasks) {
+            return window.PanelToday.families(tasks);
+        }
 
-                // Distribute tasks to columns
-                filteredTasks.forEach(task => {
-                    const taskElement = createTaskCard(task);
-                    const columnId = getColumnId(task.stato);
-                    if (columnId) {
-                        document.getElementById(columnId).appendChild(taskElement);
-                    }
-                });
-
-                updateColumnCounts();
-                lucide.createIcons();
-            } catch (error) {
-                console.error('Errore caricamento tasks:', error);
-                await showNotification('Impossibile caricare le lavorazioni', 'error');
+        function taskListSchedule(task) {
+            let days = task.giornate_json || [];
+            if (typeof days === 'string') {
+                try { days = JSON.parse(days); }
+                catch { throw new Error(`Giornate non leggibili per ${task.titolo || 'la lavorazione'}.`); }
             }
+            if (!Array.isArray(days)) throw new Error(`Giornate non valide per ${task.titolo || 'la lavorazione'}.`);
+            const dates = days.filter(day => day?.data).map(day => ({
+                date: String(day.data).slice(0, 10),
+                start: day.ora_inizio || null,
+                end: day.ora_fine || null
+            }));
+            if (!dates.length && (task.data_inizio || task.scadenza)) dates.push({
+                date: String(task.data_inizio || task.scadenza).slice(0, 10),
+                start: task.ora_inizio || null, end: task.ora_fine || null
+            });
+            return dates.sort((a, b) => a.date.localeCompare(b.date) || String(a.start || '').localeCompare(String(b.start || '')));
+        }
+
+        function taskListAssignees(task) {
+            const names = [task.team_name, task.user_name, ...(task.multi_user_names || []), ...(task.multi_esterni_names || [])].filter(Boolean);
+            return [...new Set(names)].sort((a, b) => a.localeCompare(b, 'it', { sensitivity: 'base' })).join(', ') || (task.assigned_team_id ? 'Squadra' : 'Non assegnato');
+        }
+
+        function taskListDate(date, start, end) {
+            if (!date) return 'Non programmato';
+            const time = start ? ` · ${String(start).slice(0, 5)}${end ? '–' + String(end).slice(0, 5) : ''}` : '';
+            return date.split('-').reverse().join('/') + time;
+        }
+
+        function createCompactTaskEntry(family, tasks) {
+            const root = family.root;
+            const entry = document.createElement('article');
+            entry.className = 'task-list-entry';
+            const row = document.createElement('div');
+            row.className = 'task-list-row';
+            row.addEventListener('click', event => {
+                if (window.matchMedia('(max-width: 700px)').matches && !event.target.closest('button')) viewTask(root.id);
+            });
+            const cell = (label, value) => {
+                const node = document.createElement('div');
+                const title = document.createElement('span');
+                title.className = 'task-list-label';
+                title.textContent = label;
+                const content = document.createElement('span');
+                content.textContent = value;
+                node.append(title, content);
+                return node;
+            };
+            const titleCell = document.createElement('div');
+            const titleButton = document.createElement('button');
+            titleButton.type = 'button';
+            titleButton.className = 'task-list-title';
+            titleButton.textContent = root.titolo || 'Senza titolo';
+            titleButton.addEventListener('click', () => viewTask(root.id));
+            titleCell.appendChild(titleButton);
+            if (root.codice_lavorazione) {
+                const code = document.createElement('div');
+                code.textContent = root.codice_lavorazione;
+                code.className = 'text-xs text-gray-500';
+                titleCell.appendChild(code);
+            }
+            if (family.returns.length) {
+                const count = document.createElement('div');
+                count.className = 'text-xs text-gray-500';
+                count.textContent = `${family.returns.length + 1} interventi`;
+                titleCell.appendChild(count);
+            } else {
+                const count = document.createElement('div');
+                count.className = 'text-xs text-gray-500';
+                count.textContent = '1 intervento';
+                titleCell.appendChild(count);
+            }
+            let nextText = '—';
+            try {
+                const next = window.TaskAppointments.next(tasks, root.id);
+                if (next) nextText = taskListDate(next.date, next.time);
+                else if (!['completato', 'completata', 'annullato', 'annullata'].includes(String(root.stato || '').toLowerCase())) nextText = 'Da programmare';
+            } catch (error) {
+                console.error('Errore prossimo appuntamento:', error);
+                nextText = `Appuntamento non disponibile: ${error.message}`;
+            }
+            const state = cell('Stato', getStatusText(root.stato) || '—');
+            const statusName = String(root.stato || '').toLowerCase();
+            state.children[1].className = `task-list-state${['completato', 'completata'].includes(statusName) ? ' closed' : ['annullato', 'annullata'].includes(statusName) ? ' cancelled' : ''}`;
+            const nextCell = cell('Prossimo appuntamento', nextText);
+            nextCell.children[1].className = 'task-list-next';
+            const assignees = cell('Assegnatari', taskListAssignees(root));
+            assignees.children[1].className = 'task-list-assignees';
+            row.append(titleCell, cell('Cliente', root.client_name || 'Nessun cliente'), state, nextCell, assignees);
+            entry.appendChild(row);
+            return entry;
         }
 
         async function loadTasksList(refresh = true) {
-            const tbody = document.getElementById('tasksTableBody');
-            tbody.innerHTML = '';
-
-            const filteredTasks = await getFilteredTasks(refresh);
-
-            filteredTasks.forEach(task => {
-                const row = createTaskRow(task);
-                tbody.appendChild(row);
-            });
-            
-            lucide.createIcons();
+            const list = document.getElementById('tasksTableBody');
+            try {
+                await getFilteredTasks(refresh);
+                const tasks = _tasksCache || [];
+                const families = taskListFamilies(tasks);
+                const searchTerm = document.getElementById('searchTasks').value.toLowerCase();
+                const status = document.getElementById('statusFilter').value;
+                const priority = document.getElementById('priorityFilter').value;
+                const assignee = document.getElementById('assigneeFilter').value;
+                const overdueOnly = document.getElementById('overdueFilter').checked;
+                const visibleFamilies = families.filter(family =>
+                    [family.root, ...family.returns].some(task => taskListMatches(task, searchTerm, '', '', '')) &&
+                    taskListMatches(family.root, '', status, priority, assignee) &&
+                    (!overdueOnly || window.PanelToday.overdue(family.root))
+                );
+                if (status === 'da_fare') {
+                    const now = new Date();
+                    const ordered = visibleFamilies.map((family, index) => {
+                        const deadline = family.root.scadenza;
+                        if (deadline && new Date(deadline) < now) {
+                            return { family, index, group: 0, date: String(deadline).slice(0, 10) };
+                        }
+                        try {
+                            const next = window.TaskAppointments.next(tasks, family.root.id, now);
+                            return { family, index, group: next ? 1 : 2, date: next?.date || '' };
+                        } catch (error) {
+                            console.error('Errore prossimo appuntamento:', error);
+                            return { family, index, group: 2, date: '' };
+                        }
+                    });
+                    ordered.sort((a, b) => a.group - b.group || a.date.localeCompare(b.date) || a.index - b.index);
+                    visibleFamilies.splice(0, visibleFamilies.length, ...ordered.map(item => item.family));
+                }
+                list.replaceChildren();
+                for (const family of visibleFamilies) {
+                    list.appendChild(createCompactTaskEntry(family, tasks));
+                }
+                if (!list.children.length) {
+                    const empty = document.createElement('p');
+                    empty.className = 'task-list-empty';
+                    empty.textContent = 'Nessuna lavorazione trovata.';
+                    list.appendChild(empty);
+                }
+            } catch (error) {
+                console.error('Errore caricamento elenco lavorazioni:', error);
+                list.textContent = `Impossibile visualizzare le lavorazioni: ${error.message}`;
+            }
         }
 
         function createTaskCard(task) {
@@ -1259,6 +1487,18 @@
             return tr;
         }
 
+        function taskListMatches(task, searchTerm, statusFilter, priorityFilter, assigneeFilter) {
+            const matchesSearch = [task.titolo, task.descrizione, task.codice_lavorazione, task.barcode_lavorazione, task.seriale_lavorazione]
+                .some(value => String(value || '').toLowerCase().includes(searchTerm));
+            const matchesStatus = !statusFilter || task.stato === statusFilter;
+            const matchesPriority = !priorityFilter || task.priorita === priorityFilter;
+            const matchesAssignee = !assigneeFilter ||
+                task.assigned_user_id === assigneeFilter ||
+                task.assigned_team_id === assigneeFilter ||
+                (task.task_assignments || []).some(a => a.user_id === assigneeFilter);
+            return matchesSearch && matchesStatus && matchesPriority && matchesAssignee;
+        }
+
         async function getFilteredTasks(refresh = true) {
             try {
                 if (refresh || !_tasksCache) {
@@ -1270,21 +1510,10 @@
                 const priorityFilter = document.getElementById('priorityFilter').value;
                 const assigneeFilter = document.getElementById('assigneeFilter').value;
 
-                return tasks.filter(task => {
-                    const matchesSearch = [task.titolo, task.descrizione, task.codice_lavorazione, task.barcode_lavorazione, task.seriale_lavorazione]
-                        .some(value => String(value || '').toLowerCase().includes(searchTerm));
-                    const matchesStatus = !statusFilter || task.stato === statusFilter;
-                    const matchesPriority = !priorityFilter || task.priorita === priorityFilter;
-                    const matchesAssignee = !assigneeFilter || 
-                                          task.assigned_user_id === assigneeFilter ||
-                                          task.assigned_team_id === assigneeFilter ||
-                                          (task.task_assignments || []).some(a => a.user_id === assigneeFilter);
-
-                    return matchesSearch && matchesStatus && matchesPriority && matchesAssignee;
-                });
+                return tasks.filter(task => taskListMatches(task, searchTerm, statusFilter, priorityFilter, assigneeFilter));
             } catch (error) {
                 console.error('Errore filtro tasks:', error);
-                return [];
+                throw error;
             }
         }
 
@@ -1305,7 +1534,17 @@
         const _filterDefaultClass = 'bg-gray-50 border-gray-200 text-gray-600';
         const _filterActiveBase   = 'font-semibold';
 
+        function toggleTaskFilters(button) {
+            const open = button.getAttribute('aria-expanded') !== 'true';
+            button.setAttribute('aria-expanded', String(open));
+            document.getElementById('task-filter-controls').classList.toggle('is-open', open);
+        }
+
         function applyFilterStyles() {
+            const selectedStatus = document.getElementById('statusFilter')?.value;
+            document.querySelectorAll('[data-list-filter]').forEach(button => {
+                button.setAttribute('aria-pressed', String(button.dataset.listFilter === selectedStatus));
+            });
             ['statusFilter', 'priorityFilter', 'assigneeFilter'].forEach(id => {
                 const sel = document.getElementById(id);
                 if (!sel) return;
@@ -1320,9 +1559,11 @@
                 }
             });
             // show/hide reset button
-            const anyActive = ['statusFilter','priorityFilter','assigneeFilter'].some(id => {
+            const anyActive = document.getElementById('overdueFilter').checked || selectedStatus !== 'da_fare' || ['priorityFilter','assigneeFilter'].some(id => {
                 const el = document.getElementById(id); return el && el.value !== '';
             });
+            document.getElementById('task-filter-count').textContent = ['statusFilter','priorityFilter','assigneeFilter']
+                .filter(id => document.getElementById(id)?.value).length + Number(document.getElementById('overdueFilter').checked);
             const search = document.getElementById('searchTasks');
             const resetBtn = document.getElementById('resetFiltersBtn');
             if (resetBtn) resetBtn.classList.toggle('hidden', !anyActive && !search?.value);
@@ -1330,7 +1571,9 @@
         }
 
         function resetFilters() {
-            ['statusFilter','priorityFilter','assigneeFilter'].forEach(id => {
+            document.getElementById('statusFilter').value = 'da_fare';
+            document.getElementById('overdueFilter').checked = false;
+            ['priorityFilter','assigneeFilter'].forEach(id => {
                 const el = document.getElementById(id); if (el) el.value = '';
             });
             const s = document.getElementById('searchTasks'); if (s) s.value = '';
@@ -1343,33 +1586,21 @@
             const statusFilter = document.getElementById('statusFilter');
             const priorityFilter = document.getElementById('priorityFilter');
             const assigneeFilter = document.getElementById('assigneeFilter');
+            const overdueFilter = document.getElementById('overdueFilter');
 
-            [searchInput, statusFilter, priorityFilter, assigneeFilter].forEach(element => {
-                element.addEventListener('input', () => loadTasks(false));
+            [statusFilter, priorityFilter, assigneeFilter, overdueFilter].forEach(element => {
                 element.addEventListener('change', () => loadTasks(false));
             });
-            searchInput?.addEventListener('input', applyFilterStyles);
+            overdueFilter.addEventListener('change', applyFilterStyles);
+            searchInput.addEventListener('input', () => {
+                applyFilterStyles();
+                loadTasks(false);
+            });
             applyFilterStyles();
-        }
-
-        // Drag and Drop Functions
-        function allowDrop(ev) {
-            ev.preventDefault();
-            ev.currentTarget.classList.add('drag-over');
         }
 
         function drag(ev) {
             ev.dataTransfer.setData("text", ev.target.getAttribute('data-task-id'));
-        }
-
-        function drop(ev) {
-            ev.preventDefault();
-            ev.currentTarget.classList.remove('drag-over');
-            
-            const taskId = ev.dataTransfer.getData("text");
-            const newStatus = ev.currentTarget.getAttribute('data-status');
-            
-            updateTaskStatus(parseInt(taskId), newStatus);
         }
 
         // ── Modale conferma eliminazione ──
@@ -1441,45 +1672,34 @@
         }
 
         // ── Modale conferma completamento ──
-        let _completaTaskId = null;        function apriCompletaModal(taskId) {
+        let _completaTaskId = null;
+        async function apriCompletaModal(taskId) {
+            if (_completaTaskId) return;
             _completaTaskId = taskId;
-            const m = document.getElementById('completaLavorazioneModal');
-            m.style.display = 'flex';
-        }
-        function chiudiCompletaModal() {
-            _completaTaskId = null;
-            document.getElementById('completaLavorazioneModal').style.display = 'none';
-            const btn = document.getElementById('completaLavorazioneBtn');
-            btn.disabled = false;
-            btn.textContent = '✅ Sì, Completa';
-        }
-        async function eseguiCompletaLavorazione() {
-            if (!_completaTaskId) return;
-            const btn = document.getElementById('completaLavorazioneBtn');
-            btn.disabled = true;
-            btn.textContent = 'Salvataggio...';
             try {
-                await window.TasksAPI.update(_completaTaskId, {
+                if (!await window.TaskWorkSummaryUI.confirm(taskId)) return;
+                await window.TasksAPI.update(taskId, {
                     stato: 'completato',
                     progresso: 100
                 });
-                chiudiCompletaModal();
                 await loadTasks();
                 await updateStats();
                 showNotification('Lavorazione completata!', 'success');
             } catch (error) {
                 console.error('Errore completamento:', error);
                 showNotification('Errore durante il completamento', 'error');
-                btn.disabled = false;
-                btn.textContent = '✅ Sì, Completa';
+            } finally {
+                _completaTaskId = null;
             }
         }
 
         async function updateTaskStatus(taskId, newStatus) {
             try {
                 const tasks = await window.dataManager.getLavorazioni();
-                const task = tasks.find(t => t.id === taskId);
+                const task = tasks.find(t => String(t.id) === String(taskId));
                 if (!task) return;
+                if (newStatus === 'completato' && task.stato !== 'completato' &&
+                    !await window.TaskWorkSummaryUI.confirm(taskId)) return;
 
                 // Update progress based on status
                 let progresso = task.progresso || 0;
@@ -2043,8 +2263,8 @@
 
         async function openWizardMultiUserPicker() {
             // Sync con i dati correnti del wizard (evita selezione vuota quando si riapre)
-            if (window.taskWizard && window.taskWizard.wizardData.assigned_users.length > 0
-                && _wizardMultiSelected.length === 0) {
+            if (window.taskWizard && (window.taskWizard._editPageMode ||
+                (window.taskWizard.wizardData.assigned_users.length > 0 && _wizardMultiSelected.length === 0))) {
                 _wizardMultiSelected = window.taskWizard.wizardData.assigned_users.map(u => ({
                     id: u.user_id || u.id,
                     nome: u.nome || '',
@@ -2136,7 +2356,7 @@
         }
 
         function applyWizardMultiUserSelection() {
-            if (!_wizardMultiSelected.length) {
+            if (!_wizardMultiSelected.length && !window.taskWizard?._editPageMode) {
                 return;
             }
             // Se siamo in edit picker mode, usa il callback edit
@@ -2148,11 +2368,13 @@
             }
             // Salva in taskWizard — serve l'oggetto con user_id per salvaAssegnazioni
             if (window.taskWizard) {
+                const previous = window.taskWizard.wizardData.assigned_users || [];
                 window.taskWizard.wizardData.assigned_users = _wizardMultiSelected.map(u => ({
+                    ...(window.taskWizard._editPageMode ? previous.find(item => item.user_id === u.id) : null),
                     user_id: u.id,
                     nome: u.nome,
                     cognome: u.cognome || '',
-                    ruolo_assegnazione: 'membro'
+                    ruolo_assegnazione: previous.find(item => item.user_id === u.id)?.ruolo_assegnazione || 'membro'
                 }));
             }
             // Aggiorna UI nel container
@@ -2182,6 +2404,7 @@
         // Hook reset per task-wizard.js
         window._wizardGiornateReset = function() {
             _wizardGiornate = [];
+            _wizardMultiSelected = [];
             window._wizardGiornate = [];
             _wizardExcludedScheduleDates = new Set();
             _wizardScheduleRangeKey = '';
@@ -2313,8 +2536,14 @@
             else { if (iso < _wpStartDate) { _wpStartDate = iso; _wpRangeStep = 'end'; } else { _wpEndDate = iso; _wpRangeStep = 'start'; } }
             _wpRenderMiniCal();
         }
-        function _wpHover(iso) { _wpHoverDate = iso; _wpRenderMiniCal(); }
-        function _wpHoverOut() { _wpHoverDate = null; _wpRenderMiniCal(); }
+        function _wpHover(iso) {
+            if (window.taskWizard?._editPageMode) return;
+            _wpHoverDate = iso; _wpRenderMiniCal();
+        }
+        function _wpHoverOut() {
+            if (window.taskWizard?._editPageMode) return;
+            _wpHoverDate = null; _wpRenderMiniCal();
+        }
         function _wpCalPrev() { _wpCalMonth--; if (_wpCalMonth < 0) { _wpCalMonth = 11; _wpCalYear--; } _wpRenderMiniCal(); }
         function _wpCalNext() { _wpCalMonth++; if (_wpCalMonth > 11) { _wpCalMonth = 0; _wpCalYear++; } _wpRenderMiniCal(); }
         function _wpShortcut(days, startOff) {
@@ -2392,10 +2621,24 @@
 
         function _resetWizardScheduleSelection() {
             const dates = _wizardAllDatesInRange();
+            if (window.taskWizard?._editPageMode) {
+                const [previousStart, previousEnd] = _wizardScheduleRangeKey.split('|');
+                const previouslyExcluded = _wizardExcludedScheduleDates;
+                _wizardExcludedScheduleDates = new Set(dates.filter(date => {
+                    if (dates.length === 1) return false;
+                    if (previousStart && date >= previousStart && date <= previousEnd) return previouslyExcluded.has(date);
+                    const weekday = new Date(date + 'T12:00:00').getDay();
+                    return dates.length > 1 && (weekday === 0 || weekday === 6);
+                }));
+                const selectedDates = new Set(dates);
+                window.taskWizard.wizardData.giornate = window.taskWizard.wizardData.giornate.filter(day => selectedDates.has(day.data));
+                _wizardScheduleRangeKey = `${dates[0] || ''}|${dates[dates.length - 1] || ''}`;
+                return;
+            }
             _wizardScheduleRangeKey = `${dates[0] || ''}|${dates[dates.length - 1] || ''}`;
             _wizardExcludedScheduleDates = new Set(dates.filter(date => {
                 const weekday = new Date(date + 'T12:00:00').getDay();
-                return weekday === 0 || weekday === 6;
+                return !(window.taskWizard?._editPageMode && dates.length === 1) && (weekday === 0 || weekday === 6);
             }));
             if (window.taskWizard) window.taskWizard.wizardData.giornate = [];
         }
@@ -2409,7 +2652,7 @@
                     ? new Set(dates.filter(date => !savedDates.has(date)))
                     : new Set(dates.filter(date => {
                         const weekday = new Date(date + 'T12:00:00').getDay();
-                        return weekday === 0 || weekday === 6;
+                        return !(window.taskWizard?._editPageMode && dates.length === 1) && (weekday === 0 || weekday === 6);
                     }));
                 _wizardScheduleRangeKey = rangeKey;
             }
@@ -2438,12 +2681,16 @@
         function _collectWizardDaySchedules() {
             return _wizardDatesInRange().map(date => {
                 const fullDay = document.getElementById(`wizard-full-day-${date}`)?.checked || false;
+                const existing = window.taskWizard?._editPageMode
+                    ? window.taskWizard.wizardData.giornate.find(day => day.data === date) : null;
                 return {
+                    ...existing,
                     data: date,
                     ora_inizio: document.getElementById(`wizard-start-${date}`)?.value || '',
                     ora_fine: document.getElementById(`wizard-end-${date}`)?.value || '',
                     giornata_intera: fullDay,
-                    pausa_minuti: fullDay ? 60 : 0
+                    pausa_minuti: existing && Boolean(existing.giornata_intera) === fullDay
+                        ? existing.pausa_minuti ?? (fullDay ? 60 : 0) : (fullDay ? 60 : 0)
                 };
             });
         }
@@ -2473,7 +2720,7 @@
             const [startHour, startMinute] = String(day.ora_inizio || '').split(':').map(Number);
             const [endHour, endMinute] = String(day.ora_fine || '').split(':').map(Number);
             if (![startHour, startMinute, endHour, endMinute].every(Number.isFinite)) return 0;
-            const pauseMinutes = day.giornata_intera ? 60 : 0;
+            const pauseMinutes = day.pausa_minuti ?? (day.giornata_intera ? 60 : 0);
             return Math.max(0, ((endHour * 60 + endMinute) - (startHour * 60 + startMinute) - pauseMinutes) / 60);
         }
 
@@ -2529,13 +2776,21 @@
                     </select>
                     <button type="button" onclick="_addWizardScheduleDate()" class="px-4 py-2 bg-amber-600 text-white rounded-lg font-bold">Aggiungi</button>
                 </div>` : '';
-            container.innerHTML = addDayControl + dates.map(date => {
+            const editing = Boolean(window.taskWizard?._editPageMode);
+            const rows = dates.map(date => {
                 const legacyStart = window.taskWizard?.wizardData.ora_inizio || '';
                 const legacyEnd = window.taskWizard?.wizardData.ora_fine || '';
                 const day = saved.get(date) || (legacyStart || legacyEnd
                     ? { ora_inizio: legacyStart, ora_fine: legacyEnd, giornata_intera: false }
                     : { ora_inizio: '08:00', ora_fine: '17:00', giornata_intera: true });
                 const fullDay = day.giornata_intera === true;
+                if (editing) return `<tr>
+                    <th scope="row">${formatter.format(new Date(date + 'T12:00:00'))}</th>
+                    <td><input aria-label="Inizio ${date}" type="time" id="wizard-start-${date}" value="${day.ora_inizio || ''}" oninput="_wizardScheduleChanged('${date}')" ${fullDay ? 'readonly' : ''}></td>
+                    <td><input aria-label="Fine ${date}" type="time" id="wizard-end-${date}" value="${day.ora_fine || ''}" oninput="_wizardScheduleChanged('${date}')" ${fullDay ? 'readonly' : ''}><p id="edit-error-${date}" class="edit-error" role="alert"></p></td>
+                    <td><label><input type="checkbox" id="wizard-full-day-${date}" ${fullDay ? 'checked' : ''} onchange="_wizardScheduleChanged('${date}')"> Intera</label></td>
+                    <td><button type="button" onclick="_removeWizardScheduleDate('${date}')" aria-label="Rimuovi ${date}" class="text-red-700 font-bold">Rimuovi</button></td>
+                </tr>`;
                 return `<div class="bg-white border-2 border-blue-200 rounded-xl p-4">
                     <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
                         <strong class="text-sm text-blue-950 capitalize">${formatter.format(new Date(date + 'T12:00:00'))}</strong>
@@ -2559,6 +2814,9 @@
                     </div>
                 </div>`;
             }).join('');
+            container.innerHTML = addDayControl + (editing
+                ? `<div class="edit-schedule-table-wrap"><table class="edit-schedule-table"><thead><tr><th>Giornata</th><th>Inizio</th><th>Fine</th><th>Giornata intera</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><p class="text-xs text-blue-800">La giornata intera include una pausa di un'ora.</p>`
+                : rows);
             if (window.taskWizard) {
                 window.taskWizard.wizardData.giornate = _collectWizardDaySchedules();
                 window.taskWizard.updateEstimatedHoursFromSchedules();
@@ -3085,30 +3343,32 @@
         async function saveNewDipendente() {
             const nome = document.getElementById('newDipNome').value.trim();
             const cognome = document.getElementById('newDipCognome').value.trim();
-            if (!nome || !cognome) {
-                showNotification('Nome e Cognome obbligatori', 'error');
+            const email = document.getElementById('newDipEmail').value.trim();
+            if (!nome || !cognome || !email) {
+                showNotification('Nome, cognome ed email obbligatori', 'error');
                 return;
             }
+            const button = document.getElementById('newDipSaveButton');
+            if (button.disabled) return;
+            button.disabled = true;
             try {
-                const { data, error } = await (window.supabaseAdmin || window.supabaseClient)
-                    .from('users')
-                    .insert([{
+                const { user: data } = await window.AdminUsersAPI.createProfileOnly({
                         nome, cognome,
-                        email: document.getElementById('newDipEmail').value.trim() || null,
+                        email,
                         telefono: document.getElementById('newDipTelefono').value.trim() || null,
-                        ruolo: document.getElementById('newDipRuolo').value,
-                        stato: 'attivo'
-                    }])
-                    .select().single();
-                if (error) throw error;
+                        ruolo: document.getElementById('newDipRuolo').value
+                    });
+                if (!data?.id) throw new Error('Profilo creato non disponibile. Verifica nella gestione utenti prima di riprovare.');
                 window._wizardDipendentiCache = [...(window._wizardDipendentiCache || []), data];
                 _wizardDipAllUsers = window._wizardDipendentiCache;
                 selectWizardDip(data.id);
-                showNotification(`✅ Dipendente "${nome} ${cognome}" creato!`, 'success');
+                showNotification(`✅ Profilo "${nome} ${cognome}" creato senza accesso all'app.`, 'success');
                 document.getElementById('newDipForm').classList.add('hidden');
                 ['newDipNome','newDipCognome','newDipEmail','newDipTelefono'].forEach(id => document.getElementById(id).value = '');
             } catch (e) {
                 showNotification('❌ Errore: ' + e.message, 'error');
+            } finally {
+                button.disabled = false;
             }
         }
 
@@ -3318,7 +3578,7 @@
                         </span>
                     `;
                 }).join('');
-                
+
                 preview.classList.remove('hidden');
             } catch (error) {
                 console.error('Errore visualizzazione membri:', error);
@@ -3329,24 +3589,25 @@
         async function loadUsersDropdown() {
             try {
                 const select = document.getElementById('taskAssignee');
-                if (!select) return;
                 const users = await window.dataManager.getUtenti();
-                
-                select.innerHTML = '<option value="">Seleziona dipendente</option>';
                 
                 // Filter only active users
                 const activeUsers = (users || []).filter(u => u.stato === 'attivo');
                 
-                activeUsers.forEach(user => {
-                    const option = document.createElement('option');
-                    option.value = user.id;
-                    option.textContent = `${user.nome} ${user.cognome}${user.ruolo ? ' - ' + user.ruolo : ''}`;
-                    select.appendChild(option);
-                });
+                if (select) {
+                    select.innerHTML = '<option value="">Seleziona dipendente</option>';
+                    activeUsers.forEach(user => {
+                        const option = document.createElement('option');
+                        option.value = user.id;
+                        option.textContent = `${user.nome} ${user.cognome}${user.ruolo ? ' - ' + user.ruolo : ''}`;
+                        select.appendChild(option);
+                    });
+                }
 
                 // Populate assignee filter dropdown
                 const filterSel = document.getElementById('assigneeFilter');
                 if (filterSel) {
+                    const selected = filterSel.value;
                     filterSel.innerHTML = '<option value="">Tutti gli assegnatari</option>';
                     activeUsers.forEach(user => {
                         const opt = document.createElement('option');
@@ -3354,6 +3615,7 @@
                         opt.textContent = `${user.nome} ${user.cognome}`;
                         filterSel.appendChild(opt);
                     });
+                    filterSel.value = selected;
                 }
             } catch (error) {
                 console.error('Errore caricamento utenti:', error);
@@ -3543,24 +3805,39 @@
         }
 
         // ===================================
-        // VIEW TASK - MODALE RIEPILOGO READ-ONLY
+        // VIEW TASK - PAGINA DETTAGLIO
         // ===================================
-        
-        async function viewTask(taskId) {
+
+        function escapeTaskDetail(value) {
+            return String(value ?? '').replace(/[&<>"']/g, char => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            })[char]);
+        }
+
+        const detailDashboardFooter = '<footer class="panel-actionbar task-footer"><button type="button" class="panel-actionbar-link" onclick="returnToTaskList()">← Torna alle lavorazioni</button><a class="panel-actionbar-link" href="/admin-functional.html">← Torna alla Dashboard</a></footer>';
+
+        async function renderTaskDetail(taskId) {
+            const request = ++detailRequest;
+            const page = document.getElementById('task-detail-page');
+            document.documentElement.classList.add('task-detail-active');
+            document.getElementById('task-list-page').hidden = true;
+            page.hidden = false;
+            page.innerHTML = '<p>Caricamento lavorazione…</p>' + detailDashboardFooter;
+            window.scrollTo(0, 0);
             console.log('👁️ [VIEW] Opening task view for ID:', taskId);
             
             try {
+                if (!isValidUUID(taskId)) throw new Error('Identificativo lavorazione non valido.');
                 const tasks = await window.dataManager.getLavorazioni();
                 const task = tasks.find(t => t.id === taskId);
                 if (!task) {
-                    console.error('❌ [VIEW] Task not found:', taskId);
-                    return;
+                    throw new Error('Lavorazione non trovata o non accessibile.');
                 }
                 
                 console.log('✅ [VIEW] Task loaded:', task);
                 
                 // Carica assegnazioni multiple
-                const { data: multiAssignments } = await supabaseClient
+                const { data: multiAssignments, error: assignmentsError } = await supabaseClient
                     .from('task_assignments')
                     .select(`
                         user_id,
@@ -3601,18 +3878,18 @@
                                                     <i data-lucide="box" class="w-6 h-6 text-white"></i>
                                                 </div>
                                                 <div class="flex-1 min-w-0">
-                                                    <p class="font-bold text-gray-900 truncate">${comp.nome}</p>
+                                                    <p class="font-bold text-gray-900 truncate">${escapeTaskDetail(comp.nome)}</p>
                                                     <div class="flex items-center gap-2 flex-wrap mt-1">
-                                                        <span class="text-xs text-gray-600">Cod: ${comp.codice}</span>
+                                                        <span class="text-xs text-gray-600">Cod: ${escapeTaskDetail(comp.codice)}</span>
                                                         <span class="text-xs text-gray-400">•</span>
                                                         <span class="inline-flex items-center gap-1 px-2 py-0.5 bg-blue-100 text-blue-700 rounded text-xs font-bold">
                                                             <i data-lucide="package-check" class="w-3 h-3"></i>
-                                                            Usati: ${comp.quantita} ${comp.unita_misura || 'pz'}
+                                                            Usati: ${escapeTaskDetail(comp.quantita)} ${escapeTaskDetail(comp.unita_misura || 'pz')}
                                                         </span>
                                                         <span class="text-xs text-gray-400">•</span>
                                                         <span class="inline-flex items-center gap-1 px-2 py-0.5 ${isLowStock ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'} rounded text-xs font-bold">
                                                             <i data-lucide="${isLowStock ? 'alert-triangle' : 'package'}" class="w-3 h-3"></i>
-                                                            Stock: ${stock} ${comp.unita_misura || 'pz'}
+                                                            Stock: ${escapeTaskDetail(stock)} ${escapeTaskDetail(comp.unita_misura || 'pz')}
                                                         </span>
                                                     </div>
                                                 </div>
@@ -3629,12 +3906,17 @@
                 // Carica cliente
                 let clienteNome = 'N/D';
                 if (task.client_id) {
-                    const { data: cliente } = await supabaseClient
+                    const { data: cliente, error: clientError } = await supabaseClient
                         .from('clients')
                         .select('ragione_sociale')
                         .eq('id', task.client_id)
                         .single();
-                    clienteNome = cliente?.ragione_sociale || 'N/D';
+                    if (clientError) {
+                        console.error('Errore caricamento cliente:', clientError);
+                        clienteNome = 'Cliente non disponibile';
+                    } else {
+                        clienteNome = cliente?.ragione_sociale || 'N/D';
+                    }
                 }
                 
                 // Prepara HTML assegnazioni
@@ -3644,283 +3926,245 @@
                     ? multiAssignments.reduce((sum, a) => sum + (parseFloat(a.ore_assegnate) || 0), 0)
                     : 0;
                 
-                if (multiAssignments && multiAssignments.length > 0) {
-                    assegnazioniHTML = `
-                        <div class="bg-blue-50 border border-blue-200 rounded-lg p-4">
-                            <h4 class="font-semibold text-blue-900 mb-3 flex items-center gap-2">
-                                <i data-lucide="users" class="w-5 h-5"></i>
-                                Assegnazione Multi-Utente (${multiAssignments.length} membri)
-                                ${oreTotaliTeam > 0 ? `<span class="ml-auto text-sm font-bold text-blue-700 bg-blue-100 border border-blue-300 px-3 py-1 rounded-full">⏱ Totale: ${oreTotaliTeam}h</span>` : ''}
-                            </h4>
-                            <div class="space-y-2">
-                                ${multiAssignments.filter(a => a.users).map(a => {
-                                    const user = a.users;
-                                    return `
-                                        <div class="bg-white border border-blue-200 rounded-lg p-3 flex items-center justify-between">
-                                            <div class="flex items-center gap-3">
-                                                <div class="w-10 h-10 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold">
-                                                    ${(user.nome||'?')[0]}${(user.cognome||'?')[0]}
+                try {
+                    if (assignmentsError) throw new Error(assignmentsError.message);
+                    if (multiAssignments && multiAssignments.length > 0) {
+                        assegnazioniHTML = `
+                            <div class="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                                <h4 class="font-semibold text-blue-900 mb-3 flex items-center gap-2">
+                                    <i data-lucide="users" class="w-5 h-5"></i>
+                                    Assegnazione Multi-Utente (${multiAssignments.length} membri)
+                                    ${oreTotaliTeam > 0 ? `<span class="ml-auto text-sm font-bold text-blue-700 bg-blue-100 border border-blue-300 px-3 py-1 rounded-full">⏱ Totale: ${oreTotaliTeam}h</span>` : ''}
+                                </h4>
+                                <div class="space-y-2">
+                                    ${multiAssignments.filter(a => a.users).map(a => {
+                                        const user = a.users;
+                                        return `
+                                            <div class="bg-white border border-blue-200 rounded-lg p-3 flex items-center justify-between">
+                                                <div class="flex items-center gap-3">
+                                                    <div class="w-10 h-10 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold">
+                                                        ${escapeTaskDetail((user.nome||'?')[0])}${escapeTaskDetail((user.cognome||'?')[0])}
+                                                    </div>
+                                                    <div>
+                                                        <div class="font-semibold">${escapeTaskDetail(user.nome)} ${escapeTaskDetail(user.cognome)}</div>
+                                                        <div class="text-xs text-gray-500">${escapeTaskDetail(user.email || '')}</div>
+                                                        <div class="text-xs font-medium text-blue-700">${escapeTaskDetail(user.ruolo || '')} • ${escapeTaskDetail(a.ruolo_assegnazione || 'membro')}</div>
+                                                    </div>
                                                 </div>
-                                                <div>
-                                                    <div class="font-semibold">${user.nome} ${user.cognome}</div>
-                                                    <div class="text-xs text-gray-500">${user.email || ''}</div>
-                                                    <div class="text-xs font-medium text-blue-700">${user.ruolo || ''} • ${a.ruolo_assegnazione || 'membro'}</div>
+                                                <div class="text-sm font-semibold text-blue-800 bg-blue-50 border border-blue-200 px-2 py-1 rounded-lg">
+                                                    ${escapeTaskDetail(a.ore_assegnate || 0)}h
                                                 </div>
                                             </div>
-                                            <div class="text-sm font-semibold text-blue-800 bg-blue-50 border border-blue-200 px-2 py-1 rounded-lg">
-                                                ${a.ore_assegnate || 0}h
-                                            </div>
-                                        </div>
-                                    `;
-                                }).join('')}
-                            </div>
-                        </div>
-                    `;
-                } else if (task.assigned_team_id) {
-                    // Carica dati squadra con i suoi membri
-                    const { data: team } = await supabaseClient
-                        .from('teams')
-                        .select('id, nome, descrizione, colore')
-                        .eq('id', task.assigned_team_id)
-                        .single();
-                    
-                    const { data: members } = await supabaseClient
-                        .from('team_members')
-                        .select('ruolo_squadra, users:user_id (nome, cognome, ruolo, email)')
-                        .eq('team_id', task.assigned_team_id);
-                    
-                    const teamColor = team?.colore || '#3b82f6';
-                    const teamNome = team?.nome || task.team_name || 'Squadra';
-                    const membriHTML = (members || []).map(m => {
-                        const u = m.users;
-                        if (!u) return '';
-                        return `
-                            <div class="bg-white border border-blue-200 rounded-lg p-3 flex items-center gap-3">
-                                <div class="w-9 h-9 rounded-full flex items-center justify-center text-white font-bold text-sm flex-shrink-0"
-                                     style="background:${teamColor}">
-                                    ${u.nome[0]}${u.cognome[0]}
-                                </div>
-                                <div>
-                                    <div class="font-semibold text-sm">${u.nome} ${u.cognome}</div>
-                                    <div class="text-xs text-gray-500">${u.email}</div>
-                                    <div class="text-xs font-medium" style="color:${teamColor}">${u.ruolo} • ${m.ruolo_squadra || 'membro'}</div>
+                                        `;
+                                    }).join('')}
                                 </div>
                             </div>
                         `;
-                    }).join('');
+                    } else if (task.assigned_team_id) {
+                        // Carica dati squadra con i suoi membri
+                        const { data: team, error: teamError } = await supabaseClient
+                            .from('teams')
+                            .select('id, nome, descrizione, colore')
+                            .eq('id', task.assigned_team_id)
+                            .single();
+                        if (teamError) throw new Error('Impossibile caricare la squadra: ' + teamError.message);
                     
-                    assegnazioniHTML = `
-                        <div class="bg-blue-50 border border-blue-200 rounded-lg p-4">
-                            <h4 class="font-semibold text-blue-900 mb-3 flex items-center gap-2">
-                                <span class="w-4 h-4 rounded-full inline-block flex-shrink-0" style="background:${teamColor}"></span>
-                                Squadra: ${teamNome}
-                                ${team?.descrizione ? `<span class="text-xs text-gray-500 font-normal ml-1">— ${team.descrizione}</span>` : ''}
-                                <span class="ml-auto text-xs text-blue-600 font-normal">${(members||[]).length} membri</span>
-                            </h4>
-                            ${membriHTML ? `<div class="space-y-2">${membriHTML}</div>` : '<p class="text-sm text-gray-500 italic">Nessun membro nella squadra</p>'}
-                        </div>
-                    `;
-                } else if (task.assigned_user_id) {
-                    const { data: user } = await supabaseClient
-                        .from('users')
-                        .select('nome, cognome, ruolo, email')
-                        .eq('id', task.assigned_user_id)
-                        .single();
+                        const { data: members, error: membersError } = await supabaseClient
+                            .from('team_members')
+                            .select('ruolo_squadra, users:user_id (nome, cognome, ruolo, email)')
+                            .eq('team_id', task.assigned_team_id);
+                        if (membersError) throw new Error('Impossibile caricare i membri della squadra: ' + membersError.message);
                     
-                    if (user) {
-                        assegnazioniHTML = `
-                            <div class="bg-green-50 border border-green-200 rounded-lg p-4">
-                                <h4 class="font-semibold text-green-900 mb-3">Assegnazione Singola</h4>
-                                <div class="bg-white border border-green-200 rounded-lg p-3 flex items-center gap-3">
-                                    <div class="w-10 h-10 rounded-full bg-green-600 text-white flex items-center justify-center font-bold">
-                                        ${user.nome[0]}${user.cognome[0]}
+                        const teamColor = /^#[0-9a-f]{6}$/i.test(team?.colore || '') ? team.colore : '#3b82f6';
+                        const teamNome = team?.nome || task.team_name || 'Squadra';
+                        const membriHTML = (members || []).map(m => {
+                            const u = m.users;
+                            if (!u) return '';
+                            return `
+                                <div class="bg-white border border-blue-200 rounded-lg p-3 flex items-center gap-3">
+                                    <div class="w-9 h-9 rounded-full flex items-center justify-center text-white font-bold text-sm flex-shrink-0"
+                                         style="background:${teamColor}">
+                                        ${escapeTaskDetail((u.nome || '?')[0])}${escapeTaskDetail((u.cognome || '?')[0])}
                                     </div>
                                     <div>
-                                        <div class="font-semibold">${user.nome} ${user.cognome}</div>
-                                        <div class="text-xs text-gray-500">${user.email}</div>
-                                        <div class="text-xs font-medium text-green-700">${user.ruolo}</div>
+                                        <div class="font-semibold text-sm">${escapeTaskDetail(u.nome)} ${escapeTaskDetail(u.cognome)}</div>
+                                        <div class="text-xs text-gray-500">${escapeTaskDetail(u.email)}</div>
+                                        <div class="text-xs font-medium" style="color:${teamColor}">${escapeTaskDetail(u.ruolo)} • ${escapeTaskDetail(m.ruolo_squadra || 'membro')}</div>
                                     </div>
                                 </div>
+                            `;
+                        }).join('');
+
+                        assegnazioniHTML = `
+                            <div class="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                                <h4 class="font-semibold text-blue-900 mb-3 flex items-center gap-2">
+                                    <span class="w-4 h-4 rounded-full inline-block flex-shrink-0" style="background:${teamColor}"></span>
+                                    Squadra: ${escapeTaskDetail(teamNome)}
+                                    ${team?.descrizione ? `<span class="text-xs text-gray-500 font-normal ml-1">— ${escapeTaskDetail(team.descrizione)}</span>` : ''}
+                                    <span class="ml-auto text-xs text-blue-600 font-normal">${(members||[]).length} membri</span>
+                                </h4>
+                                ${membriHTML ? `<div class="space-y-2">${membriHTML}</div>` : '<p class="text-sm text-gray-500 italic">Nessun membro nella squadra</p>'}
                             </div>
                         `;
+                    } else if (task.assigned_user_id) {
+                        const { data: user, error: userError } = await supabaseClient
+                            .from('users')
+                            .select('nome, cognome, ruolo, email')
+                            .eq('id', task.assigned_user_id)
+                            .single();
+                        if (userError) throw new Error('Impossibile caricare l’assegnatario: ' + userError.message);
+
+                        if (user) {
+                            assegnazioniHTML = `
+                                <div class="bg-green-50 border border-green-200 rounded-lg p-4">
+                                    <h4 class="font-semibold text-green-900 mb-3">Assegnazione Singola</h4>
+                                    <div class="bg-white border border-green-200 rounded-lg p-3 flex items-center gap-3">
+                                        <div class="w-10 h-10 rounded-full bg-green-600 text-white flex items-center justify-center font-bold">
+                                            ${escapeTaskDetail((user.nome || '?')[0])}${escapeTaskDetail((user.cognome || '?')[0])}
+                                        </div>
+                                        <div>
+                                            <div class="font-semibold">${escapeTaskDetail(user.nome)} ${escapeTaskDetail(user.cognome)}</div>
+                                            <div class="text-xs text-gray-500">${escapeTaskDetail(user.email)}</div>
+                                            <div class="text-xs font-medium text-green-700">${escapeTaskDetail(user.ruolo)}</div>
+                                        </div>
+                                    </div>
+                                </div>
+                            `;
+                        } else assegnazioniHTML = '<p class="text-gray-500 text-sm">Assegnatario non disponibile.</p>';
+                    } else {
+                        assegnazioniHTML = '<p class="text-gray-500 text-sm italic">Nessuna assegnazione</p>';
                     }
-                } else {
-                    assegnazioniHTML = '<p class="text-gray-500 text-sm italic">Nessuna assegnazione</p>';
+                } catch (error) {
+                    console.error('Errore caricamento assegnatari:', error);
+                    assegnazioniHTML = `<p role="alert">Impossibile caricare gli assegnatari: ${escapeTaskDetail(error.message)}</p>`;
                 }
                 
-                // Mostra modale
-                const modal = document.createElement('div');
-                modal.id = 'task-view-modal';
-                modal.className = 'fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4';
+                if (request !== detailRequest) return;
+                const modal = page;
+                const safe = escapeTaskDetail;
                 modal.innerHTML = `
-                    <div class="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[90vh] overflow-y-auto hide-scrollbar">
-                        <!-- Header con grafica colorata -->
-                        <div class="bg-gradient-to-r from-blue-500 via-purple-500 to-pink-500 p-6 rounded-t-2xl">
-                            <div class="flex items-start justify-between">
-                                <div class="flex-1">
-                                    <h2 class="text-3xl font-bold text-white mb-3">${task.titolo || task.title}</h2>
-                                    <div class="flex flex-wrap items-center gap-3">
-                                        <!-- Cliente CLICCABILE -->
-                                        <button id="view-client-btn" data-client-id="${task.client_id}"
-                                                class="flex items-center gap-2 bg-white bg-opacity-20 hover:bg-opacity-30 px-3 py-1.5 rounded-lg transition-all">
-                                            <i data-lucide="building-2" class="w-4 h-4 text-white"></i>
-                                            <span class="text-white font-medium">${clienteNome}</span>
-                                        </button>
-                                        
-                                        <span class="flex items-center gap-1 bg-white bg-opacity-20 px-3 py-1.5 rounded-lg">
-                                            <i data-lucide="calendar" class="w-4 h-4 text-white"></i>
-                                            <span class="text-white">${new Date(task.scadenza || task.deadline).toLocaleDateString('it-IT')}</span>
-                                        </span>
-                                        
-                                        <span class="px-3 py-1.5 rounded-lg font-semibold ${
-                                            task.priorita === 'alta' ? 'bg-red-500 text-white' : 
-                                            task.priorita === 'media' ? 'bg-yellow-400 text-gray-900' : 
-                                            'bg-green-500 text-white'
-                                        }">
-                                            ${task.priorita === 'alta' ? '🔴 ALTA' : task.priorita === 'media' ? '🟡 MEDIA' : '🟢 BASSA'}
-                                        </span>
-                                    </div>
-                                </div>
-                                <button onclick="document.getElementById('task-view-modal').remove()" 
-                                        class="text-white hover:bg-white hover:bg-opacity-20 p-2 rounded-lg transition-all">
-                                    <i data-lucide="x" class="w-6 h-6"></i>
-                                </button>
-                            </div>
+                    <header class="detail-hero bg-gradient-to-r from-blue-600 to-purple-600 text-white">
+                        <h1 tabindex="-1"><i data-lucide="file-text" aria-hidden="true"></i><span>${safe(task.titolo || task.title || 'Senza titolo')}</span></h1>
+                        <dl class="detail-meta">
+                            <div><dt>Cliente</dt><dd><button id="view-client-btn" type="button" class="text-white font-bold underline">${safe(clienteNome)}</button></dd></div>
+                            <div><dt>Codice lavorazione</dt><dd>${safe(task.codice_lavorazione || 'Non disponibile')}</dd></div>
+                            <div><dt>Stato</dt><dd id="task-summary-status"></dd></div>
+                            <div><dt>Priorità</dt><dd>${safe(task.priorita || 'media')}</dd></div>
+                            <div><dt>Prossimo appuntamento</dt><dd id="task-summary-next"></dd></div>
+                        </dl>
+                    </header>
+                    <div class="detail-columns">
+                        <div class="detail-column">
+                            <section class="detail-section bg-gray-50 border-gray-200"><h2 class="text-gray-700"><i data-lucide="align-left" aria-hidden="true"></i>Descrizione</h2><p>${safe(task.descrizione || task.description || 'Nessuna descrizione.')}</p></section>
+                            <section class="detail-section bg-gradient-to-br from-orange-50 to-amber-100 border-orange-200">
+                                <h2 class="text-orange-900"><i data-lucide="calendar-days" aria-hidden="true"></i>Appuntamenti</h2>
+                                <div id="task-planned-schedule" class="text-sm text-gray-700 space-y-1"></div>
+                            </section>
+                            <section class="detail-section bg-gradient-to-br from-blue-50 to-sky-100 border-blue-200">
+                                <h2 class="text-blue-900"><i data-lucide="clock" aria-hidden="true"></i>Ore pianificate ed effettive</h2>
+                                <p class="text-sm mb-3">Ore stimate: <strong>${safe(task.ore_stimate ?? 0)}h</strong>${oreTotaliTeam > 0 ? ` · Ore assegnate al team: <strong>${oreTotaliTeam}h</strong>` : ''}</p>
+                                <div id="task-actual-hours" class="text-sm text-gray-600"></div>
+                            </section>
+                            <section class="detail-section bg-gray-50 border-gray-200">
+                                <h2 class="text-gray-700"><i data-lucide="settings" aria-hidden="true"></i>Dettagli lavorazione</h2>
+                                <p>Costo stimato: €${safe(task.costo_stimato ?? 0)} · Progresso: ${safe(task.progresso ?? 0)}%</p>
+                                ${task.note_progresso ? `<details class="mt-3"><summary>Note progresso</summary><p>${safe(task.note_progresso)}</p></details>` : ''}
+                            </section>
+                            ${componentiHTML ? `<section class="detail-section">${componentiHTML}</section>` : ''}
+                            <section class="detail-section bg-gradient-to-r from-purple-50 to-blue-50 border-purple-200"><div id="linked-timeline-container-${safe(taskId)}"><h2>🕘 Storico interventi</h2><p>Caricamento storico…</p></div></section>
                         </div>
-                        
-                        <!-- Body -->
-                        <div class="p-6 space-y-6">
-                            ${task.codice_lavorazione ? `
-                                <div class="border border-blue-200 bg-blue-50 rounded-xl p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
-                                    <div class="min-w-0 self-stretch sm:self-center">
-                                        <div class="text-xs font-semibold uppercase text-blue-600">Identificativo lavorazione</div>
-                                        <div class="text-lg font-bold text-blue-950 mt-1">${task.codice_lavorazione}</div>
-                                        <div class="text-sm text-blue-700">Seriale ${task.seriale_lavorazione}</div>
-                                    </div>
-                                    <div class="bg-white border border-blue-100 rounded-lg px-3 py-2 max-w-full overflow-hidden">
-                                        <svg id="task-barcode-${taskId}"></svg>
-                                    </div>
-                                </div>
-                            ` : ''}
-
-                            <!-- Descrizione -->
-                            ${task.descrizione || task.description ? `
-                                <div class="bg-gray-50 rounded-xl p-4">
-                                    <h3 class="font-semibold text-gray-800 mb-2 flex items-center gap-2">
-                                        <i data-lucide="file-text" class="w-5 h-5 text-blue-600"></i>
-                                        Descrizione
-                                    </h3>
-                                    <p class="text-gray-700 leading-relaxed">${task.descrizione || task.description}</p>
-                                </div>
-                            ` : ''}
-                            
-                            <!-- Assegnazioni -->
-                            <div>
-                                <h3 class="font-semibold text-gray-800 mb-3 flex items-center gap-2">
-                                    <i data-lucide="users" class="w-5 h-5 text-purple-600"></i>
-                                    Team Assegnato
-                                </h3>
-                                ${assegnazioniHTML}
-                            </div>
-                            
-                            <!-- Dettagli Grid Migliorata -->
-                            <div>
-                                <h3 class="font-semibold text-gray-800 mb-3 flex items-center gap-2">
-                                    <i data-lucide="bar-chart-3" class="w-5 h-5 text-green-600"></i>
-                                    Dettagli Lavorazione
-                                </h3>
-                                <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
-                                    <div class="bg-gradient-to-br from-blue-50 to-blue-100 border border-blue-200 rounded-xl p-4 text-center">
-                                        <div class="text-blue-600 mb-1">
-                                            <i data-lucide="clock" class="w-6 h-6 mx-auto"></i>
-                                        </div>
-                                        ${oreTotaliTeam > 0 ? `
-                                        <div class="text-2xl font-bold text-blue-900">${oreTotaliTeam}h</div>
-                                        <div class="text-xs text-blue-600 font-medium mt-1">Ore Totali Team</div>
-                                        ${task.ore_stimate ? `<div class="text-xs text-blue-400 mt-0.5">(stimate: ${task.ore_stimate}h)</div>` : ''}
-                                        ` : `
-                                        <div class="text-2xl font-bold text-blue-900">${task.ore_stimate || 0}h</div>
-                                        <div class="text-xs text-blue-600 font-medium mt-1">Ore Stimate</div>
-                                        `}
-                                    </div>
-                                    
-                                    <div class="bg-gradient-to-br from-green-50 to-green-100 border border-green-200 rounded-xl p-4 text-center">
-                                        <div class="text-green-600 mb-1">
-                                            <i data-lucide="euro" class="w-6 h-6 mx-auto"></i>
-                                        </div>
-                                        <div class="text-2xl font-bold text-green-900">€${task.costo_stimato || 0}</div>
-                                        <div class="text-xs text-green-600 font-medium mt-1">Costo Stimato</div>
-                                    </div>
-                                    
-                                    <div class="bg-gradient-to-br from-purple-50 to-purple-100 border border-purple-200 rounded-xl p-4 text-center">
-                                        <div class="text-purple-600 mb-1">
-                                            <i data-lucide="flag" class="w-6 h-6 mx-auto"></i>
-                                        </div>
-                                        <div class="text-lg font-bold text-purple-900 uppercase">${(task.stato || 'da_fare').replace('_', ' ')}</div>
-                                        <div class="text-xs text-purple-600 font-medium mt-1">Stato</div>
-                                    </div>
-                                    
-                                    <div class="bg-gradient-to-br from-orange-50 to-orange-100 border border-orange-200 rounded-xl p-4 text-center">
-                                        <div class="text-orange-600 mb-1">
-                                            <i data-lucide="trending-up" class="w-6 h-6 mx-auto"></i>
-                                        </div>
-                                        <div class="text-2xl font-bold text-orange-900">${task.progresso || 0}%</div>
-                                        <div class="text-xs text-orange-600 font-medium mt-1">Progresso</div>
-                                    </div>
-                                </div>
-                                
-                                <!-- Note Progresso -->
-                                ${task.note_progresso ? `
-                                <div style="margin-top:12px">
-                                    <button onclick="(function(btn){const box=document.getElementById('note-prog-box-${taskId}');const isOpen=box.style.display!=='none';box.style.display=isOpen?'none':'block';btn.querySelector('span').textContent=isOpen?'Mostra note progresso':'Nascondi note progresso';btn.querySelector('i').style.transform=isOpen?'rotate(0deg)':'rotate(180deg)'})(this)"
-                                            style="display:flex;align-items:center;gap:8px;background:none;border:none;cursor:pointer;color:#d97706;font-size:13px;font-weight:600;padding:0">
-                                        <i data-lucide="chevron-down" style="width:16px;height:16px;transition:transform 0.2s;transform:rotate(0deg)"></i>
-                                        <span>Mostra note progresso</span>
-                                    </button>
-                                    <div id="note-prog-box-${taskId}" style="display:none;margin-top:8px;background:#fffbeb;border:1px solid #fde68a;border-radius:12px;padding:12px 16px;font-size:13px;color:#78350f;line-height:1.6;white-space:pre-wrap">${task.note_progresso}</div>
-                                </div>` : ''}
-                            </div>
-                            
-                            <!-- Componenti Utilizzati -->
-                            ${componentiHTML}
-                            
-                            <!-- Timeline Interventi Collegati (caricata async dopo) -->
-                            <div id="linked-timeline-container-${taskId}" style="margin-top:8px"></div>
-                        </div>
-                        
-                        <!-- Footer Actions -->
-                        <div class="sticky bottom-0 bg-gradient-to-r from-gray-50 to-gray-100 px-6 py-4 rounded-b-2xl border-t flex justify-between items-center gap-3">
-                            <button onclick="document.getElementById('task-view-modal').remove()" 
-                                    class="px-6 py-2.5 border-2 border-gray-300 text-gray-700 font-medium rounded-xl hover:bg-white hover:border-gray-400 transition-all">
-                                ✖️ Chiudi
-                            </button>
-                            <div class="flex gap-2">
-                                <button id="standby-toggle-btn" data-task-id="${taskId}" data-visibile="${task.visibile !== false}"
-                                        style="padding:10px 16px;border-radius:12px;font-weight:600;font-size:14px;border:none;cursor:pointer;display:flex;align-items:center;gap:6px;background:${task.visibile === false ? 'linear-gradient(135deg,#10b981,#059669)' : 'linear-gradient(135deg,#64748b,#475569)'};color:white">
-                                    ${task.visibile === false ? '✅ Attiva' : '🔒 Metti in Standby'}
-                                </button>
-                                <button id="duplicate-task-btn" data-task-id="${taskId}"
-                                        class="px-5 py-2.5 bg-gradient-to-r from-amber-500 to-orange-500 text-white font-semibold rounded-xl hover:from-amber-600 hover:to-orange-600 transition-all shadow flex items-center gap-2">
-                                    <i data-lucide="copy" class="w-4 h-4"></i>
-                                    Duplica
-                                </button>
-                                <button id="archive-task-btn" data-task-id="${taskId}"
-                                        class="px-5 py-2.5 bg-gradient-to-r from-slate-500 to-gray-600 text-white font-semibold rounded-xl hover:from-slate-600 hover:to-gray-700 transition-all shadow flex items-center gap-2">
-                                    <i data-lucide="archive" class="w-4 h-4"></i>
-                                    Archivia
-                                </button>
-                                <button id="edit-task-btn" data-task-id="${taskId}"
-                                        class="px-6 py-2.5 bg-gradient-to-r from-blue-600 to-purple-600 text-white font-semibold rounded-xl hover:from-blue-700 hover:to-purple-700 transition-all shadow-lg hover:shadow-xl flex items-center gap-2">
-                                    <i data-lucide="edit-3" class="w-5 h-5"></i>
-                                    ✏️ Modifica Lavorazione
-                                </button>
-                            </div>
-                        </div>
+                        <aside class="detail-column">
+                            <section class="detail-section bg-gradient-to-r from-purple-50 to-blue-50 border-purple-200"><h2 class="text-purple-900"><i data-lucide="users-2" aria-hidden="true"></i>Assegnatari</h2>${assegnazioniHTML}</section>
+                            <section class="detail-section bg-gradient-to-br from-green-50 to-emerald-100 border-green-200">
+                                <h2 class="text-green-900"><i data-lucide="tag" aria-hidden="true"></i>Identificativi</h2>
+                                <dl class="detail-identifiers">
+                                    <div><dt>Identificativo lavorazione</dt><dd>${safe(task.codice_lavorazione || 'Non disponibile')}</dd></div>
+                                    <div><dt>Seriale</dt><dd>${safe(task.seriale_lavorazione || 'Non disponibile')}</dd></div>
+                                    <div><dt>Barcode</dt><dd>${safe(task.barcode_lavorazione || 'Non disponibile')}</dd></div>
+                                </dl>
+                                ${task.barcode_lavorazione ? `<div class="detail-barcode"><svg id="task-barcode-${safe(taskId)}"></svg></div>` : ''}
+                            </section>
+                        </aside>
                     </div>
+                    <footer class="panel-actionbar task-footer">
+                        <button type="button" class="panel-actionbar-link" onclick="returnToTaskList()">← Torna alle lavorazioni</button>
+                        <a class="panel-actionbar-link" href="/admin-functional.html">← Torna alla Dashboard</a>
+                        <div class="panel-actionbar-main detail-actions">
+                            <button id="edit-task-btn" type="button" class="detail-button primary">Modifica lavorazione</button>
+                            <button id="schedule-visit-btn" type="button" class="detail-button schedule" disabled>Caricamento principale…</button>
+                            <details class="detail-menu">
+                                <summary class="detail-button">Altre azioni ▾</summary>
+                                <div class="detail-menu-items">
+                                    <button id="standby-toggle-btn" type="button">${task.visibile === false ? 'Attiva' : 'Metti in Standby'}</button>
+                                    <button id="duplicate-task-btn" type="button">Duplica</button>
+                                    <button id="archive-task-btn" type="button">Archivia</button>
+                                </div>
+                            </details>
+                        </div>
+                    </footer>
                 `;
-                
-                document.body.appendChild(modal);
+
+                modal.querySelector('h1').focus({ preventScroll: true });
+                window.TaskWorkSummaryUI.showIn(modal.querySelector('#task-actual-hours'), taskId, Boolean(task.parent_task_id));
+                const planned = modal.querySelector('#task-planned-schedule');
+                try {
+                    let days = task.giornate_json || [];
+                    if (typeof days === 'string') days = JSON.parse(days);
+                    if (!Array.isArray(days)) throw new Error('Giornate programmate non valide.');
+                    if (!days.length && (task.data_inizio || task.scadenza)) {
+                        const start = task.data_inizio || task.scadenza;
+                        const end = task.scadenza || start;
+                        days = [{ data: start, fine: end, ora_inizio: task.ora_inizio, ora_fine: task.ora_fine }];
+                    }
+                    for (const day of days) {
+                        if (!day?.data) throw new Error('Data programmata non valida.');
+                        const line = document.createElement('p');
+                        const date = new Date(`${day.data.slice(0, 10)}T12:00:00`).toLocaleDateString('it-IT');
+                        const endDate = day.fine && day.fine !== day.data ? ` – ${new Date(`${day.fine.slice(0, 10)}T12:00:00`).toLocaleDateString('it-IT')}` : '';
+                        const time = day.ora_inizio ? ` · ${day.ora_inizio.slice(0, 5)}${day.ora_fine ? `–${day.ora_fine.slice(0, 5)}` : ''}` : ' · tutto il giorno';
+                        line.textContent = `${date}${endDate}${time}`;
+                        planned.append(line);
+                    }
+                    if (!days.length) planned.textContent = 'Nessun appuntamento programmato.';
+                } catch (error) {
+                    console.error('Errore lettura orario pianificato:', error);
+                    planned.textContent = 'Impossibile leggere gli orari pianificati.';
+                }
+                modal.querySelector('#task-summary-status').textContent = getStatusText(task.stato) || (task.stato || 'da_fare').replace(/_/g, ' ');
+                try {
+                    const next = window.TaskAppointments.next(tasks, taskId);
+                    modal.querySelector('#task-summary-next').textContent = next
+                        ? `${new Date(`${next.date}T12:00:00`).toLocaleDateString('it-IT')}${next.time ? ` · ${next.time.slice(0, 5)}` : ''}`
+                        : 'Nessun appuntamento programmato';
+                } catch (error) {
+                    console.error('Errore calcolo prossimo appuntamento:', error);
+                    modal.querySelector('#task-summary-next').textContent = 'Impossibile calcolare il prossimo appuntamento';
+                }
                 lucide.createIcons();
+                const scheduleButton = modal.querySelector('#schedule-visit-btn');
+                window.TaskReturn.resolveRoot(supabaseClient, taskId).then(root => {
+                    if (request !== detailRequest) return;
+                    const kind = window.TaskReturn.kindFor(root);
+                    if (kind) {
+                        scheduleButton.textContent = kind === 'maintenance' ? 'Programma manutenzione' : 'Programma rientro';
+                        scheduleButton.disabled = false;
+                    } else {
+                        scheduleButton.textContent = 'Principale annullata: programmazione non disponibile';
+                    }
+                }).catch(error => {
+                    if (request !== detailRequest) return;
+                    scheduleButton.textContent = 'Principale non disponibile';
+                    showNotification('Impossibile risolvere la lavorazione principale: ' + error.message, 'error');
+                });
+                scheduleButton.addEventListener('click', () => {
+                    window.TaskReturn.open({
+                        taskId,
+                        onSaved: async () => {
+                            await loadTasks(true);
+                            if (new URLSearchParams(location.search).get(detailParam) === taskId) await renderTaskDetail(taskId);
+                        }
+                    }).catch(error => showNotification('Errore apertura programmazione: ' + error.message, 'error'));
+                });
                 if (task.barcode_lavorazione && typeof JsBarcode !== 'undefined') {
                     try {
                         JsBarcode(`#task-barcode-${taskId}`, task.barcode_lavorazione, { format:'CODE128', displayValue:true, height:48, margin:4, fontSize:13 });
@@ -3933,8 +4177,16 @@
                 if (window.LinkedTasks) {
                     window.LinkedTasks.buildTimelineForTask(task).then(html => {
                         const tlContainer = document.getElementById(`linked-timeline-container-${taskId}`);
-                        if (tlContainer && html) tlContainer.innerHTML = html;
+                        if (request === detailRequest && tlContainer) {
+                            tlContainer.innerHTML = html || '<h2>🕘 Storico interventi</h2><p>Nessun intervento collegato.</p>';
+                        }
+                    }).catch(error => {
+                        console.error('Errore caricamento storico:', error);
+                        const container = document.getElementById(`linked-timeline-container-${taskId}`);
+                        if (request === detailRequest && container) container.textContent = 'Impossibile caricare lo storico interventi.';
                     });
+                } else {
+                    document.getElementById(`linked-timeline-container-${taskId}`).textContent = 'Storico interventi non disponibile.';
                 }
                 
                 // Event listener standby toggle
@@ -3946,18 +4198,14 @@
                 // Event listener per pulsante duplica
                 const dupBtn = document.getElementById('duplicate-task-btn');
                 if (dupBtn) {
-                    dupBtn.addEventListener('click', () => {
-                        document.getElementById('task-view-modal').remove();
-                        duplicateTask(taskId);
-                    });
+                    dupBtn.addEventListener('click', () => duplicateTask(taskId));
                 }
 
                 // Event listener per pulsante archivia
                 const archBtn = document.getElementById('archive-task-btn');
                 if (archBtn) {
-                    archBtn.addEventListener('click', () => {
-                        document.getElementById('task-view-modal').remove();
-                        archiviaTask(taskId);
+                    archBtn.addEventListener('click', async () => {
+                        if (await archiviaTask(taskId)) returnToTaskList();
                     });
                 }
 
@@ -3966,7 +4214,6 @@
                 if (editBtn) {
                     editBtn.addEventListener('click', () => {
                         console.log('✏️ [VIEW] Opening wizard for edit, taskId:', taskId);
-                        document.getElementById('task-view-modal').remove();
                         openWizardForEdit(taskId);
                     });
                 }
@@ -3977,30 +4224,23 @@
                     clientBtn.addEventListener('click', (e) => {
                         e.stopPropagation();
                         console.log('👤 [VIEW] Opening client modal for:', task.client_id);
-                        document.getElementById('task-view-modal').remove();
-                        
-                        // Apri modale cliente con callback per riaprire lavorazione
                         window.ClientModal.show(task.client_id);
-                        
-                        // Override della close per riaprire la lavorazione
-                        const originalClose = window.ClientModal.close;
-                        window.ClientModal.close = function() {
-                            originalClose.call(window.ClientModal);
-                            // Riapri la lavorazione dopo 100ms
-                            setTimeout(() => {
-                                viewTask(taskId);
-                                // Ripristina close originale
-                                window.ClientModal.close = originalClose;
-                            }, 100);
-                        };
                     });
                 }
                 
-                console.log('✅ [VIEW] Modal displayed');
+                console.log('✅ [VIEW] Pagina dettaglio visualizzata');
                 
             } catch (error) {
                 console.error('❌ [VIEW] Error:', error);
-                showNotification('Errore nel caricamento della lavorazione', 'error');
+                if (request === detailRequest) {
+                    const message = error.message || String(error);
+                    page.innerHTML = '';
+                    const alert = document.createElement('p');
+                    alert.setAttribute('role', 'alert');
+                    alert.textContent = 'Impossibile caricare la lavorazione: ' + message;
+                    page.appendChild(alert);
+                    page.insertAdjacentHTML('beforeend', detailDashboardFooter);
+                }
             }
         }
 
@@ -4008,142 +4248,235 @@
         // EDIT TASK - MODALE MODIFICA COMPLETA
         // ===================================
         
-        async function openWizardForEdit(taskId) {
-            console.log('✏️ [EDIT] Opening edit modal for task (wizard mode):', taskId);
-            
-            try {
-                const tasks = await window.dataManager.getLavorazioni();
-                const task = tasks.find(t => t.id === taskId);
-                if (!task) {
-                    console.error('❌ [EDIT] Task not found:', taskId);
-                    return;
-                }
-                
-                console.log('✅ [EDIT] Task loaded:', task);
-                
-                // Carica assegnazioni multiple con nomi utenti
-                const { data: multiAssignments } = await supabaseClient
-                    .from('task_assignments')
-                    .select(`
-                        user_id,
-                        ruolo_assegnazione,
-                        ore_assegnate,
-                        users:user_id (nome, cognome)
-                    `)
-                    .eq('task_id', taskId);
-                
-                // Carica componenti
-                const { data: taskComponents } = await supabaseClient
-                    .from('task_components')
-                    .select(`
-                        id,
-                        quantita,
-                        components:component_id (id, nome, codice)
-                    `)
-                    .eq('task_id', taskId);
-                
-                console.log('📦 [EDIT] Components:', taskComponents);
-                
-                // Prepara dati assigned_users con nomi
-                let assignedUsers = [];
-                if (multiAssignments && multiAssignments.length > 0) {
-                    assignedUsers = multiAssignments.map(a => ({
-                        user_id: a.user_id,
-                        nome: a.users?.nome || '',
-                        cognome: a.users?.cognome || '',
-                        ruolo_assegnazione: a.ruolo_assegnazione || 'membro',
-                        ore_assegnate: a.ore_assegnate || 0
-                    }));
-                } else if (task.assigned_user_id) {
-                    assignedUsers = [{
-                        user_id: task.assigned_user_id,
-                        nome: task.assigned_user?.nome || '',
-                        cognome: task.assigned_user?.cognome || '',
-                        ruolo_assegnazione: 'membro',
-                        ore_assegnate: 0
-                    }];
-                }
-                
-                // Prepara componenti
-                const componenti = (taskComponents || []).map(tc => ({
-                    prodotto_id: tc.components?.id,
-                    quantita: tc.quantita,
-                    nome: tc.components?.nome,
-                    codice: tc.components?.codice
-                })).filter(c => c.prodotto_id);
-                
-                // Apri il wizard (reset + render)
-                await window.taskWizard.iniziaWizard();
-                
-                // Ora sovrascrivi wizardData con i dati del task esistente
-                Object.assign(window.taskWizard.wizardData, {
-                    id: taskId,
-                    titolo: task.titolo || task.title || '',
-                    cliente_id: task.client_id || '',
-                    descrizione: task.descrizione || task.description || '',
-                    priorita: task.priorita || task.priority || 'media',
-                    scadenza: task.scadenza || task.deadline || '',
-                    ora_inizio: task.ora_inizio || '',
-                    ora_fine: task.ora_fine || '',
-                    giornate: (() => {
-                        try { return JSON.parse(task.giornate_json || '[]'); }
-                        catch (error) { console.warn('Giornate non valide:', error); return []; }
-                    })(),
-                    categoria: task.categoria || '',
-                    ore_stimate: task.ore_stimate || 0,
-                    stato: task.stato || 'da_fare',
-                    assigned_users: assignedUsers,
-                    componenti: componenti,
-                    indirizzo_lavoro: task.indirizzo_lavoro || '',
-                    note_interne: task.note_interne || ''
-                });
-                
-                // Pre-imposta date: data_inizio e scadenza
-                const taskStart = task.data_inizio || task.scadenza || task.deadline || '';
-                const taskEnd = task.scadenza || task.deadline || '';
-                Object.assign(window.taskWizard.wizardData, {
-                    data_inizio: taskStart,
-                    scadenza: taskEnd
-                });
-                
-                // Ri-popola il form dello step 1 con i dati caricati
-                window.taskWizard.populateStep1Form();
-                // _updateWizardDateDisplay viene già chiamato dentro populateStep1Form
-                
-                // Mostra e popola sezione Progresso (solo in modifica)
-                const wizProgSection = document.getElementById('wizard-progress-section');
-                if (wizProgSection) {
-                    wizProgSection.classList.remove('hidden');
-                    const progresso = task.progresso || 0;
-                    const progInput = document.getElementById('wizard-task-progress');
-                    const progPct = document.getElementById('wizard-progress-percentage');
-                    const progBar = document.getElementById('wizard-progress-bar-preview');
-                    const progNotes = document.getElementById('wizard-progress-notes');
-                    if (progInput) progInput.value = progresso;
-                    if (progPct) progPct.textContent = progresso + '%';
-                    if (progBar) progBar.style.width = progresso + '%';
-                    if (progNotes) progNotes.value = task.note_progresso || '';
-                }
-                
-                // Ri-popola step 2 (dipendenti)
-                window.taskWizard.populateStep2Form();
+        let taskEditSession = null;
+        let taskEditRequest = 0;
+        let pendingTaskEditExit = null;
 
-                // Carica interventi collegati (linked-tasks.js)
-                if (window.LinkedTasks) {
-                    window.LinkedTasks.loadForEdit(task).then(() => {
-                        if (typeof lucide !== 'undefined') lucide.createIcons();
-                    });
+        function taskEditSnapshot() {
+            const data = window.taskWizard.wizardData;
+            const fields = ['wizard-titolo', 'wizard-cliente-select', 'wizard-descrizione', 'wizard-priorita',
+                'wizard-data-inizio', 'wizard-scadenza', 'wizard-categoria', 'wizard-task-progress',
+                'wizard-progress-notes', 'edit-wizard-team']
+                .map(id => document.getElementById(id).value);
+            const days = _collectWizardDaySchedules().map(day => [
+                day.data, day.ora_inizio, day.ora_fine, day.giornata_intera, day.pausa_minuti
+            ]);
+            const users = (data.assigned_users || []).map(user => [
+                user.user_id, user.ruolo_assegnazione || 'membro', user.ore_assegnate ?? null
+            ]);
+            const components = (data.componenti || []).map(item => [item.prodotto_id || item.id, item.quantita]);
+            return JSON.stringify({ fields, days, users, kit: data.kit_id || null, components });
+        }
+
+        function taskEditIsDirty() {
+            return taskEditSession && taskEditSnapshot() !== taskEditSession.snapshot;
+        }
+
+        function confirmTaskEditExit(onDiscard) {
+            if (!taskEditSession || taskEditSession.saved || !taskEditIsDirty()) {
+                onDiscard();
+                return;
+            }
+            if (pendingTaskEditExit) return;
+            pendingTaskEditExit = { onDiscard, focused: document.activeElement, x: window.scrollX, y: window.scrollY };
+            const dialog = document.getElementById('task-edit-confirm');
+            dialog.showModal();
+            document.getElementById('task-edit-continue').focus({ preventScroll: true });
+        }
+
+        function resolveTaskEditExit(discard) {
+            const pending = pendingTaskEditExit;
+            if (!pending) return;
+            pendingTaskEditExit = null;
+            document.getElementById('task-edit-confirm').close();
+            if (discard) {
+                pending.onDiscard();
+            } else {
+                if (pending.focused?.isConnected) pending.focused.focus({ preventScroll: true });
+                window.scrollTo(pending.x, pending.y);
+            }
+        }
+
+        function closeTaskEditPage() {
+            ++taskEditRequest;
+            const modal = document.getElementById('task-wizard-modal');
+            const schedule = document.getElementById('wizard-day-schedules');
+            document.querySelector('#wizard-schedule-modal > div').insertBefore(schedule, document.querySelector('#wizard-schedule-modal > div > div:last-child'));
+            const priorityDate = document.getElementById('wizard-priority-date');
+            priorityDate.appendChild(document.getElementById('wizard-date-section'));
+            priorityDate.after(document.getElementById('wizard-schedule-section'));
+            modal.classList.remove('edit-page');
+            modal.classList.add('hidden');
+            document.documentElement.classList.remove('task-edit-active');
+            modal.querySelector('h2').textContent = '🪄 Wizard Creazione Lavorazione';
+            taskEditSession = null;
+            window.taskWizard.resetData();
+        }
+
+        function finishTaskEdit() {
+            if (!taskEditSession) return;
+            const fromDetail = taskEditSession.historyState?.fromTaskDetail;
+            const taskId = taskEditSession.taskId;
+            closeTaskEditPage();
+            if (fromDetail) {
+                history.back();
+            } else {
+                const url = new URL(location.href);
+                url.searchParams.delete('modifica');
+                history.replaceState({ ...history.state, fromTaskDetail: false }, '', url);
+                renderTaskDetail(taskId);
+            }
+        }
+
+        function cancelTaskEdit() {
+            confirmTaskEditExit(() => {
+                if (taskEditSession) taskEditSession.saved = true;
+                finishTaskEdit();
+            });
+        }
+
+        async function saveTaskEdit() {
+            const wizard = window.taskWizard;
+            if (!taskEditSession || wizard._submitting) return;
+            wizard.saveStep1Data();
+            wizard.wizardData.assigned_team_id = document.getElementById('edit-wizard-team').value || null;
+            wizard.saveStep3Data();
+            const errors = wizard.step1Errors();
+            errors.assegnatari = wizard.step2Error();
+            const days = wizard.wizardData.giornate;
+            errors.giornate = days.length ? '' : 'Seleziona almeno una giornata.';
+            for (const name of ['titolo', 'cliente', 'data', 'assegnatari', 'giornate']) {
+                document.getElementById('edit-error-' + name).textContent = errors[name] || '';
+            }
+            let firstInvalidDay = null;
+            days.forEach(day => {
+                const invalid = (day.ora_inizio || day.ora_fine) && (!day.ora_inizio || !day.ora_fine || day.ora_fine <= day.ora_inizio);
+                document.getElementById('edit-error-' + day.data).textContent = invalid ? 'Inserisci una fascia oraria valida.' : '';
+                if (invalid && !firstInvalidDay) firstInvalidDay = day.data;
+            });
+            const firstError = ['titolo', 'cliente', 'data', 'assegnatari', 'giornate'].find(name => errors[name]);
+            if (firstError || firstInvalidDay) {
+                const target = firstError ? document.getElementById('edit-error-' + firstError) : document.getElementById('edit-error-' + firstInvalidDay);
+                target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                return;
+            }
+            if (!await wizard.validateStep3()) return;
+            const button = document.getElementById('edit-task-save');
+            button.disabled = true;
+            try {
+                await wizard.submitWizard();
+            } finally {
+                button.disabled = false;
+            }
+        }
+
+        async function openWizardForEdit(taskId, fromRoute = false) {
+            const request = ++taskEditRequest;
+            try {
+                if (!isValidUUID(taskId)) throw new Error('Identificativo lavorazione non valido.');
+                const [tasks, assignmentsResult, componentsResult, teams, clientsResult] = await Promise.all([
+                    window.TasksAPI.getAll(),
+                    supabaseClient.from('task_assignments').select('user_id, ruolo_assegnazione, ore_assegnate, users:user_id (nome, cognome)').eq('task_id', taskId),
+                    supabaseClient.from('task_components').select('id, quantita, components:component_id (id, nome, codice)').eq('task_id', taskId),
+                    window.TeamsAPI.getAll(),
+                    supabaseClient.from('clients').select('*').order('ragione_sociale')
+                ]);
+                if (request !== taskEditRequest) return;
+                const task = tasks.find(t => t.id === taskId);
+                if (!task) throw new Error('Lavorazione non trovata o non accessibile.');
+                if (assignmentsResult.error) throw assignmentsResult.error;
+                if (componentsResult.error) throw componentsResult.error;
+                if (clientsResult.error) throw clientsResult.error;
+                window._wizardClientiCache = clientsResult.data || [];
+                const assignedUsers = (assignmentsResult.data || []).map(a => ({
+                    user_id: a.user_id, nome: a.users?.nome || '', cognome: a.users?.cognome || '',
+                    ruolo_assegnazione: a.ruolo_assegnazione || 'membro', ore_assegnate: a.ore_assegnate ?? 0
+                }));
+                if (!assignedUsers.length && task.assigned_user_id) assignedUsers.push({
+                    user_id: task.assigned_user_id, nome: task.assigned_user?.nome || '',
+                    cognome: task.assigned_user?.cognome || '', ruolo_assegnazione: 'membro', ore_assegnate: 0
+                });
+                const componenti = (componentsResult.data || []).map(tc => ({
+                    prodotto_id: tc.components?.id, quantita: tc.quantita,
+                    nome: tc.components?.nome, codice: tc.components?.codice
+                })).filter(c => c.prodotto_id);
+                let giornate = task.giornate_json || [];
+                if (typeof giornate === 'string') giornate = JSON.parse(giornate);
+                if (!Array.isArray(giornate)) throw new Error('Le giornate salvate non sono valide.');
+                const dates = giornate.map(day => day?.data);
+                if (dates.some(date => typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) || new Set(dates).size !== dates.length) {
+                    throw new Error('Le date delle giornate salvate non sono valide.');
                 }
-                
-                // Aggiorna titolo modal per indicare modalità modifica
-                const wizardTitle = document.querySelector('#task-wizard-modal h2, #task-wizard-modal .modal-title');
-                if (wizardTitle) wizardTitle.textContent = 'Modifica Lavorazione';
-                
-                console.log('✅ [EDIT] Wizard aperto in modalità modifica per task:', taskId);
-                
+                dates.sort();
+                const startDate = task.data_inizio || dates[0] || task.scadenza || task.deadline || '';
+                const endDate = task.scadenza || task.deadline || dates[dates.length - 1] || '';
+                if ((startDate && endDate && startDate > endDate) || dates.some(date => date < startDate || date > endDate)) {
+                    throw new Error('Le giornate salvate non rientrano nell’intervallo della lavorazione.');
+                }
+
+                const wizard = window.taskWizard;
+                wizard.resetData();
+                wizard._editPageMode = true;
+                wizard.currentStep = 1;
+                Object.assign(wizard.wizardData, {
+                    id: taskId, titolo: task.titolo || task.title || '', cliente_id: task.client_id || '',
+                    descrizione: task.descrizione || task.description || '', priorita: task.priorita || task.priority || 'media',
+                    data_inizio: startDate, scadenza: endDate,
+                    ora_inizio: task.ora_inizio || '', ora_fine: task.ora_fine || '', giornate,
+                    categoria: task.categoria || '', ore_stimate: task.ore_stimate || 0, costo_stimato: task.costo_stimato ?? null,
+                    stato: task.stato || 'da_fare', assigned_users: assignedUsers, assigned_team_id: task.assigned_team_id || null,
+                    componenti, kit_id: task.kit_id || null, indirizzo_lavoro: task.indirizzo_lavoro || '', note_interne: task.note_interne || ''
+                });
+                wizard._editOriginalAssignments = JSON.stringify(assignedUsers);
+                _wizardMultiSelected = assignedUsers.map(user => ({ id: user.user_id, nome: user.nome, cognome: user.cognome }));
+                window._editMultiPickerConfirm = null;
+                const modal = document.getElementById('task-wizard-modal');
+                document.getElementById('edit-day-schedules').appendChild(document.getElementById('wizard-day-schedules'));
+                document.getElementById('edit-programmazione').append(
+                    document.getElementById('wizard-date-section'), document.getElementById('wizard-schedule-section')
+                );
+                modal.classList.add('edit-page');
+                modal.classList.remove('hidden');
+                document.documentElement.classList.add('task-edit-active');
+                document.querySelector('#task-wizard-modal h2').textContent = 'Modifica lavorazione';
+                for (const step of [1, 2, 3]) document.getElementById('wizard-step-' + step).classList.remove('hidden');
+                document.getElementById('wizard-step-4').classList.add('hidden');
+                document.getElementById('wizard-progress-section').classList.remove('hidden');
+                document.getElementById('wizard-task-progress').value = task.progresso || 0;
+                document.getElementById('wizard-progress-percentage').textContent = (task.progresso || 0) + '%';
+                document.getElementById('wizard-progress-bar-preview').style.width = (task.progresso || 0) + '%';
+                document.getElementById('wizard-progress-notes').value = task.note_progresso || '';
+                const teamSelect = document.getElementById('edit-wizard-team');
+                teamSelect.replaceChildren(new Option('Nessuna squadra', ''), ...teams.map(team => new Option(team.nome, team.id)));
+                if (task.assigned_team_id && !teams.some(team => team.id === task.assigned_team_id)) {
+                    teamSelect.add(new Option(task.team_name || 'Squadra attuale', task.assigned_team_id));
+                }
+                teamSelect.value = task.assigned_team_id || '';
+                document.getElementById('wizard-multi-users-container').textContent = 'Nessun dipendente selezionato';
+                for (const name of ['titolo', 'cliente', 'data', 'assegnatari', 'giornate']) document.getElementById('edit-error-' + name).textContent = '';
+                wizard.populateStep1Form();
+                wizard.populateStep2Form();
+                wizard.populateStep3Form();
+                if (task.kit_id) wizard._renderKitRiferimento({ nome_kit: task.kit_nome || 'Kit collegato', codice_kit: task.kit_codice || '' });
+                else document.getElementById('kitPreloadInfo').classList.add('hidden');
+                if (window.LinkedTasks) await window.LinkedTasks.loadForEdit(task);
+                if (request !== taskEditRequest) return;
+                document.getElementById('task-detail-page').hidden = true;
+                document.getElementById('task-list-page').hidden = true;
+                if (!fromRoute) {
+                    const url = new URL(location.href);
+                    url.searchParams.set(detailParam, taskId);
+                    url.searchParams.set('modifica', '1');
+                    history.pushState({ ...history.state, fromTaskDetail: true }, '', url);
+                }
+                taskEditSession = { taskId, historyState: history.state, url: location.href, saved: false };
+                taskEditSession.snapshot = taskEditSnapshot();
+                window.scrollTo(0, 0);
+                lucide.createIcons();
             } catch (error) {
-                console.error('❌ [EDIT] Error:', error);
+                console.error('Errore apertura modifica:', error);
                 showNotification('Errore apertura modifica: ' + (error?.message || error), 'error');
+                if (document.getElementById('task-wizard-modal').classList.contains('edit-page')) closeTaskEditPage();
             }
         }
 
@@ -4156,7 +4489,7 @@
             try {
                 const tasks = await window.dataManager.getLavorazioni();
                 const task = tasks.find(t => t.id === taskId);
-                if (!task) return;
+                if (!task) throw new Error('Lavorazione non trovata o non accessibile.');
 
                 const nuovoValore = task.visibile === false ? true : false;
                 const { error } = await supabaseClient
@@ -4166,9 +4499,9 @@
 
                 if (error) throw error;
 
-                document.getElementById('task-view-modal')?.remove();
                 showNotification(nuovoValore ? '✅ Lavorazione attivata — ora visibile ai dipendenti' : '🔒 Lavorazione in Standby — nascosta ai dipendenti', nuovoValore ? 'success' : 'info');
-                await loadKanbanTasks();
+                await loadTasks(true);
+                if (new URLSearchParams(location.search).get(detailParam) === taskId) await renderTaskDetail(taskId);
             } catch (err) {
                 console.error('Errore toggle standby:', err);
                 showNotification('❌ Errore: ' + err.message, 'error');
@@ -4245,6 +4578,7 @@
                 await loadTasks();
                 await updateStats();
                 showNotification('✅ Lavorazione archiviata con successo!', 'success');
+                return true;
             } catch (e) {
                 toast.remove();
                 console.error('Errore archiviazione:', e);
@@ -4253,65 +4587,7 @@
         }
 
         async function duplicateTask(taskId) {
-            try {
-                const tasks = await window.dataManager.getLavorazioni();
-                const original = tasks.find(t => t.id === taskId);
-                if (!original) return;
-
-                // Show loading toast
-                const toast = document.createElement('div');
-                toast.className = 'fixed top-6 right-6 z-[99999] bg-amber-600 text-white px-5 py-3 rounded-xl shadow-xl flex items-center gap-2 text-sm font-semibold';
-                toast.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Duplicazione in corso...';
-                document.body.appendChild(toast);
-
-                // Create duplicate with "Copia di" prefix, status reset to da_fare
-                const { data: newTask, error } = await (window.supabaseAdmin || window.supabaseClient)
-                    .from('tasks')
-                    .insert({
-                        titolo: `Copia di ${original.titolo || original.title || ''}`,
-                        descrizione: original.descrizione || original.description || '',
-                        priorita: original.priorita || original.priority || 'media',
-                        stato: 'da_fare',
-                        scadenza: original.scadenza || original.deadline || null,
-                        client_id: original.client_id || original.clienteId || null,
-                        assigned_user_id: original.assigned_user_id || null,
-                        assigned_team_id: original.assigned_team_id || null,
-                        ore_stimate: original.ore_stimate || null,
-                        progresso: 0,
-                    })
-                    .select()
-                    .single();
-
-                if (error) throw error;
-
-                // Duplicate task_assignments if multi-user
-                const { data: assignments } = await (window.supabaseAdmin || window.supabaseClient)
-                    .from('task_assignments')
-                    .select('user_id, ruolo_assegnazione, ore_assegnate')
-                    .eq('task_id', taskId);
-
-                if (assignments && assignments.length > 0) {
-                    await (window.supabaseAdmin || window.supabaseClient)
-                        .from('task_assignments')
-                        .insert(assignments.map(a => ({
-                            task_id: newTask.id,
-                            user_id: a.user_id,
-                            ruolo_assegnazione: a.ruolo_assegnazione,
-                            ore_assegnate: a.ore_assegnate,
-                        })));
-                }
-
-                toast.remove();
-                // Reload and open edit on the new duplicate
-                await window.dataManager.clearCache?.();
-                await loadTasks();
-                // Small delay to let Supabase replicate and DOM settle
-                await new Promise(r => setTimeout(r, 200));
-                await editTask(newTask.id);
-            } catch (e) {
-                console.error('Errore duplicazione:', e);
-                showNotification('Errore durante la duplicazione: ' + (e.message || e), 'error');
-            }
+            window.location.href = 'calendario-admin.html?duplica_id=' + encodeURIComponent(taskId);
         }
 
         async function editTask(taskId) {
@@ -4556,8 +4832,9 @@
 
         async function updateStats() {
             try {
-                const tasks = _tasksCache || await window.dataManager.getLavorazioni();
-                _tasksCache = tasks;
+                const allTasks = _tasksCache || await window.dataManager.getLavorazioni();
+                _tasksCache = allTasks;
+                const tasks = taskListFamilies(allTasks).map(family => family.root);
                 document.getElementById('totalTasks').textContent = tasks.length;
                 document.getElementById('inProgressTasks').textContent = tasks.filter(t => t.stato === 'in_corso').length;
                 document.getElementById('completedTasks').textContent = tasks.filter(t => t.stato === 'completato').length;
@@ -4569,18 +4846,6 @@
                 document.getElementById('overdueTasks').textContent = overdue;
             } catch (error) {
                 console.error('Errore aggiornamento statistiche:', error);
-            }
-        }
-
-        async function updateColumnCounts() {
-            try {
-                const tasks = _tasksCache || await window.dataManager.getLavorazioni();
-                _tasksCache = tasks;
-                document.getElementById('todoCount').textContent = tasks.filter(t => t.stato === 'da_fare').length;
-                document.getElementById('inProgressCount').textContent = tasks.filter(t => t.stato === 'in_corso').length;
-                document.getElementById('completedCount').textContent = tasks.filter(t => t.stato === 'completato').length;
-            } catch (error) {
-                console.error('Errore conteggio colonne:', error);
             }
         }
 
@@ -4618,6 +4883,9 @@
                     assigned_user_id: selectedMultiUsers[0],
                     assigned_team_id: null
                 };
+                if (currentEditingTask && taskData.progresso >= 100 &&
+                    (currentEditingTask.progresso || 0) < 100 &&
+                    !await window.TaskWorkSummaryUI.confirm(currentEditingTask.id)) return;
                 
                 if (currentEditingTask) {
                     taskData.id = currentEditingTask.id;
@@ -4659,27 +4927,7 @@
             }
         });
 
-        // Event listeners for drag and drop
-        document.addEventListener('dragover', function(e) {
-            const columns = document.querySelectorAll('.kanban-column');
-            columns.forEach(column => {
-                if (column !== e.target.closest('.kanban-column')) {
-                    column.classList.remove('drag-over');
-                }
-            });
-        });
-
         // Utility functions
-        function getColumnId(status) {
-            switch(status) {
-                case 'da_fare': return 'todoColumn';
-                case 'in_corso': return 'inProgressColumn';
-                case 'revisione': return 'inProgressColumn';
-                case 'completato': return 'completedColumn';
-                default: return null;
-            }
-        }
-
         function getStatusClass(status) {
             switch(status) {
                 case 'da_fare': return 'bg-gray-100 text-gray-800';
@@ -5347,28 +5595,41 @@
         </div>
     </div>
 
+    <dialog id="task-edit-confirm" class="task-edit-confirm" aria-labelledby="task-edit-confirm-title" aria-describedby="task-edit-confirm-message"
+            oncancel="event.preventDefault(); resolveTaskEditExit(false)"
+            onkeydown="if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); resolveTaskEditExit(false); }">
+        <div class="task-edit-confirm-content">
+            <h2 id="task-edit-confirm-title">Modifiche non salvate</h2>
+            <p id="task-edit-confirm-message">Se esci adesso, perderai le modifiche a questa lavorazione.</p>
+            <div class="task-edit-confirm-actions">
+                <button type="button" id="task-edit-continue" class="task-edit-confirm-primary" autofocus onclick="resolveTaskEditExit(false)">Continua a modificare</button>
+                <button type="button" class="task-edit-confirm-secondary" onclick="resolveTaskEditExit(true)">Esci senza salvare</button>
+            </div>
+        </div>
+    </dialog>
+
     <!-- ================================================ -->
     <!-- WIZARD MODAL COMPLETO -->
     <!-- ================================================ -->
     <div id="task-wizard-modal" class="hidden fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4">
         <div class="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[90vh] overflow-y-auto hide-scrollbar">
             <!-- Header con Progress Bar -->
-            <div class="sticky top-0 bg-gradient-to-r from-blue-600 to-purple-600 text-white p-6 rounded-t-2xl">
+            <div class="wizard-header sticky top-0 bg-gradient-to-r from-blue-600 to-purple-600 text-white p-6 rounded-t-2xl">
                 <div class="flex items-center justify-between mb-4">
                     <h2 class="text-2xl font-bold">🪄 Wizard Creazione Lavorazione</h2>
-                    <button onclick="window.taskWizard.closeWizard()" class="text-white hover:text-gray-200">
+                    <button onclick="window.taskWizard._editPageMode ? cancelTaskEdit() : window.taskWizard.closeWizard()" class="text-white hover:text-gray-200" aria-label="Chiudi">
                         <i data-lucide="x" class="w-6 h-6"></i>
                     </button>
                 </div>
                 
                 <!-- Progress Bar -->
-                <div class="bg-white bg-opacity-20 rounded-full h-2 mb-2">
+                <div class="wizard-progress-ui bg-white bg-opacity-20 rounded-full h-2 mb-2">
                     <div id="wizard-progress-bar" class="bg-white h-2 rounded-full transition-all duration-300" style="width: 25%"></div>
                 </div>
-                <p id="wizard-progress-text" class="text-sm text-white text-opacity-90">Step 1 di 4</p>
+                <p id="wizard-progress-text" class="wizard-progress-ui text-sm text-white text-opacity-90">Step 1 di 4</p>
                 
                 <!-- Step Indicators -->
-                <div class="flex justify-between mt-4">
+                <div class="wizard-progress-ui flex justify-between mt-4">
                     <div id="step-indicator-1" class="flex flex-col items-center active">
                         <div class="w-10 h-10 rounded-full bg-white text-blue-600 flex items-center justify-center font-bold mb-1">1</div>
                         <span class="text-xs">Dati Base</span>
@@ -5389,7 +5650,7 @@
             </div>
 
             <!-- Contenuto Steps -->
-            <div class="p-8">
+            <div class="wizard-content p-8">
                 <!-- STEP 1: Dati Base -->
                 <div id="wizard-step-1" class="space-y-4">
                     <h3 class="text-xl font-bold text-gray-800 mb-4">📋 Informazioni Base</h3>
@@ -5403,6 +5664,7 @@
                         <input type="text" id="wizard-titolo"
                                class="w-full px-3 py-2 border-2 border-blue-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white"
                                placeholder="Es: Riparazione impianto elettrico">
+                        <p id="edit-error-titolo" class="edit-only edit-error" role="alert"></p>
                     </div>
 
                     <!-- Cliente - VERDE -->
@@ -5426,10 +5688,11 @@
                                 <i data-lucide="x" class="w-3 h-3"></i> Rimuovi
                             </button>
                         </div>
+                        <p id="edit-error-cliente" class="edit-only edit-error" role="alert"></p>
                     </div>
 
                     <!-- Priorità + Scadenza -->
-                    <div class="grid grid-cols-2 gap-4">
+                    <div id="wizard-priority-date" class="grid grid-cols-2 gap-4">
                         <!-- Priorità - ROSSO/ROSA -->
                         <div class="bg-gradient-to-br from-red-50 to-pink-100 border-2 border-red-200 rounded-xl p-4">
                             <label class="block text-sm font-bold text-red-900 mb-2">
@@ -5454,7 +5717,7 @@
                             </select>
                         </div>
                         <!-- Data / Intervallo - ARANCIO -->
-                        <div class="bg-gradient-to-br from-orange-50 to-amber-100 border-2 border-orange-200 rounded-xl p-4">
+                        <div id="wizard-date-section" class="bg-gradient-to-br from-orange-50 to-amber-100 border-2 border-orange-200 rounded-xl p-4">
                             <label class="block text-sm font-bold text-orange-900 mb-2">
                                 <i data-lucide="calendar-days" class="w-4 h-4 inline mr-1"></i>
                                 Data *
@@ -5475,11 +5738,12 @@
                                 <i data-lucide="calendar-range" class="w-4 h-4"></i>
                                 Scegli intervallo Date
                             </button>
+                            <p id="edit-error-data" class="edit-only edit-error" role="alert"></p>
                         </div>
                     </div>
 
                     <!-- Orari per giornata - BLU -->
-                    <div class="bg-gradient-to-br from-blue-50 to-sky-100 border-2 border-blue-200 rounded-xl p-4">
+                    <div id="wizard-schedule-section" class="wizard-schedule-section bg-gradient-to-br from-blue-50 to-sky-100 border-2 border-blue-200 rounded-xl p-4">
                         <div class="flex items-center justify-between gap-3 mb-3">
                             <label class="block text-sm font-bold text-blue-900">
                                 <i data-lucide="clock" class="w-4 h-4 inline mr-1"></i>
@@ -5490,13 +5754,15 @@
                         <div id="wizard-day-schedule-summary" class="space-y-2 mb-3">
                             <p class="text-sm text-blue-500">Seleziona prima una data o un intervallo.</p>
                         </div>
-                        <button type="button" onclick="openWizardScheduleModal()"
-                                class="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold transition-colors">
+                        <div id="edit-day-schedules" class="edit-only"></div>
+                        <p id="edit-error-giornate" class="edit-only edit-error" role="alert"></p>
+                        <button type="button" onclick="openWizardScheduleModal()" class="wizard-schedule-dialog-button
+                                w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold transition-colors">
                             <i data-lucide="calendar-clock" class="w-4 h-4"></i>
                             Gestisci orari delle giornate
                         </button>
                         <button type="button" onclick="openWizardWeekendSelector()"
-                                class="mt-2 w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border-2 border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-sm font-bold transition-colors">
+                                class="wizard-schedule-dialog-button mt-2 w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border-2 border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-sm font-bold transition-colors">
                             <i data-lucide="calendar-plus" class="w-4 h-4"></i>
                             Aggiungi sabato o domenica
                         </button>
@@ -5552,29 +5818,16 @@
                         </div>
                     </div>
 
-                    <!-- INTERVENTI COLLEGATI -->
-                    <div class="bg-gradient-to-br from-violet-50 to-purple-100 border-2 border-violet-200 rounded-xl p-4">
-                        <input type="hidden" id="wizard-parent-task-id">
-                        <div class="flex items-center justify-between mb-3">
-                            <label class="text-sm font-bold text-violet-900 flex items-center gap-2">
-                                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6d28d9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-                                Interventi Collegati
-                            </label>
-                            <button type="button" onclick="window.LinkedTasks.openPicker()"
-                                    class="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white rounded-lg transition-colors"
-                                    style="background:linear-gradient(135deg,#7c3aed,#6d28d9)"
-                                    onmouseover="this.style.opacity='.85'" onmouseout="this.style.opacity='1'">
-                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
-                                Collega
-                            </button>
-                        </div>
-                        <div id="wizard-linked-tasks-display"></div>
-                    </div>
+                    <input type="hidden" id="wizard-parent-task-id">
                 </div>
 
                 <!-- STEP 2: Assegnazione -->
                 <div id="wizard-step-2" class="hidden space-y-6">
                     <h3 class="text-xl font-bold text-gray-800 mb-4">👤 Dipendenti</h3>
+                    <div class="edit-only">
+                        <label for="edit-wizard-team" class="block text-sm font-bold text-gray-700 mb-2">Squadra</label>
+                        <select id="edit-wizard-team" class="w-full px-3 py-2 border-2 border-gray-300 rounded-lg bg-white"></select>
+                    </div>
 
                     <!-- input hidden per compatibilità con wizard save -->
                     <input type="hidden" name="tipo-assegnazione" id="wizard-tipo-multi" value="multi">
@@ -5608,9 +5861,14 @@
                                     <p class="text-sm">Nessun dipendente selezionato</p>
                                 </div>
                             </div>
+                            <p id="edit-error-assegnatari" class="edit-only edit-error" role="alert"></p>
                         </div>
                     </div>
                 </div>
+
+                <section id="edit-programmazione" class="edit-only">
+                    <h3 class="text-xl font-bold text-gray-800">Programmazione</h3>
+                </section>
 
                 <!-- STEP 3: Dettagli e Componenti -->
                 <div id="wizard-step-3" class="hidden space-y-6">
@@ -5621,29 +5879,12 @@
                         <input type="number" id="wizard-ore-stimate" min="0" step="0.5"
                                readonly class="w-full px-4 py-2 border border-gray-300 rounded-lg bg-gray-100 font-bold text-blue-700"
                                placeholder="Calcolate dagli orari">
-                           <p class="text-xs text-gray-500 mt-1">Calcolate automaticamente dagli orari inseriti nello step precedente.</p>
+                           <p class="text-xs text-gray-500 mt-1">Calcolate automaticamente dagli orari delle giornate.</p>
                     </div>
 
                     <div>
                         <label class="block text-sm font-medium text-gray-700 mb-2">Componenti/Materiali Necessari</label>
                         
-                        <!-- Bottone Principale: Sistema Doppia Colonna come Magazzino -->
-                        <button type="button" 
-                                onclick="openWizardComponentSelector()"
-                                class="w-full mb-3 px-6 py-5 bg-gradient-to-r from-orange-600 via-red-600 to-rose-600 text-white rounded-xl hover:shadow-2xl transition-all flex items-center justify-center gap-3 font-bold text-xl hover:scale-[1.02]">
-                            <i class="fas fa-bolt text-2xl animate-pulse"></i>
-                            <span>Selezione Rapida (Scanner Multiplo)</span>
-                            <i class="fas fa-barcode text-2xl"></i>
-                        </button>
-
-                        <!-- Bottone Scanner Rapido -->
-                        <button type="button"
-                                onclick="openWizardComponentSelector(true)"
-                                class="w-full mb-3 px-4 py-3 bg-gradient-to-r from-purple-500 to-indigo-500 text-white rounded-lg hover:shadow-lg transition font-semibold flex items-center justify-center gap-2">
-                            <i class="fas fa-qrcode"></i>
-                            Solo Scanner (doppia colonna)
-                        </button>
-
                         <!-- Bottone Aggiungi da Kit -->
                         <button type="button"
                                 onclick="openKitPickerWizard()"
@@ -5652,22 +5893,10 @@
                             Aggiungi da Kit
                         </button>
 
-                        <button type="button"
-                                onclick="openWizardOrderPicker()"
-                                class="w-full mb-4 px-4 py-3 bg-gradient-to-r from-sky-600 to-blue-700 text-white rounded-lg hover:shadow-lg transition font-semibold flex items-center justify-center gap-2">
-                            <i class="fas fa-file-import"></i>
-                            Aggiungi da Ordine
-                        </button>
-
                         <!-- Feedback kit precaricato -->
                         <div id="kitPreloadInfo" class="hidden mb-3 px-3 py-2 bg-teal-50 border border-teal-200 rounded-lg text-sm text-teal-800 font-semibold flex items-center gap-2">
                             <i class="fas fa-check-circle text-teal-600"></i>
                             <span></span>
-                        </div>
-
-                        <div class="text-center text-gray-500 text-sm mb-3">
-                            <i class="fas fa-info-circle mr-1"></i>
-                            Usa il sistema come nel magazzino: scansiona multipli e vedi trovati/non trovati
                         </div>
 
                         <!-- Lista Prodotti Selezionati -->
@@ -5675,7 +5904,6 @@
                             <div class="text-center text-gray-400 py-8 border-2 border-dashed border-gray-300 rounded-lg">
                                 <i data-lucide="package-open" class="w-12 h-12 mx-auto mb-2 opacity-50"></i>
                                 <p class="text-sm">Nessun componente selezionato</p>
-                                <p class="text-xs mt-1">Usa il sistema scanner multiplo per aggiungere componenti</p>
                             </div>
                         </div>
                     </div>
@@ -5701,7 +5929,7 @@
             </div>
 
             <!-- Footer con Pulsanti Navigazione -->
-            <div class="sticky bottom-0 bg-gray-50 px-8 py-4 rounded-b-2xl border-t flex justify-between items-center">
+            <div class="wizard-navigation sticky bottom-0 bg-gray-50 px-8 py-4 rounded-b-2xl border-t flex justify-between items-center">
                 <button id="wizard-prev-btn" 
                         onclick="window.taskWizard.saveCurrentStepData(); window.taskWizard.prevStep();" 
                         class="px-6 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
@@ -5723,6 +5951,14 @@
                             class="hidden px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors">
                         🎉 Crea Lavorazione
                     </button>
+                </div>
+            </div>
+            <div class="edit-only edit-actions panel-actionbar">
+                <button type="button" class="panel-actionbar-link" onclick="returnToTaskList()">← Torna alle lavorazioni</button>
+                <a class="panel-actionbar-link" href="/admin-functional.html">← Torna alla Dashboard</a>
+                <div class="panel-actionbar-main">
+                    <button type="button" onclick="cancelTaskEdit()" class="px-5 py-3 border border-gray-300 rounded-lg font-semibold">Annulla</button>
+                    <button type="button" id="edit-task-save" onclick="saveTaskEdit()" class="px-5 py-3 bg-blue-600 text-white rounded-lg font-bold">Salva modifiche</button>
                 </div>
             </div>
         </div>
@@ -5776,6 +6012,41 @@
     </div>
 
     <style>
+        .edit-only { display: none; }
+        html.task-edit-active { scrollbar-width: none; scroll-padding-bottom: calc(7rem + env(safe-area-inset-bottom)); }
+        html.task-edit-active::-webkit-scrollbar { width: 0; height: 0; }
+        #task-wizard-modal.edit-page { position: static; display: block; margin-left: 16rem; padding: 1.5rem; background: transparent; }
+        #task-wizard-modal.edit-page > div { max-width: none; max-height: none; overflow: visible; }
+        .edit-page .wizard-content { padding-bottom: calc(7rem + env(safe-area-inset-bottom)); }
+        .edit-page .edit-only { display: block; }
+        .edit-page .wizard-header { position: static; }
+        .edit-page .wizard-progress-ui, .edit-page .wizard-navigation,
+        .edit-page #wizard-day-schedule-summary, .edit-page .wizard-schedule-dialog-button { display: none; }
+        .edit-page #wizard-step-1 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+        .edit-page #wizard-step-1 > * { margin: 0; min-width: 0; }
+        .edit-page #wizard-step-1 > h3, .edit-page .wizard-schedule-section,
+        .edit-page #wizard-progress-section { grid-column: 1 / -1; }
+        .edit-page #wizard-priority-date { display: block; }
+        .edit-page #wizard-step-2, .edit-page #wizard-step-3, .edit-page #edit-programmazione { margin-top: 2rem; }
+        .edit-page #edit-programmazione { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+        .edit-page #edit-programmazione > h3, .edit-page #edit-programmazione > .wizard-schedule-section { grid-column: 1 / -1; }
+        .edit-page #wizard-step-3 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+        .edit-page #wizard-step-3 > * { margin: 0; min-width: 0; }
+        .edit-page #wizard-step-3 > h3 { grid-column: 1 / -1; }
+        .edit-page #wizard-day-schedules { padding: 0; overflow: visible; }
+        .edit-schedule-table-wrap { overflow-x: auto; overflow-y: hidden; }
+        .edit-schedule-table { width: 100%; min-width: 550px; border-collapse: collapse; background: white; }
+        .edit-schedule-table th, .edit-schedule-table td { padding: .5rem; border-bottom: 1px solid #dbeafe; text-align: left; }
+        .edit-schedule-table input[type=time] { max-width: 8rem; border: 1px solid #93c5fd; border-radius: .4rem; padding: .4rem; }
+        .edit-error { color: #b91c1c; font-size: .875rem; margin-top: .5rem; }
+        .edit-page .edit-actions { display: flex; position: sticky; bottom: 0; z-index: 20; }
+        @media (max-width: 700px) {
+            #task-wizard-modal.edit-page { margin-left: 0; padding: .5rem; }
+            html.task-edit-active { scroll-padding-bottom: calc(12rem + env(safe-area-inset-bottom)); }
+            .edit-page .wizard-content { padding: 1rem 1rem calc(12rem + env(safe-area-inset-bottom)); }
+            .edit-page #wizard-step-1, .edit-page #wizard-step-3, .edit-page #edit-programmazione { grid-template-columns: minmax(0, 1fr); }
+            .edit-page #wizard-step-1 > .grid { grid-template-columns: minmax(0, 1fr); }
+        }
         #step-indicator-1.active, #step-indicator-2.active, 
         #step-indicator-3.active, #step-indicator-4.active {
             opacity: 1;
@@ -5839,55 +6110,17 @@
             const container = document.getElementById('wizard-componenti-selezionati');
             if (!container) return;
 
-            if (components.length === 0) {
-                container.innerHTML = `
-                    <div class="text-center text-gray-400 py-8 border-2 border-dashed border-gray-300 rounded-lg">
-                        <i data-lucide="package-open" class="w-12 h-12 mx-auto mb-2 opacity-50"></i>
-                        <p class="text-sm">Nessun prodotto selezionato</p>
-                        <p class="text-xs mt-1">Usa uno dei pulsanti sopra per aggiungere componenti</p>
-                    </div>
-                `;
+            container.replaceChildren();
+            if (!components.length) {
+                container.textContent = 'Nessun componente associato direttamente.';
                 return;
             }
-
-            container.innerHTML = `
-                <div class="mb-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50 p-3">
-                    <p class="text-sm font-semibold text-blue-900">Modifica le quantità, elimina i prodotti non utilizzati o aggiungine altri.</p>
-                    <button type="button" onclick="openWizardComponentSelector(false)"
-                            class="flex-shrink-0 px-3 py-2 bg-blue-600 text-white rounded-lg font-semibold hover:bg-blue-700">
-                        <i class="fas fa-plus mr-1"></i> Aggiungi componente
-                    </button>
-                </div>
-                <div class="space-y-2">
-                    ${components.map(item => `
-                        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-3 bg-purple-50 border-2 border-purple-200 rounded-lg">
-                            <div class="flex-1 min-w-0">
-                                <p class="font-semibold text-gray-900">${item.component.nome}</p>
-                                <p class="text-sm text-gray-600">${item.component.codice || 'N/A'}</p>
-                            </div>
-                            <div class="flex items-center justify-between sm:justify-end gap-2">
-                                <span class="text-xs font-semibold text-purple-800">Quantità</span>
-                                <button type="button" onclick="adjustWizardComponentQuantity('${item.id}', -1)"
-                                        class="w-9 h-9 border-2 border-purple-300 bg-white rounded-lg text-purple-700 font-bold text-lg" title="Diminuisci quantità">−</button>
-                                <label class="flex items-center gap-2 text-xs font-semibold text-purple-800">
-                                    <input type="number" min="0.01" step="0.01" value="${item.quantita}"
-                                           oninput="setWizardComponentQuantity('${item.id}', this.value)"
-                                           class="w-20 px-2 py-1.5 border-2 border-purple-300 rounded-lg bg-white text-center font-bold">
-                                    <span>${item.component.unita_misura || 'pz'}</span>
-                                </label>
-                                <button type="button" onclick="adjustWizardComponentQuantity('${item.id}', 1)"
-                                        class="w-9 h-9 border-2 border-purple-300 bg-white rounded-lg text-purple-700 font-bold text-lg" title="Aumenta quantità">+</button>
-                                <button type="button" onclick="removeWizardComponent('${item.id}')"
-                                        class="w-9 h-9 flex items-center justify-center bg-red-100 text-red-600 rounded-lg hover:bg-red-200 transition" title="Rimuovi componente">
-                                    <i class="fas fa-trash"></i>
-                                </button>
-                            </div>
-                        </div>
-                    `).join('')}
-                </div>
-            `;
-            
-            lucide.createIcons();
+            components.forEach(item => {
+                const row = document.createElement('p');
+                row.className = 'p-3 bg-purple-50 border border-purple-200 rounded-lg';
+                row.textContent = `${item.component.nome} · ${item.quantita} ${item.component.unita_misura || 'pz'}`;
+                container.appendChild(row);
+            });
         }
 
         function setWizardComponentQuantity(componentId, value) {
@@ -6912,7 +7145,7 @@
                         <input type="text" id="newDipCognome" placeholder="Cognome *" class="px-3 py-2 border border-blue-200 rounded-lg text-sm focus:ring-2 focus:ring-blue-400">
                     </div>
                     <div class="grid grid-cols-2 gap-2">
-                        <input type="email" id="newDipEmail" placeholder="Email" class="px-3 py-2 border border-blue-200 rounded-lg text-sm focus:ring-2 focus:ring-blue-400">
+                        <input type="email" id="newDipEmail" placeholder="Email *" required class="px-3 py-2 border border-blue-200 rounded-lg text-sm focus:ring-2 focus:ring-blue-400">
                         <input type="tel" id="newDipTelefono" placeholder="Telefono" class="px-3 py-2 border border-blue-200 rounded-lg text-sm focus:ring-2 focus:ring-blue-400">
                     </div>
                     <input type="hidden" id="newDipRuolo" value="dipendente">
@@ -6934,7 +7167,7 @@
                             Titolare
                         </button>
                     </div>
-                    <button onclick="saveNewDipendente()" class="w-full py-2 bg-blue-600 text-white text-sm font-semibold rounded-lg hover:bg-blue-700 transition-colors">
+                    <button id="newDipSaveButton" onclick="saveNewDipendente()" class="w-full py-2 bg-blue-600 text-white text-sm font-semibold rounded-lg hover:bg-blue-700 transition-colors">
                         Crea e Seleziona
                     </button>
                 </div>
@@ -7173,7 +7406,11 @@
     async function selezionaKitPerWizard(kitId) {
         closeKitPickerWizard();
         if (window.taskWizard) {
-            await window.taskWizard.preloadKitComponenti(kitId);
+            try {
+                await window.taskWizard.preloadKitComponenti(kitId);
+            } catch (error) {
+                showNotification('Errore caricamento kit: ' + error.message, 'error');
+            }
         }
     }
 
@@ -7183,6 +7420,10 @@
         const kitId   = params.get('kit_id');
         const autoWiz = params.get('wizard') === '1';
         if (kitId && autoWiz) {
+            if (params.get('embedded') !== '1') {
+                window.location.replace(`/calendario-admin.html?kit_id=${encodeURIComponent(kitId)}`);
+                return;
+            }
             const tryOpen = setInterval(async () => {
                 if (window.taskWizard && document.getElementById('wizard-step-1') &&
                     typeof supabase !== 'undefined') {

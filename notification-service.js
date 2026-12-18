@@ -194,7 +194,9 @@ class NotificationService {
       console.log('[NotificationService] In-app notification dispatched');
       
       // SECONDA: Se disponibile, invia anche push nativo (Chrome/Firefox)
-      if ('serviceWorker' in navigator && 'PushManager' in window) {
+      await window.ZGFirebaseReady;
+      await window.ZGFirebase?.ready();
+      if (!window.ZGFirebase?.enabled() && 'serviceWorker' in navigator && 'PushManager' in window) {
         // Check se app è in background
         if (document.hidden) {
           // Usa Service Worker per notifica persistente

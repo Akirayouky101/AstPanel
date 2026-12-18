@@ -35,6 +35,26 @@
         return p >= 80 ? '#10b981' : p >= 40 ? '#f59e0b' : '#6366f1';
     }
 
+    function _escape(value) {
+        return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
+    }
+
+    function _scheduleLines(task) {
+        let days = task.giornate_json || [];
+        if (typeof days === 'string') days = JSON.parse(days);
+        if (!Array.isArray(days)) throw new Error('Giornate programmate non valide.');
+        if (!days.length && (task.data_inizio || task.scadenza)) {
+            days = [{ data: task.data_inizio || task.scadenza, fine: task.scadenza, ora_inizio: task.ora_inizio, ora_fine: task.ora_fine }];
+        }
+        return days.map(day => {
+            if (!day?.data || !/^\d{4}-\d{2}-\d{2}/.test(day.data)) throw new Error('Data programmata non valida.');
+            const date = day.data.slice(0, 10);
+            const end = day.fine && day.fine.slice(0, 10) !== date ? ` – ${day.fine.slice(0, 10).split('-').reverse().join('/')}` : '';
+            const time = day.ora_inizio ? ` · ${String(day.ora_inizio).slice(0, 5)}${day.ora_fine ? '–' + String(day.ora_fine).slice(0, 5) : ''}` : ' · tutto il giorno';
+            return `${date.split('-').reverse().join('/')}${end}${time}`;
+        });
+    }
+
     function _svgLink() {
         return `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24"
                      fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -390,7 +410,7 @@
         },
 
         /**
-         * Costruisce l'HTML della timeline per il modal di dettaglio.
+         * Costruisce l'HTML della timeline per il dettaglio.
          * Restituisce '' se non ci sono interventi collegati.
          */
         async buildTimelineForTask(task) {
@@ -400,77 +420,66 @@
             try {
                 if (task.parent_task_id) {
                     // Figlio → mostra madre + tutti i fratelli
-                    const { data } = await supabaseClient
+                    const { data, error } = await supabaseClient
                         .from('tasks')
-                        .select('id, titolo, stato, progresso, scadenza, data_inizio, created_at, codice_lavorazione, seriale_lavorazione, barcode_lavorazione')
+                        .select('id, titolo, stato, progresso, scadenza, data_inizio, ora_inizio, ora_fine, giornate_json, created_at, visit_kind, codice_lavorazione, seriale_lavorazione, barcode_lavorazione, assigned_user:users!tasks_assigned_user_id_fkey(nome,cognome), assigned_team:teams(nome), task_assignments(users:user_id(nome,cognome))')
                         .or(`id.eq.${task.parent_task_id},parent_task_id.eq.${task.parent_task_id}`)
                         .neq('id', task.id)
                         .order('created_at', { ascending: true });
+                    if (error) throw error;
                     allLinked = data || [];
                 } else {
                     // Madre → mostra tutti i figli
-                    const { data } = await supabaseClient
+                    const { data, error } = await supabaseClient
                         .from('tasks')
-                        .select('id, titolo, stato, progresso, scadenza, data_inizio, created_at, codice_lavorazione, seriale_lavorazione, barcode_lavorazione')
+                        .select('id, titolo, stato, progresso, scadenza, data_inizio, ora_inizio, ora_fine, giornate_json, created_at, visit_kind, codice_lavorazione, seriale_lavorazione, barcode_lavorazione, assigned_user:users!tasks_assigned_user_id_fkey(nome,cognome), assigned_team:teams(nome), task_assignments(users:user_id(nome,cognome))')
                         .eq('parent_task_id', task.id)
                         .order('created_at', { ascending: true });
+                    if (error) throw error;
                     allLinked = data || [];
                 }
             } catch (e) {
                 console.warn('[LinkedTasks] Errore timeline:', e);
-                return '';
+                return '<p role="alert">Impossibile caricare lo storico interventi.</p>';
             }
 
             if (allLinked.length === 0) return '';
 
-            const isRoot  = !task.parent_task_id;
             const rootId  = task.parent_task_id || task.id;
             const total   = allLinked.length + 1;  // +1 per la task corrente
 
-            const allItems = isRoot
-                ? [...allLinked]                         // figli
-                : allLinked.filter(t => t.id === rootId)   // madre in cima
-                    .concat(allLinked.filter(t => t.id !== rootId));  // poi fratelli
+            const allItems = [task, ...allLinked].sort((a, b) => {
+                const dateA = a.data_inizio || a.scadenza || '9999-12-31';
+                const dateB = b.data_inizio || b.scadenza || '9999-12-31';
+                return dateA.localeCompare(dateB) || String(a.id).localeCompare(String(b.id));
+            });
 
             return `
                 <div style="border-top:2px solid #f3f4f6;padding-top:20px;margin-top:4px">
                     <h3 style="display:flex;align-items:center;gap:8px;font-size:15px;font-weight:700;color:#1f2937;margin:0 0 16px">
                         <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#7c3aed" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-                        Storico Interventi Collegati
+                        Storico interventi
                         <span style="margin-left:auto;font-size:11px;font-weight:600;color:#7c3aed;background:#f5f3ff;border:1px solid #ddd6fe;padding:3px 10px;border-radius:20px">${total} interventi</span>
                     </h3>
 
                     <div style="position:relative">
-                        <!-- Task corrente -->
-                        <div style="display:flex;gap:14px;margin-bottom:0">
-                            <div style="display:flex;flex-direction:column;align-items:center;flex-shrink:0">
-                                <div style="width:32px;height:32px;background:linear-gradient(135deg,#7c3aed,#ec4899);border-radius:50%;display:flex;align-items:center;justify-content:center;color:white;font-size:13px;font-weight:800;flex-shrink:0">★</div>
-                                ${allItems.length > 0 ? '<div style="width:2px;background:#e9d5ff;flex:1;margin:4px 0;min-height:16px"></div>' : ''}
-                            </div>
-                            <div style="flex:1;padding-bottom:${allItems.length > 0 ? 16 : 0}px">
-                                <div style="background:linear-gradient(135deg,#f5f3ff,#fdf4ff);border:2px solid #c4b5fd;border-radius:14px;padding:12px 14px">
-                                    <span style="font-size:10px;font-weight:700;color:#7c3aed;text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:3px">◀ Lavorazione corrente</span>
-                                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-                                        <p style="font-size:13px;font-weight:600;color:#1f2937;margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${task.titolo}</p>
-                                        <span style="font-size:20px;font-weight:900;color:#7c3aed;flex-shrink:0">${task.progresso || 0}%</span>
-                                    </div>
-                                    ${task.codice_lavorazione ? `<div style="font-size:11px;font-weight:700;color:#6d28d9;margin-top:5px">${task.codice_lavorazione} · seriale ${task.seriale_lavorazione}</div>` : ''}
-                                    <div style="margin-top:6px;width:100%;height:6px;background:#ddd6fe;border-radius:3px">
-                                        <div style="height:6px;border-radius:3px;background:linear-gradient(to right,#7c3aed,#a855f7);width:${task.progresso || 0}%;transition:width .3s"></div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
                         ${allItems.map((t, i) => {
                             const sc   = _statoConf[t.stato] || _statoConf.da_fare;
                             const prog = t.progresso || 0;
                             const pc   = _progColor(prog);
                             const isLast = i === allItems.length - 1;
-                            const isMother = t.id === rootId && !isRoot;
-                            const dateStr  = t.scadenza
-                                ? new Date(t.scadenza + 'T00:00:00').toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: '2-digit' })
-                                : '';
+                            const isMother = t.id === rootId;
+                            const isCurrent = t.id === task.id;
+                            const names = (t.task_assignments || []).map(a => a.users).filter(Boolean)
+                                .map(u => [u.nome, u.cognome].filter(Boolean).join(' ')).filter(Boolean);
+                            if (!names.length && t.assigned_user) names.push([t.assigned_user.nome, t.assigned_user.cognome].filter(Boolean).join(' '));
+                            if (!names.length && t.assigned_team?.nome) names.push(t.assigned_team.nome);
+                            let schedule;
+                            try { schedule = _scheduleLines(t); }
+                            catch (error) {
+                                console.warn('[LinkedTasks] Errore giornate:', error);
+                                schedule = ['Impossibile leggere le giornate programmate.'];
+                            }
                             return `
                                 <div style="display:flex;gap:14px">
                                     <div style="display:flex;flex-direction:column;align-items:center;flex-shrink:0">
@@ -482,11 +491,14 @@
                                              onmouseover="this.style.borderColor='#c4b5fd';this.style.boxShadow='0 2px 8px rgba(124,58,237,.08)'"
                                              onmouseout="this.style.borderColor='#e5e7eb';this.style.boxShadow='none'">
                                             ${isMother ? '<span style="font-size:10px;font-weight:700;color:#f59e0b;text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:2px">⭐ Lavorazione principale</span>' : ''}
+                                            ${!isMother ? `<span style="font-size:10px;font-weight:700;color:#6b7280;display:block;margin-bottom:2px">${t.visit_kind === 'return' ? 'Rientro' : t.visit_kind === 'maintenance' ? 'Manutenzione' : 'Intervento storico'}</span>` : ''}
+                                            ${isCurrent ? '<span style="font-size:10px;font-weight:700;color:#7c3aed;text-transform:uppercase;display:block;margin-bottom:2px">Lavorazione corrente</span>' : ''}
                                             <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px">
                                                 <div style="flex:1;min-width:0">
-                                                    <p style="font-size:13px;font-weight:600;color:#1f2937;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${t.titolo}</p>
-                                                    ${t.codice_lavorazione ? `<span style="font-size:11px;font-weight:700;color:#6d28d9;display:block;margin-top:2px">${t.codice_lavorazione} · seriale ${t.seriale_lavorazione}</span>` : ''}
-                                                    ${dateStr ? `<span style="font-size:11px;color:#9ca3af;display:block;margin-top:2px">${dateStr}</span>` : ''}
+                                                    <p style="font-size:13px;font-weight:600;color:#1f2937;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${_escape(t.titolo)}</p>
+                                                    ${t.codice_lavorazione ? `<span style="font-size:11px;font-weight:700;color:#6d28d9;display:block;margin-top:2px">${_escape(t.codice_lavorazione)} · seriale ${_escape(t.seriale_lavorazione)}</span>` : ''}
+                                                    ${schedule.map(line => `<span style="font-size:11px;color:#6b7280;display:block;margin-top:2px">${_escape(line)}</span>`).join('')}
+                                                    ${names.length ? `<span style="font-size:11px;color:#6b7280;display:block;margin-top:2px">${_escape(names.join(', '))}</span>` : ''}
                                                 </div>
                                                 <div style="text-align:right;flex-shrink:0">
                                                     <span style="font-size:15px;font-weight:800;color:${sc.color}">${prog}%</span>

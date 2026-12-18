@@ -144,7 +144,7 @@ function calendarDate(value) {
 
 async function loadWorkTasks(calendarOnly) {
   const taskRows = await readAll('tasks',
-    `id,titolo,descrizione,stato,priorita,progresso,data_inizio,scadenza,ora_inizio,ora_fine,giornate_json,visibile,assigned_user_id,assigned_team_id,client_id,updated_at,${calendarOnly ? '' : 'parent_task_id,'}clients:client_id(id,ragione_sociale,nome,cognome)`,
+    `id,titolo,descrizione,stato,priorita,progresso,data_inizio,scadenza,ora_inizio,ora_fine,giornate_json,visibile,assigned_user_id,assigned_team_id,client_id,updated_at,parent_task_id,visit_kind,clients:client_id(id,ragione_sociale,nome,cognome)`,
     calendarOnly ? ['scadenza', 'id'] : ['id'],
     query => calendarOnly ? query.not('scadenza', 'is', null) : query);
   const tasks = calendarOnly ? taskRows.filter(task => task.visibile !== false) : taskRows;
@@ -492,10 +492,14 @@ export async function vehiclesAction(body, profile, request) {
   return null;
 }
 
-export async function hoursAction(body, profile) {
+export async function hoursAction(body, profile, request) {
   if (!body.action?.startsWith('hours-')) return null;
   if (!['titolare', 'tecnico', 'segreteria'].includes(String(profile.ruolo).toLowerCase())) {
     invalid('Accesso agli orari riservato a titolare, tecnico e segreteria.', 403);
+  }
+  if (['hours-create', 'hours-edit', 'hours-delete', 'hours-decide'].includes(body.action) &&
+      body.attendance_consent_version !== 1) {
+    invalid('Aggiorna l’app amministratori per inviare modifiche agli orari con il consenso del dipendente.', 409);
   }
   if (body.action === 'hours-load') {
     const start = calendarDate(body.start);
@@ -512,6 +516,9 @@ export async function hoursAction(body, profile) {
     return { records: records.reverse(), daily, pending: pending.reverse(), users };
   }
   if (body.action === 'hours-export') {
+    if (!['tecnico', 'segreteria'].includes(String(profile.ruolo).toLowerCase())) {
+      invalid('Esportazione modificabile riservata a tecnico e segreteria.', 403);
+    }
     const start = calendarDate(body.start);
     const end = calendarDate(body.end);
     if (end < start) invalid('La data finale deve essere successiva o uguale alla data iniziale.');
@@ -586,18 +593,20 @@ export async function hoursAction(body, profile) {
   if (body.action === 'hours-decide') {
     const id = validId(body.id);
     if (!['approved', 'rejected'].includes(body.decision) ||
-        typeof body.reason !== 'string' || body.reason.length > 2000 ||
+        typeof body.reason !== 'string' || body.reason.length > 500 ||
         (body.expected_updated_at !== null && (typeof body.expected_updated_at !== 'string' ||
           !Number.isFinite(Date.parse(body.expected_updated_at))))) invalid('Dati della decisione non validi.');
-    let query = supabaseAdmin.from('timbrature').update({
-      stato: body.decision, approved_by: profile.id, approved_at: new Date().toISOString(),
-      rejection_reason: body.decision === 'rejected' ? body.reason.trim() || null : null
-    }).eq('id', id).eq('stato', 'pending');
-    query = body.expected_updated_at === null ? query.is('updated_at', null) :
-      query.eq('updated_at', body.expected_updated_at);
-    const record = unwrap(await query.select('*').maybeSingle());
-    if (!record) invalid('La timbratura e stata modificata. Aggiornare e riprovare.', 409);
-    return { record, message: body.decision === 'approved' ? 'Timbratura approvata.' : 'Timbratura rifiutata.' };
+    const response = await userClient(request).rpc('propose_attendance_admin_operation', {
+      p_kind: 'decision', p_attendance_id: id, p_expected_updated_at: body.expected_updated_at,
+      p_reason: body.reason.trim() || (body.decision === 'approved' ? 'Approvazione proposta' : 'Rifiuto proposto'),
+      p_values: { stato: body.decision }
+    });
+    if (response.error?.code === '40001' || response.error?.code === '23505') invalid(response.error.message, 409);
+    if (response.error?.code === '42501') invalid('Accesso agli orari non consentito.', 403);
+    if (response.error?.code === '22023') invalid(response.error.message);
+    const proposalId = unwrap(response);
+    if (typeof proposalId !== 'string' || !proposalId) throw new Error('Risposta proposta non valida.');
+    return { proposal_id: proposalId, message: 'Decisione proposta. La timbratura resta invariata fino all’accettazione.' };
   }
   if (body.action === 'hours-history') {
     const id = validId(body.id);
@@ -657,28 +666,33 @@ export async function hoursAction(body, profile) {
       ].includes(error.message)) invalid(error.message);
       throw error;
     }
-    const response = await supabaseAdmin.rpc('admin_edit_attendance', {
-      p_id: id, p_expected_updated_at: body.expected_updated_at,
-      p_actor: profile.id, p_reason: body.motivo.trim(), p_values: values
+    const response = await userClient(request).rpc('propose_attendance_edit', {
+      p_attendance_id: id, p_expected_updated_at: body.expected_updated_at,
+      p_reason: body.motivo.trim(), p_values: values
     });
     if (response.error?.code === '40001') invalid('La timbratura e stata modificata o eliminata. Aggiornare e riprovare.', 409);
-    if (response.error?.code === '23505') invalid('Esiste gia un turno aperto. Aggiornare e riprovare.', 409);
+    if (response.error?.code === '23505') invalid('Esiste gia una proposta attiva per questa timbratura.', 409);
     if (response.error?.code === '42501') invalid('Accesso agli orari non consentito.', 403);
     if (['22023', '22007', '22008', '23514'].includes(response.error?.code)) invalid(response.error.message);
-    const record = unwrap(response);
-    if (!record || record.id?.toLowerCase() !== id.toLowerCase()) throw new Error('Risposta modifica non valida.');
-    return { record, message: 'Timbratura modificata.' };
+    const proposalId = unwrap(response);
+    if (typeof proposalId !== 'string' || !proposalId) throw new Error('Risposta proposta non valida.');
+    return { proposal_id: proposalId, message: 'Proposta inviata. Gli orari restano invariati fino all’accettazione.' };
   }
   if (body.action === 'hours-delete') {
     const id = validId(body.id);
     if (body.expected_updated_at !== null && (typeof body.expected_updated_at !== 'string' ||
         !Number.isFinite(Date.parse(body.expected_updated_at)))) invalid('Dati della timbratura non validi.');
-    let query = supabaseAdmin.from('timbrature').delete().eq('id', id);
-    query = body.expected_updated_at === null ? query.is('updated_at', null) :
-      query.eq('updated_at', body.expected_updated_at);
-    const deleted = unwrap(await query.select('id').maybeSingle());
-    if (!deleted) invalid('La timbratura e stata modificata o eliminata. Aggiornare e riprovare.', 409);
-    return { id: deleted.id, message: 'Timbratura eliminata.' };
+    if (typeof body.reason !== 'string' || !body.reason.trim() || body.reason.length > 500) invalid('Inserire il motivo.');
+    const response = await userClient(request).rpc('propose_attendance_admin_operation', {
+      p_kind: 'delete', p_attendance_id: id, p_expected_updated_at: body.expected_updated_at,
+      p_reason: body.reason.trim(), p_values: {}
+    });
+    if (response.error?.code === '40001' || response.error?.code === '23505') invalid(response.error.message, 409);
+    if (response.error?.code === '42501') invalid('Accesso agli orari non consentito.', 403);
+    if (response.error?.code === '22023') invalid(response.error.message);
+    const proposalId = unwrap(response);
+    if (typeof proposalId !== 'string' || !proposalId) throw new Error('Risposta proposta non valida.');
+    return { proposal_id: proposalId, message: 'Eliminazione proposta. La timbratura resta valida fino all’accettazione.' };
   }
   if (body.action === 'hours-create') {
     const id = validId(body.id);
@@ -703,15 +717,16 @@ export async function hoursAction(body, profile) {
       ].includes(error.message)) invalid(error.message);
       throw error;
     }
-    const response = await supabaseAdmin.from('timbrature').insert({
-      id, user_id: userId, ...interval, tipo: body.tipo, calcolo_versione: 2, pausa_minuti: 0,
-      note: `[INSERIMENTO MANUALE ADMIN] ${body.motivo.trim()}${body.note.trim() ? ` | ${body.note.trim()}` : ''}`,
-      stato: 'approved', approved_by: profile.id, approved_at: new Date().toISOString()
-    }).select('*').maybeSingle();
-    if (response.error?.code === '23505') invalid('Timbratura gia presente o turno aperto. Aggiornare prima di riprovare.', 409);
-    const record = unwrap(response);
-    if (!record || record.id.toLowerCase() !== id.toLowerCase()) throw new Error('Risposta inattesa durante il salvataggio della timbratura.');
-    return { record, message: 'Timbratura inserita.' };
+    const response = await userClient(request).rpc('propose_attendance_admin_operation', {
+      p_kind: 'create', p_attendance_id: id, p_expected_updated_at: null, p_reason: body.motivo.trim(),
+      p_values: { user_id: userId, ...interval, tipo: body.tipo, note: body.note.trim() || null }
+    });
+    if (response.error?.code === '40001' || response.error?.code === '23505') invalid(response.error.message, 409);
+    if (response.error?.code === '42501') invalid('Accesso agli orari non consentito.', 403);
+    if (['22023', '22007', '22008', '23514'].includes(response.error?.code)) invalid(response.error.message);
+    const proposalId = unwrap(response);
+    if (typeof proposalId !== 'string' || !proposalId) throw new Error('Risposta proposta non valida.');
+    return { proposal_id: proposalId, message: 'Inserimento proposto. Il turno sarà creato solo dopo l’accettazione.' };
   }
   return null;
 }
@@ -942,7 +957,7 @@ export default async function handler(request, response) {
     if (calendar) return response.status(200).json(calendar);
     const vehicles = await vehiclesAction(request.body || {}, profile, request);
     if (vehicles) return response.status(200).json(vehicles);
-    const hours = await hoursAction(request.body || {}, profile);
+    const hours = await hoursAction(request.body || {}, profile, request);
     if (hours) return response.status(200).json(hours);
     const reports = await reportsAction(request.body || {});
     if (reports) return response.status(200).json(reports);

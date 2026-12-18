@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="it">
 <head>
+    <link rel="stylesheet" href="/panel-layout.css">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>📦 Gestione Kit Componenti - AST Panel</title>
@@ -37,6 +38,7 @@
     </style>
 </head>
 <body class="bg-gray-50">
+    <nav class="panel-topbar" aria-label="Navigazione principale"><a href="/admin-functional.html"><span aria-hidden="true">←</span> Torna alla Dashboard</a></nav>
     <!-- Header -->
     <div class="bg-gradient-to-r from-purple-600 to-indigo-600 text-white p-4 shadow-lg">
         <div class="container mx-auto flex items-center justify-between">
@@ -85,7 +87,7 @@
             <div class="bg-white p-4 rounded-lg shadow-md border-l-4 border-blue-500">
                 <div class="flex items-center justify-between">
                     <div>
-                        <p class="text-gray-600 text-sm">Pronti</p>
+                        <p class="text-gray-600 text-sm">In consegna</p>
                         <p class="text-2xl font-bold text-gray-800" id="statPronti">0</p>
                     </div>
                     <i class="fas fa-check-circle text-blue-500 text-3xl opacity-50"></i>
@@ -118,9 +120,9 @@
                 <select id="filterStato" class="border rounded-lg px-4 py-2 focus:ring-2 focus:ring-purple-500">
                     <option value="">Tutti gli stati</option>
                     <option value="preparazione">In Preparazione</option>
-                    <option value="pronto">Pronto</option>
+                    <option value="pronto">In consegna</option>
                     <option value="consegnato">Consegnato</option>
-                    <option value="annullato">Annullato</option>
+                    <option value="eliminato">Eliminati</option>
                 </select>
                 <select id="filterDestinatario" class="border rounded-lg px-4 py-2 focus:ring-2 focus:ring-purple-500">
                     <option value="">Tutti i destinatari</option>
@@ -378,12 +380,15 @@
                         <i class="fas fa-tools mr-2"></i>Crea Lavorazione
                     </button>
                     <button onclick="cambiaStatoKit('pronto')" id="btnPronto" class="flex-1 bg-green-600 text-white px-4 py-3 rounded-lg font-semibold hover:bg-green-700 transition">
-                        <i class="fas fa-check mr-2"></i>Segna come Pronto
+                        <i class="fas fa-check mr-2"></i>Metti In consegna
                     </button>
-                    <button onclick="riapriKit()" id="btnRiapriKit" class="hidden flex-1 bg-amber-500 text-white px-4 py-3 rounded-lg font-semibold hover:bg-amber-600 transition">
-                        <i class="fas fa-undo mr-2"></i>Riapri Kit
+                    <button onclick="cambiaStatoKit('preparazione')" id="btnRiapriKit" class="hidden flex-1 bg-amber-500 text-white px-4 py-3 rounded-lg font-semibold hover:bg-amber-600 transition">
+                        <i class="fas fa-undo mr-2"></i>Torna in preparazione
                     </button>
-                    <button onclick="confermaEliminaKit()" class="bg-red-600 text-white px-4 py-3 rounded-lg font-semibold hover:bg-red-700 transition">
+                    <button onclick="ripristinaKit()" id="btnRipristinaKit" class="hidden flex-1 bg-amber-500 text-white px-4 py-3 rounded-lg font-semibold">
+                        <i class="fas fa-undo mr-2"></i>Ripristina kit
+                    </button>
+                    <button onclick="confermaEliminaKit()" id="btnEliminaKit" class="bg-red-600 text-white px-4 py-3 rounded-lg font-semibold hover:bg-red-700 transition">
                         <i class="fas fa-trash mr-2"></i>Elimina
                     </button>
                 </div>
@@ -474,7 +479,7 @@
             <div class="p-6">
                 <div class="bg-red-50 border-l-4 border-red-500 p-4 mb-4">
                     <p class="text-red-800 font-semibold">⚠️ Attenzione</p>
-                    <p class="text-red-700 text-sm mt-1">Stai per eliminare questo kit. I componenti verranno ripristinati in magazzino.</p>
+                    <p id="confermaKitEffetto" class="text-red-700 text-sm mt-1"></p>
                 </div>
                 <p class="text-gray-700 mb-2">Kit: <span id="confermaKitNome" class="font-bold"></span></p>
                 <p class="text-gray-700">Codice: <span id="confermaKitCodice" class="font-bold"></span></p>
@@ -490,53 +495,11 @@
         </div>
     </div>
 
-    <!-- Modal Conferma Riapri Kit -->
-    <div id="confermaRiapriKitModal" class="hidden fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center z-[90] p-4">
-        <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full animate-bounce-in overflow-hidden">
-            <div class="bg-gradient-to-r from-amber-500 to-orange-500 text-white px-6 py-5">
-                <div class="flex items-center gap-3">
-                    <div class="bg-white bg-opacity-20 rounded-full w-11 h-11 flex items-center justify-center flex-shrink-0">
-                        <i class="fas fa-undo text-white text-lg"></i>
-                    </div>
-                    <div>
-                        <h3 class="font-bold text-xl leading-tight">Riapri Kit</h3>
-                        <p class="text-amber-100 text-sm mt-0.5">Annulla la consegna e ripristina il kit</p>
-                    </div>
-                </div>
-            </div>
-            <div class="px-6 py-5">
-                <div class="bg-amber-50 border border-amber-200 rounded-xl p-4 mb-4">
-                    <p class="font-bold text-gray-900 text-base" id="riapriKitNome"></p>
-                    <p class="text-amber-700 text-sm mt-1">
-                        <i class="fas fa-info-circle mr-1"></i>
-                        Il kit tornerà allo stato <strong>Pronto</strong> e tutti i dati di consegna verranno cancellati.
-                    </p>
-                </div>
-                <div class="bg-gray-50 rounded-xl p-3 text-sm text-gray-600 space-y-1">
-                    <div class="flex items-center gap-2"><i class="fas fa-check-circle text-green-500 w-4"></i> Stato → Pronto</div>
-                    <div class="flex items-center gap-2"><i class="fas fa-times-circle text-red-400 w-4"></i> Data consegna cancellata</div>
-                    <div class="flex items-center gap-2"><i class="fas fa-times-circle text-red-400 w-4"></i> Chi ha consegnato cancellato</div>
-                    <div class="flex items-center gap-2"><i class="fas fa-times-circle text-red-400 w-4"></i> Posizione GPS cancellata</div>
-                    <div class="flex items-center gap-2"><i class="fas fa-box text-purple-500 w-4"></i> Componenti invariati</div>
-                </div>
-            </div>
-            <div class="px-6 pb-6 flex gap-3">
-                <button onclick="closeConfermaRiapriKit()"
-                    class="flex-1 py-3 border-2 border-gray-200 rounded-xl text-gray-600 font-semibold hover:bg-gray-50 transition">
-                    Annulla
-                </button>
-                <button onclick="eseguiRiapriKit()"
-                    class="flex-1 py-3 bg-amber-500 text-white rounded-xl font-bold hover:bg-amber-600 transition flex items-center justify-center gap-2">
-                    <i class="fas fa-undo"></i> Riapri Kit
-                </button>
-            </div>
-        </div>
-    </div>
-
     <script>
         let currentUser = null;
         let currentUserId = null; // ID dalla tabella users
         let currentKitId = null;
+        let currentKitState = null;
         let prodottoSelezionatoKit = null;
 
         // ========================================
@@ -581,13 +544,12 @@
             const statoFilter = document.getElementById('filterStato').value;
             const destinatarioFilter = document.getElementById('filterDestinatario').value;
 
-            let query = supabase
-                .from('v_kits_completi')
-                .select('*')
-                .neq('stato', 'eliminato'); // Escludi kit eliminati
+            let query = supabase.from('v_kits_completi').select('*');
 
             if (statoFilter) {
                 query = query.eq('stato', statoFilter);
+            } else {
+                query = query.not('stato', 'in', '(eliminato,annullato)');
             }
 
             if (destinatarioFilter) {
@@ -668,7 +630,7 @@
                                 <button onclick="viewDettaglioKit('${k.id}')" class="bg-purple-600 text-white px-4 py-2 rounded-lg hover:bg-purple-700 transition text-sm">
                                     <i class="fas fa-eye mr-1"></i>Dettagli
                                 </button>
-                                ${k.stato !== 'consegnato' ? `
+                                ${!['consegnato', 'eliminato'].includes(k.stato) ? `
                                     <button onclick="editKit('${k.id}')" class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition text-sm">
                                         <i class="fas fa-edit mr-1"></i>Modifica
                                     </button>
@@ -692,9 +654,10 @@
         function getStatoBadge(stato) {
             const badges = {
                 'preparazione': '<span class="bg-yellow-100 text-yellow-700 px-3 py-1 rounded-full text-xs font-semibold">In Preparazione</span>',
-                'pronto': '<span class="bg-blue-100 text-blue-700 px-3 py-1 rounded-full text-xs font-semibold">Pronto</span>',
+                'pronto': '<span class="bg-blue-100 text-blue-700 px-3 py-1 rounded-full text-xs font-semibold">In consegna</span>',
                 'consegnato': '<span class="bg-green-100 text-green-700 px-3 py-1 rounded-full text-xs font-semibold">Consegnato</span>',
-                'annullato': '<span class="bg-red-100 text-red-700 px-3 py-1 rounded-full text-xs font-semibold">Annullato</span>'
+                'annullato': '<span class="bg-red-100 text-red-700 px-3 py-1 rounded-full text-xs font-semibold">Annullato</span>',
+                'eliminato': '<span class="bg-red-100 text-red-700 px-3 py-1 rounded-full text-xs font-semibold">Eliminato</span>'
             };
             return badges[stato] || '';
         }
@@ -1121,6 +1084,7 @@
                 alert('Errore nel caricare il kit');
                 return;
             }
+            currentKitState = kit.stato;
 
             document.getElementById('dettaglioKitId').value = kit.id;
             document.getElementById('dettaglioNomeKit').textContent = kit.nome_kit;
@@ -1129,12 +1093,13 @@
             document.getElementById('dettaglioDestinatario').textContent = kit.destinatario_nome || 'Non assegnato';
             document.getElementById('dettaglioCreatoDa').textContent = kit.creato_da_nome || '-';
 
-            // Nascondi aggiungi componenti se consegnato
-            const canEdit = kit.stato !== 'consegnato';
+            const canEdit = kit.stato === 'preparazione';
             document.getElementById('aggiungiComponenteSection').classList.toggle('hidden', !canEdit);
-            document.getElementById('btnPronto').classList.toggle('hidden', !canEdit || kit.stato === 'pronto');
-            // Riapri Kit: visibile solo se consegnato
-            document.getElementById('btnRiapriKit').classList.toggle('hidden', kit.stato !== 'consegnato');
+            document.getElementById('btnPronto').classList.toggle('hidden', !canEdit);
+            document.getElementById('btnPickingKit').classList.toggle('hidden', !canEdit);
+            document.getElementById('btnRiapriKit').classList.toggle('hidden', kit.stato !== 'pronto');
+            document.getElementById('btnEliminaKit').classList.toggle('hidden', ['consegnato', 'eliminato'].includes(kit.stato));
+            document.getElementById('btnRipristinaKit').classList.toggle('hidden', kit.stato !== 'eliminato');
 
             await loadComponentiKit(id);
             
@@ -1198,51 +1163,8 @@
             document.getElementById('dettaglioKitModal').classList.add('hidden');
             document.getElementById('dettaglioKitModal').classList.remove('flex');
             currentKitId = null;
+            currentKitState = null;
             prodottoSelezionatoKit = null;
-        }
-
-        // ========================================
-        // ========================================
-        // RIAPRI KIT (annulla consegna)
-        // ========================================
-        function riapriKit() {
-            if (!currentKitId) return;
-            const nomeKit = document.getElementById('dettaglioNomeKit')?.textContent || currentKitId;
-            document.getElementById('riapriKitNome').textContent = nomeKit;
-            document.getElementById('confermaRiapriKitModal').classList.remove('hidden');
-        }
-
-        function closeConfermaRiapriKit() {
-            document.getElementById('confermaRiapriKitModal').classList.add('hidden');
-        }
-
-        async function eseguiRiapriKit() {
-            if (!currentKitId) return;
-            closeConfermaRiapriKit();
-
-            const btn = document.querySelector('#confermaRiapriKitModal button[onclick="eseguiRiapriKit()"]');
-
-            const { error } = await supabase
-                .from('kits')
-                .update({
-                    stato: 'pronto',
-                    consegnato_a: null,
-                    consegnato_da_user: null,
-                    consegnato_da_nome: null,
-                    consegna_latitudine: null,
-                    consegna_longitudine: null
-                })
-                .eq('id', currentKitId);
-
-            if (error) {
-                showErrorModal('Errore nel riaprire il kit', error.message);
-                return;
-            }
-
-            const nomeKit = document.getElementById('dettaglioNomeKit')?.textContent || '';
-            showSuccessModal(`Kit "${nomeKit}" riaperto con successo`);
-            await viewKit(currentKitId);
-            await loadKits();
         }
 
         // ========================================
@@ -1355,8 +1277,7 @@
         // ========================================
         function creaLavorazioneDaKit() {
             if (!currentKitId) return;
-            // Naviga su gestione-lavorazioni con kit precaricato
-            window.location.href = `/gestione-lavorazioni.html?kit_id=${currentKitId}&wizard=1`;
+            window.location.href = `/calendario-admin.html?kit_id=${encodeURIComponent(currentKitId)}`;
         }
 
         // ========================================
@@ -1377,6 +1298,9 @@
 
                 document.getElementById('confermaKitNome').textContent = kit.nome_kit || 'N/A';
                 document.getElementById('confermaKitCodice').textContent = kit.codice_kit || 'N/A';
+                document.getElementById('confermaKitEffetto').textContent = currentKitState === 'pronto'
+                    ? 'I prodotti saranno reintegrati in magazzino. Il kit rimarrà ripristinabile.'
+                    : 'Gli impegni saranno liberati senza modificare la giacenza fisica. Il kit rimarrà ripristinabile.';
 
                 // Mostra modal conferma
                 document.getElementById('confermaEliminaKitModal').classList.remove('hidden');
@@ -1397,39 +1321,26 @@
             if (!currentKitId) return;
 
             try {
-                // 1. Annulla tutti gli impegni magazzino associati al kit
-                const { error: impegniError } = await supabase
-                    .from('impegni_magazzino')
-                    .update({
-                        stato: 'annullato',
-                        note: 'Kit eliminato'
-                    })
-                    .eq('kit_id', currentKitId)
-                    .eq('stato', 'attivo'); // Solo quelli attivi
-
-                if (impegniError) {
-                    console.error('Errore annullamento impegni:', impegniError);
-                    throw new Error('Errore durante l\'annullamento degli impegni');
-                }
-
-                // 2. Soft delete del kit
-                const { error } = await supabase
+                const { data, error } = await supabase
                     .from('kits')
                     .update({
                         stato: 'eliminato',
                         deleted_at: new Date().toISOString(),
                         deleted_by: currentUserId
                     })
-                    .eq('id', currentKitId);
+                    .eq('id', currentKitId)
+                    .eq('stato', currentKitState)
+                    .select('id');
 
                 if (error) throw error;
+                if (!data?.length) throw new Error('Il kit è stato modificato. Aggiorna e riprova.');
 
                 // Chiudi i modal
                 closeConfermaEliminaKit();
                 closeDettaglioKit();
 
                 // Mostra messaggio successo
-                showSuccessMessage('✅ Kit eliminato! Impegni annullati e componenti ripristinati in magazzino.');
+                showSuccessMessage('✅ Kit eliminato.');
 
                 // Ricarica lista
                 await loadKits();
@@ -1511,7 +1422,7 @@
                 return;
             }
 
-            const canEdit = componenti[0]?.kit_stato !== 'consegnato';
+            const canEdit = currentKitState === 'preparazione';
 
             container.innerHTML = componenti.map(c => {
                 const seriali = serialiMap[c.ids?.[0]] || serialiMap[c.id] || [];
@@ -1759,7 +1670,7 @@
                 closeConfirmModal();
                 await loadComponentiKit(currentKitId);
 
-                console.log('✅ Componente rimosso, impegno annullato e materiale reintegrato');
+                console.log('✅ Componente rimosso e impegno liberato');
 
             } catch (error) {
                 console.error('Errore rimozione componente:', error);
@@ -1772,19 +1683,50 @@
         // AZIONI KIT
         // ========================================
         async function cambiaStatoKit(nuovoStato) {
-            const { error } = await supabase
+            if (!currentKitId) return;
+            const message = nuovoStato === 'pronto'
+                ? 'I prodotti saranno scaricati dal magazzino e gli impegni chiusi. Continuare?'
+                : 'I prodotti saranno reintegrati e nuovamente impegnati per il kit. Continuare?';
+            if (!confirm(message)) return;
+            const { data, error } = await supabase
                 .from('kits')
                 .update({ stato: nuovoStato })
-                .eq('id', currentKitId);
+                .eq('id', currentKitId)
+                .eq('stato', currentKitState)
+                .select('id');
 
             if (error) {
                 console.error('Error updating stato:', error);
-                alert('Errore nell\'aggiornare lo stato');
+                showErrorModal('Errore nell\'aggiornare lo stato', error.message);
+                return;
+            }
+            if (!data?.length) {
+                showErrorModal('Kit modificato', 'Aggiorna e riprova.');
                 return;
             }
 
             closeDettaglioKit();
             loadKits();
+        }
+
+        async function ripristinaKit() {
+            if (!currentKitId || currentKitState !== 'eliminato') return;
+            if (!confirm('Ripristinare il kit allo stato precedente? Se i prodotti non sono disponibili il ripristino verrà bloccato.')) return;
+            const { data: kit, error: readError } = await supabase.from('kits')
+                .select('stato_pre_eliminazione,updated_at').eq('id', currentKitId).single();
+            if (readError) { showErrorModal('Errore nel ripristino', readError.message); return; }
+            if (!['preparazione', 'pronto'].includes(kit.stato_pre_eliminazione)) {
+                showErrorModal('Ripristino non disponibile', 'Stato precedente non disponibile: riconciliare il kit prima del ripristino.');
+                return;
+            }
+            const { data, error } = await supabase.from('kits')
+                .update({ stato: kit.stato_pre_eliminazione, deleted_at: null, deleted_by: null })
+                .eq('id', currentKitId).eq('stato', 'eliminato').eq('updated_at', kit.updated_at).select('id');
+            if (error) { showErrorModal('Errore nel ripristino', error.message); return; }
+            if (!data?.length) { showErrorModal('Kit modificato', 'Aggiorna e riprova.'); return; }
+            closeDettaglioKit();
+            await loadKits();
+            showSuccessMessage('✅ Kit ripristinato.');
         }
 
         // ── Da Ordine Interno ─────────────────────────────────────────────────────
@@ -3141,10 +3083,20 @@
         // ========================================
         let _pickingChecks = {};   // prodotto_id → { required, scanned, nome, barcode, codice }
         let _pickingKitId  = null;
+        let _pickingKitUpdatedAt = null;
 
         async function apriPickingKit() {
             _pickingKitId = currentKitId;
             if (!_pickingKitId) return;
+
+            const { data: kit, error: kitError } = await supabase.from('kits')
+                .select('stato,updated_at').eq('id', _pickingKitId).single();
+            if (kitError || !kit || kit.stato !== 'preparazione' || !kit.updated_at) {
+                showErrorModal('Impossibile avviare il picking', kitError?.message || 'Il kit non è più in preparazione. Aggiorna e riprova.');
+                _pickingKitId = null;
+                return;
+            }
+            _pickingKitUpdatedAt = kit.updated_at;
 
             // Carica componenti del kit
             const { data, error } = await supabase
@@ -3326,17 +3278,22 @@
         }
 
         async function segnaProntoDopoVerifica() {
-            if (!_pickingKitId) return;
-            await supabase.from('kits').update({ stato: 'pronto' }).eq('id', _pickingKitId);
+            if (!_pickingKitId || !_pickingKitUpdatedAt) return;
+            const { data, error } = await supabase.from('kits').update({ stato: 'pronto' })
+                .eq('id', _pickingKitId).eq('stato', 'preparazione')
+                .eq('updated_at', _pickingKitUpdatedAt).select('id');
+            if (error) { showErrorModal('Errore nel mettere il kit In consegna', error.message); return; }
+            if (!data?.length) { showErrorModal('Kit modificato', 'Aggiorna e riprova.'); return; }
             closePickingKit();
             closeDettaglioKit();
             await loadKits();
-            showSuccessMessage('✅ Kit segnato come Pronto!');
+            showSuccessMessage('✅ Kit In consegna: prodotti scaricati dal magazzino.');
         }
 
         function closePickingKit() {
             document.getElementById('pickingKitModal').classList.add('hidden');
             _pickingKitId = null;
+            _pickingKitUpdatedAt = null;
             _pickingChecks = {};
         }
 
@@ -3726,7 +3683,7 @@
                 <p class="text-emerald-400 text-lg mb-8">Tutti i componenti sono stati verificati</p>
                 <div class="flex gap-4 justify-center">
                     <button onclick="segnaProntoDopoVerifica()" class="px-8 py-4 bg-gradient-to-r from-emerald-500 to-teal-500 text-white rounded-2xl font-bold text-lg hover:opacity-90 transition shadow-xl">
-                        <i class="fas fa-check-circle mr-2"></i>Segna come Pronto
+                        <i class="fas fa-check-circle mr-2"></i>Metti In consegna
                     </button>
                     <button onclick="document.getElementById('pickingCompleteOverlay').classList.add('hidden')" class="px-8 py-4 bg-white/10 text-white rounded-2xl font-bold text-lg hover:bg-white/20 transition">
                         Continua a verificare

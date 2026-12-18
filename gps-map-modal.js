@@ -96,6 +96,7 @@ class GPSMapModal {
         // Dati uscita (se presente)
         const gpsUscita = timbratura.posizione_gps_uscita || null;
         const hasUscita = gpsUscita && gpsUscita.latitude && gpsUscita.longitude;
+        const hm = window.AttendanceUtils.hm;
         const hasOraUscita = timbratura.ora_uscita !== null && timbratura.ora_uscita !== undefined;
         
         const dataFormatted = new Date(timbratura.data).toLocaleDateString('it-IT', {
@@ -115,7 +116,7 @@ class GPSMapModal {
                         <div class="flex items-center justify-between">
                             <div>
                                 <h3 class="text-2xl font-bold mb-1">📍 Posizioni Timbratura</h3>
-                                <p class="text-blue-100">${dataFormatted} - ${timbratura.ora_ingresso || ''}${timbratura.ora_uscita ? ' → ' + timbratura.ora_uscita : ''}</p>
+                                <p class="text-blue-100">${dataFormatted} - ${hm(timbratura.ora_ingresso)}${timbratura.ora_uscita ? ' → ' + hm(timbratura.ora_uscita) : ''}</p>
                             </div>
                             <button onclick="window.gpsMapModal.closeModal()" 
                                     class="text-white hover:bg-white hover:bg-opacity-20 rounded-lg p-2 transition-colors">
@@ -129,18 +130,18 @@ class GPSMapModal {
                         <button id="btnShowIngresso" onclick="window.gpsMapModal.switchToPosition('ingresso', ${latIngresso}, ${lngIngresso})" 
                                 class="flex-1 bg-green-600 hover:bg-green-700 text-white font-bold py-3 px-4 rounded-lg transition-all flex items-center justify-center gap-2 shadow-md">
                             <span class="w-3 h-3 rounded-full bg-white"></span>
-                            🟢 Ingresso ${timbratura.ora_ingresso || ''}
+                            🟢 Ingresso ${hm(timbratura.ora_ingresso)}
                         </button>
                         ${hasUscita ? `
                             <button id="btnShowUscita" onclick="window.gpsMapModal.switchToPosition('uscita', ${gpsUscita.latitude}, ${gpsUscita.longitude})" 
                                     class="flex-1 bg-gray-300 hover:bg-gray-400 text-gray-700 font-bold py-3 px-4 rounded-lg transition-all flex items-center justify-center gap-2">
                                 <span class="w-3 h-3 rounded-full bg-gray-600"></span>
-                                🔴 Uscita ${timbratura.ora_uscita || ''}
+                                🔴 Uscita ${hm(timbratura.ora_uscita)}
                             </button>
                         ` : hasOraUscita ? `
                             <button disabled class="flex-1 bg-orange-100 text-orange-700 font-bold py-3 px-4 rounded-lg cursor-not-allowed flex items-center justify-center gap-2 border-2 border-orange-300">
                                 <span class="w-3 h-3 rounded-full bg-orange-500"></span>
-                                🔴 Uscita ${timbratura.ora_uscita} (GPS non disponibile)
+                                🔴 Uscita ${hm(timbratura.ora_uscita)} (GPS non disponibile)
                             </button>
                         ` : `
                             <button disabled class="flex-1 bg-gray-200 text-gray-400 font-bold py-3 px-4 rounded-lg cursor-not-allowed flex items-center justify-center gap-2">

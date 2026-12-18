@@ -8,8 +8,10 @@
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="supabase-client.js"></script>
+    <script src="attendance-utils.js"></script>
     <script src="/push-manager.js"></script>
     <script src="Admin/auth-helper.js"></script>
+    <script src="/verification-access.js"></script>
     <script src="data-migration.js"></script>
     <script src="modal-system.js"></script>
     <script src="client-modal.js"></script>
@@ -155,6 +157,10 @@
                 <span class="text-2xl mr-3">📦</span>
                 <span class="font-semibold">Conferma Consegna</span>
             </a>
+            <a href="scheda-verifica-rapida.html" data-verifiche-link hidden style="display:none" class="flex items-center px-4 py-3.5 text-white hover:bg-white/20 rounded-xl transition-all hover:shadow-lg hover:scale-105 backdrop-blur-sm">
+                <span class="text-2xl mr-3"><i class="fas fa-clipboard-check"></i></span>
+                <span class="font-semibold">Verifiche</span>
+            </a>
             <a href="#requests" onclick="showSection('requests'); return false;" class="flex items-center justify-between px-4 py-3.5 text-white hover:bg-white/20 rounded-xl transition-all hover:shadow-lg hover:scale-105 backdrop-blur-sm" id="nav-requests">
                 <div class="flex items-center">
                     <span class="text-2xl mr-3">📝</span>
@@ -184,6 +190,7 @@
 
     <!-- Main Content -->
     <div class="ml-64 p-8">
+        <div data-zg-notifications-host="desktop" class="hidden md:flex justify-end mb-4"></div>
         <!-- Dashboard Section -->
         <div id="dashboard-section" class="section">
             <!-- User Header -->
@@ -259,6 +266,18 @@
                 </div>
             </div>
 
+            <div id="assignedVehicleHomeCard" class="hidden bg-white rounded-xl shadow-md border border-blue-100 p-5 mb-8">
+                <button id="assignedVehicleHomeButton" type="button" onclick="openAssignedVehicleDetails()" class="w-full flex items-center gap-4 text-left">
+                    <span class="w-12 h-12 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center text-2xl">🚗</span>
+                    <span class="flex-1 min-w-0">
+                        <span class="block text-xs font-bold tracking-wide text-blue-700">MEZZO IN CARICO</span>
+                        <span id="assignedVehicleHomeName" class="block text-lg font-bold text-gray-900 truncate"></span>
+                        <span id="assignedVehicleHomeSummary" class="block text-sm text-gray-600 truncate"></span>
+                    </span>
+                    <span class="text-blue-600 text-xl" aria-hidden="true">›</span>
+                </button>
+            </div>
+
             <!-- Quick Actions -->
             <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
                 <div class="bg-gradient-to-r from-blue-500 to-blue-600 rounded-lg p-6 text-white hover-scale cursor-pointer" onclick="showSection('my-tasks')">
@@ -299,6 +318,19 @@
                     <!-- Today's tasks will be loaded here -->
                 </div>
             </div>
+        </div>
+
+        <div id="assignedVehicleDetailsModal" class="hidden fixed inset-0 z-[10000] flex items-center justify-center p-4 bg-black/60" onclick="if(event.target===this)closeAssignedVehicleDetails()">
+            <section role="dialog" aria-modal="true" aria-labelledby="assignedVehicleDetailsTitle" class="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[85vh] overflow-hidden">
+                <header class="px-5 py-4 bg-blue-700 text-white flex items-center justify-between">
+                    <div>
+                        <h2 id="assignedVehicleDetailsTitle" class="text-lg font-bold">Mezzo in carico</h2>
+                        <p class="text-sm text-blue-100">Dettaglio della presa in carico</p>
+                    </div>
+                    <button type="button" onclick="closeAssignedVehicleDetails()" aria-label="Chiudi" class="text-2xl px-2">&times;</button>
+                </header>
+                <div id="assignedVehicleDetailsBody" class="p-5 overflow-y-auto max-h-[65vh] space-y-4"></div>
+            </section>
         </div>
 
         <!-- My Tasks Section -->
@@ -937,6 +969,7 @@
         };
 
         let currentEditingTask = null;
+        let assignedVehicleRecords = [];
 
         // Get tasks data from admin panel (shared data)
         let userTasks = []; // Will be loaded from Supabase
@@ -981,6 +1014,7 @@
                     window.location.href = '/pannello-speciale.html';
                     return;
                 }
+                await loadAssignedVehicleHomeCard(currentUser.id);
                 
                 console.log('✅ Utente autenticato:', currentUser.nome, currentUser.cognome);
                 
@@ -1122,6 +1156,88 @@
             loadTodayTasks();
             updateUserStats();
         }
+
+        async function loadAssignedVehicleHomeCard(userId) {
+            const card = document.getElementById('assignedVehicleHomeCard');
+            try {
+                const { data, error } = await window.supabaseClient
+                    .from('vehicle_assignments')
+                    .select('id,data_inizio,ora_inizio,destinazione,km_partenza,note,vehicle:vehicles(id,nome,targa,tipo,marca,modello,proprieta)')
+                    .eq('user_id', userId)
+                    .eq('stato', 'attiva')
+                    .order('data_inizio', { ascending: false });
+                if (error) throw error;
+                assignedVehicleRecords = data || [];
+                if (!assignedVehicleRecords.length) {
+                    card.classList.add('hidden');
+                    return;
+                }
+                document.getElementById('assignedVehicleHomeButton').disabled = false;
+                const vehicle = assignedVehicleRecords[0].vehicle || {};
+                document.getElementById('assignedVehicleHomeName').textContent = vehicle.nome || 'Mezzo assegnato';
+                document.getElementById('assignedVehicleHomeSummary').textContent =
+                    `${vehicle.targa || 'Targa non disponibile'} · ${vehicle.proprieta === 'noleggio' ? 'A noleggio' : 'Aziendale'}` +
+                    (assignedVehicleRecords.length > 1 ? ` · ${assignedVehicleRecords.length} mezzi in carico` : '');
+                card.classList.remove('hidden');
+            } catch (error) {
+                console.error('Errore caricamento mezzo in carico:', error);
+                assignedVehicleRecords = [];
+                document.getElementById('assignedVehicleHomeButton').disabled = true;
+                document.getElementById('assignedVehicleHomeName').textContent = 'Stato del mezzo non disponibile';
+                document.getElementById('assignedVehicleHomeSummary').textContent = 'Impossibile verificare le assegnazioni. Riprova più tardi.';
+                card.classList.remove('hidden');
+            }
+        }
+
+        function openAssignedVehicleDetails() {
+            if (!assignedVehicleRecords.length) return;
+            const body = document.getElementById('assignedVehicleDetailsBody');
+            body.replaceChildren();
+            const addRow = (container, label, value) => {
+                if (value === null || value === undefined || String(value).trim() === '') return;
+                const row = document.createElement('div');
+                row.className = 'flex flex-col sm:flex-row sm:justify-between gap-1 border-b border-gray-100 pb-2';
+                const name = document.createElement('span');
+                name.className = 'text-sm text-gray-500';
+                name.textContent = label;
+                const content = document.createElement('span');
+                content.className = 'text-sm font-semibold text-gray-900 sm:text-right';
+                content.textContent = value;
+                row.append(name, content);
+                container.appendChild(row);
+            };
+            assignedVehicleRecords.forEach((assignment, index) => {
+                const vehicle = assignment.vehicle || {};
+                const section = document.createElement('section');
+                section.className = 'rounded-xl border border-gray-200 p-4';
+                const title = document.createElement('h3');
+                title.className = 'font-bold text-gray-900 mb-3';
+                title.textContent = assignedVehicleRecords.length > 1 ? `Mezzo ${index + 1}` : 'Hai in carico questo mezzo';
+                section.appendChild(title);
+                addRow(section, 'Mezzo', vehicle.nome || 'Non disponibile');
+                addRow(section, 'Targa', vehicle.targa || 'Non disponibile');
+                addRow(section, 'Categoria', vehicle.proprieta === 'noleggio' ? 'A noleggio' : 'Aziendale');
+                addRow(section, 'Tipo', vehicle.tipo);
+                addRow(section, 'Marca e modello', [vehicle.marca, vehicle.modello].filter(Boolean).join(' '));
+                const startDate = assignment.data_inizio
+                    ? new Date(`${assignment.data_inizio}T12:00:00`).toLocaleDateString('it-IT')
+                    : 'Non disponibile';
+                addRow(section, 'Data presa in carico', startDate);
+                addRow(section, 'Ora presa in carico', assignment.ora_inizio ? String(assignment.ora_inizio).slice(0, 5) : 'Non disponibile');
+                addRow(section, 'Destinazione', assignment.destinazione);
+                addRow(section, 'Km alla presa', assignment.km_partenza);
+                addRow(section, 'Note', assignment.note);
+                body.appendChild(section);
+            });
+            document.getElementById('assignedVehicleDetailsModal').classList.remove('hidden');
+        }
+
+        function closeAssignedVehicleDetails() {
+            document.getElementById('assignedVehicleDetailsModal').classList.add('hidden');
+        }
+
+        window.openAssignedVehicleDetails = openAssignedVehicleDetails;
+        window.closeAssignedVehicleDetails = closeAssignedVehicleDetails;
 
         function loadTodayTasks() {
             const today = new Date().toISOString().split('T')[0];
@@ -4467,6 +4583,9 @@
         // Inizializza notifiche native (Chrome, Firefox, Edge)
         async function initNativePushNotifications(userId) {
             try {
+                await window.ZGFirebaseReady;
+                await window.ZGFirebase?.ready();
+                if (window.ZGFirebase?.enabled()) return;
                 // 1. Registra Service Worker
                 const registration = await navigator.serviceWorker.register('/Admin/sw.js', {
                     scope: '/Admin/'
@@ -4701,6 +4820,17 @@
         }
 
         async function requestNotificationPermission() {
+            if (window.ZGFirebase?.enabled()) {
+                try {
+                    await window.ZGFirebase.enable();
+                    notificationsEnabled = true;
+                    updateNotificationStatus(true);
+                } catch (error) {
+                    showNotification(error.message, 'error');
+                    updateNotificationStatus(false);
+                }
+                return;
+            }
             try {
                 console.log('[Push] Requesting notification permission...');
                 
@@ -4786,7 +4916,7 @@
             if (!statusEl) return;
 
             if (enabled) {
-                const mode = isSafari ? 'In-App (Safari)' : 'Push Native';
+                const mode = window.ZGFirebase?.enabled() ? 'Firebase' : isSafari ? 'In-App (Safari)' : 'Push Native';
                 statusEl.innerHTML = `
                     <i data-lucide="check-circle" class="w-3 h-3 text-green-600"></i>
                     <span class="text-green-600 font-semibold">Notifiche attive - ${mode}</span>
@@ -4803,6 +4933,16 @@
 
         async function updateNotificationToggleState() {
             try {
+                await window.ZGFirebaseReady;
+                await window.ZGFirebase?.ready();
+                if (window.ZGFirebase?.enabled()) {
+                    const enabled = window.ZGFirebase.active();
+                    const toggle = document.getElementById('toggleNotifications');
+                    if (toggle) toggle.checked = enabled;
+                    notificationsEnabled = enabled;
+                    updateNotificationStatus(enabled);
+                    return;
+                }
                 // Safari: controlla localStorage
                 if (isSafari || !supportsPushAPI()) {
                     const enabled = localStorage.getItem('notificationsEnabled') === 'true';
@@ -4836,6 +4976,11 @@
 
         async function unsubscribeFromPush() {
             try {
+                if (window.ZGFirebase?.enabled()) {
+                    await window.ZGFirebase.disable();
+                    showNotification('Notifiche Firebase disattivate', 'info');
+                    return;
+                }
                 // Safari: rimuovi solo da localStorage
                 if (isSafari || !supportsPushAPI()) {
                     console.log('[Push] Disabling in-app notifications (Safari)');
@@ -4867,6 +5012,10 @@
         }
 
         async function testNotification() {
+            if (window.ZGFirebase?.enabled()) {
+                showNotification('Firebase configurato. Per verificare la consegna reale, rispondi a una richiesta di prova dal pannello ufficio.', 'info');
+                return;
+            }
             console.log('[Push] Testing notification...');
             console.log('[Push] Notification service:', notificationService);
             
@@ -4956,6 +5105,9 @@
         // ================================================
         
         async function checkAutoTimbraturaDashboard() {
+            await window.ZGFirebaseReady;
+            await window.ZGFirebase?.ready();
+            if (window.ZGFirebase?.enabled()) return;
             console.log('🔔 [DASHBOARD-AUTO] Controllo se mostrare prompt timbratura...');
             
             const currentUser = await window.AuthHelper.getCurrentUser();
@@ -4963,18 +5115,37 @@
                 console.warn('⚠️ [DASHBOARD-AUTO] currentUser non disponibile');
                 return;
             }
+
+            try {
+                const absence = await window.AttendanceUtils.getCurrentCalendarAbsence(
+                    window.supabaseClient,
+                    currentUser.id
+                );
+                if (absence) {
+                    console.log(`✅ [DASHBOARD-AUTO] Timbratura non richiesta: ${absence.tipo} fino al ${absence.data_fine}`);
+                    return;
+                }
+            } catch (error) {
+                console.error('❌ [DASHBOARD-AUTO] Errore verifica assenza calendario:', error);
+                if (window.showNotification) {
+                    window.showNotification('Impossibile verificare il calendario delle assenze: ' + error.message, 'error');
+                }
+                return;
+            }
             
             // Verifica se utente ha già timbrato oggi
             try {
-                const today = new Date().toISOString().split('T')[0];
-                const { data: todayTimbratura } = await window.supabaseClient
+                const today = window.AttendanceUtils.dateKey();
+                const { data: todayTimbrature, error } = await window.supabaseClient
                     .from('timbrature')
                     .select('*')
                     .eq('user_id', currentUser.id)
-                    .eq('data', today)
-                    .maybeSingle();
+                    .or(`data.eq.${today},and(ora_ingresso.not.is.null,ora_uscita.is.null,stato.neq.rejected)`)
+                    .neq('stato', 'rejected')
+                    .limit(1);
+                if (error) throw error;
                 
-                if (todayTimbratura && todayTimbratura.ora_ingresso) {
+                if (todayTimbrature?.length) {
                     console.log('✅ [DASHBOARD-AUTO] Già timbrato oggi, skip modal');
                     return;
                 }
@@ -4988,7 +5159,7 @@
             
             if (skipData) {
                 const { date, userId } = JSON.parse(skipData);
-                const today = new Date().toISOString().split('T')[0];
+                const today = window.AttendanceUtils.dateKey();
                 
                 if (date === today && userId === currentUser.id) {
                     console.log(`⏭️ [DASHBOARD-AUTO] ${currentUser.nome} ha scelto "Timbra Dopo" oggi`);
@@ -5043,7 +5214,7 @@
             const currentUser = await window.AuthHelper.getCurrentUser();
             console.log(`⏭️ [DASHBOARD-AUTO] ${currentUser.nome} ha scelto "Timbra Dopo"`);
             
-            const today = new Date().toISOString().split('T')[0];
+            const today = window.AttendanceUtils.dateKey();
             const skipKey = `ast_skip_autotimbra_${currentUser.id}`;
             
             localStorage.setItem(skipKey, JSON.stringify({

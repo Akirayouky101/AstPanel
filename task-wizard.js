@@ -290,25 +290,39 @@ class TaskWizard {
         }
     }
 
-    async validateStep1() {
+    step1Errors() {
+        const errors = {};
         if (!this.wizardData.titolo || this.wizardData.titolo.trim() === '') {
-            await showWizardAlert('Inserisci un titolo per la lavorazione', 'warning');
-            return false;
+            errors.titolo = 'Inserisci un titolo per la lavorazione';
         }
         if (!this.wizardData.cliente_id) {
-            await showWizardAlert('Seleziona un cliente', 'warning');
-            return false;
+            errors.cliente = 'Seleziona un cliente';
         }
         if (!this.wizardData.scadenza) {
-            await showWizardAlert('Inserisci una data di scadenza', 'warning');
+            errors.data = 'Inserisci una data di scadenza';
+        }
+        return errors;
+    }
+
+    async validateStep1() {
+        const message = Object.values(this.step1Errors())[0];
+        if (message) {
+            await showWizardAlert(message, 'warning');
             return false;
         }
         return true;
     }
 
+    step2Error() {
+        return (!this.wizardData.assigned_users || this.wizardData.assigned_users.length === 0)
+            && !this._duplicateTeamId && !(this._editPageMode && this.wizardData.assigned_team_id)
+            ? (this._editPageMode ? 'Seleziona almeno un dipendente o una squadra' : 'Seleziona almeno un dipendente') : '';
+    }
+
     async validateStep2() {
-        if (!this.wizardData.assigned_users || this.wizardData.assigned_users.length === 0) {
-            await showWizardAlert('Seleziona almeno un dipendente', 'warning');
+        const message = this.step2Error();
+        if (message) {
+            await showWizardAlert(message, 'warning');
             return false;
         }
         return true;
@@ -346,8 +360,12 @@ class TaskWizard {
                 // Se c'è un kit pendente da pre-caricare, fallo automaticamente
                 if (this._pendingKitId) {
                     const kidToLoad = this._pendingKitId;
-                    this._pendingKitId = null;
-                    await this.preloadKitComponenti(kidToLoad);
+                    try {
+                        await this.preloadKitComponenti(kidToLoad);
+                        this._pendingKitId = null;
+                    } catch (error) {
+                        await showWizardAlert('Errore caricamento kit: ' + error.message, 'error');
+                    }
                 }
                 break;
             case 4:
@@ -829,6 +847,13 @@ class TaskWizard {
                 document.getElementById('wizardClientPickerActions')?.classList.remove('hidden');
                 if (typeof lucide !== 'undefined') lucide.createIcons();
             }
+        } else {
+            const lbl = document.getElementById('wizardClientPickerLabel');
+            if (lbl) {
+                lbl.textContent = 'Seleziona cliente...';
+                lbl.classList.add('text-gray-400');
+                document.getElementById('wizardClientPickerActions')?.classList.add('hidden');
+            }
         }
         document.getElementById('wizard-descrizione').value = this.wizardData.descrizione || '';
         document.getElementById('wizard-priorita').value = this.wizardData.priorita || 'media';
@@ -951,8 +976,8 @@ class TaskWizard {
             this.wizardData.giornate = window._collectWizardDaySchedules();
         }
         const firstDay = this.wizardData.giornate?.[0];
-        this.wizardData.ora_inizio = firstDay?.ora_inizio || document.getElementById('wizard-ora-inizio')?.value || '';
-        this.wizardData.ora_fine = firstDay?.ora_fine || document.getElementById('wizard-ora-fine')?.value || '';
+        this.wizardData.ora_inizio = firstDay?.ora_inizio || (this._editPageMode ? '' : document.getElementById('wizard-ora-inizio')?.value || '');
+        this.wizardData.ora_fine = firstDay?.ora_fine || (this._editPageMode ? '' : document.getElementById('wizard-ora-fine')?.value || '');
         this.updateEstimatedHoursFromSchedules();
         this.wizardData.categoria = document.getElementById('wizard-categoria').value;
         // Interventi collegati (gestito da LinkedTasks, ma leggiamo anche l'hidden input)
@@ -986,10 +1011,12 @@ class TaskWizard {
             const [endHour, endMinute] = String(giorno.ora_fine || '').split(':').map(Number);
             if (![startHour, startMinute, endHour, endMinute].every(Number.isFinite)) return total;
             const minutes = (endHour * 60 + endMinute) - (startHour * 60 + startMinute);
-            const pauseMinutes = giorno.giornata_intera ? 60 : 0;
+            const pauseMinutes = giorno.pausa_minuti ?? (giorno.giornata_intera ? 60 : 0);
             return total + Math.max(0, minutes - pauseMinutes) / 60;
         }, 0);
         this.wizardData.ore_stimate = Math.round(this.wizardData.ore_stimate * 100) / 100;
+        const hoursInput = document.getElementById('wizard-ore-stimate');
+        if (hoursInput) hoursInput.value = this.wizardData.ore_stimate || '';
     }
 
     saveCurrentStepData() {
@@ -1006,8 +1033,13 @@ class TaskWizard {
 
     async submitWizard() {
         console.log('🚀 [WIZARD] submitWizard() chiamato');
-        
+        if (this._submitting) return;
+        this._submitting = true;
+        let editUpdateCompleted = false;
         try {
+            if (this._sourceBlockReason) throw new Error(this._sourceBlockReason);
+            if (this._createAttempted) throw new Error('Un tentativo è già stato inviato. Chiudi e verifica l’elenco prima di creare di nuovo.');
+            if (this._pendingKitId) throw new Error('Il kit non è stato ancora caricato. Riapri i dettagli e riprova.');
             console.log('📝 [WIZARD] Salvando dati step corrente...');
             this.saveCurrentStepData();
             
@@ -1016,7 +1048,7 @@ class TaskWizard {
             // Crea la lavorazione
             // Sempre assegnazione multipla (dipendenti)
             let assignedUserId = null;
-            const assignedTeamId = null;
+            const assignedTeamId = this._editPageMode ? this.wizardData.assigned_team_id || null : this._duplicateTeamId || null;
             
             console.log('👥 [WIZARD] Tipo assegnazione: multi (dipendenti)');
             
@@ -1054,6 +1086,10 @@ class TaskWizard {
                 parent_task_id: this.wizardData.parent_task_id || null,
                 kit_id: this.wizardData.kit_id || null   // ✅ Kit collegato
             };
+            if (this.wizardData.id) {
+                delete taskData.parent_task_id;
+                if (!this._kitChangeRequested) delete taskData.kit_id;
+            }
 
             // Imposta data_inizio: range se diverso da scadenza, altrimenti uguale alla scadenza
             if (this.wizardData.data_inizio && this.wizardData.data_inizio !== this.wizardData.scadenza) {
@@ -1065,15 +1101,15 @@ class TaskWizard {
             let task;
             
             // CHECK se è UPDATE o INSERT
+            const assignmentsChanged = !this._editPageMode || JSON.stringify(this.wizardData.assigned_users || []) !== this._editOriginalAssignments;
             if (this.wizardData.id) {
                 console.log('🔄 [WIZARD] UPDATE task esistente, ID:', this.wizardData.id);
                 
                 // Prima elimina assegnazioni vecchie
-                await supabaseClient
-                    .from('task_assignments')
-                    .delete()
-                    .eq('task_id', this.wizardData.id);
-                console.log('🗑️ [WIZARD] Assegnazioni vecchie eliminate');
+                if (!this._editPageMode) {
+                    const { error } = await supabaseClient.from('task_assignments').delete().eq('task_id', this.wizardData.id);
+                    if (error) throw error;
+                }
                 
                 const { data: updatedTask, error: updateError } = await supabaseClient
                     .from('tasks')
@@ -1083,23 +1119,21 @@ class TaskWizard {
                     .single();
 
                 if (updateError) {
-                    // Se kit_id non esiste ancora, riprova senza
-                    if (updateError.code === 'PGRST204' && taskData.kit_id !== undefined) {
-                        const { kit_id, ...taskDataNoKit } = taskData;
-                        const { data: t2, error: e2 } = await supabaseClient.from('tasks').update(taskDataNoKit).eq('id', this.wizardData.id).select().single();
-                        if (e2) throw e2;
-                        task = t2;
-                    } else {
-                        console.error('❌ [WIZARD] Errore update task:', updateError);
-                        throw updateError;
-                    }
+                    console.error('❌ [WIZARD] Errore update task:', updateError);
+                    throw updateError;
                 } else {
                     task = updatedTask;
                 }
                 console.log('✅ [WIZARD] Task aggiornato con ID:', task.id);
+                editUpdateCompleted = this._editPageMode;
+                if (this._editPageMode && assignmentsChanged) {
+                    const { error } = await supabaseClient.from('task_assignments').delete().eq('task_id', this.wizardData.id);
+                    if (error) throw new Error('Dati aggiornati, ma impossibile modificare gli assegnatari: ' + error.message);
+                }
                 
             } else {
                 console.log('💾 [WIZARD] INSERT nuovo task');
+                this._createAttempted = true;
                 
                 const { data: newTask, error: insertError } = await supabaseClient
                     .from('tasks')
@@ -1109,7 +1143,7 @@ class TaskWizard {
 
                 if (insertError) {
                     // Se kit_id non esiste ancora, riprova senza (migration non ancora eseguita)
-                    if (insertError.code === 'PGRST204' && taskData.kit_id !== undefined) {
+                    if (insertError.code === 'PGRST204' && !taskData.kit_id && taskData.kit_id !== undefined) {
                         console.warn('[WIZARD] Colonna kit_id non trovata — salvo senza kit_id (esegui add-kit-id-to-tasks.sql)');
                         const { kit_id, ...taskDataNoKit } = taskData;
                         const { data: t2, error: e2 } = await supabaseClient.from('tasks').insert([taskDataNoKit]).select().single();
@@ -1126,7 +1160,7 @@ class TaskWizard {
             }
 
             // Salva assegnazioni dipendenti
-            if (this.wizardData.assigned_users && this.wizardData.assigned_users.length > 0) {
+            if (assignmentsChanged && this.wizardData.assigned_users && this.wizardData.assigned_users.length > 0) {
                 console.log('👥 [WIZARD] Salvando assegnazioni dipendenti...');
                 console.log('📊 [WIZARD] Utenti da assegnare:', this.wizardData.assigned_users);
                 
@@ -1138,13 +1172,14 @@ class TaskWizard {
                 
                 if (!assignResult.success) {
                     console.error('❌ [WIZARD] Errore salvataggio assegnazioni:', assignResult.error);
+                    throw new Error((this._editPageMode ? 'Dati aggiornati, ma ' : '') + 'impossibile salvare gli assegnatari: ' + (assignResult.error?.message || assignResult.error));
                 } else {
                     console.log('✅ [WIZARD] Assegnazioni dipendenti salvate con successo');
                 }
             }
 
             // Associa componenti se presenti
-            if (this.wizardData.componenti.length > 0) {
+            if (!this.wizardData.id && this.wizardData.componenti.length > 0) {
                 console.log('📦 [WIZARD] Salvando', this.wizardData.componenti.length, 'componenti...');
                 
                 // In caso di update, elimina prima i vecchi componenti
@@ -1164,12 +1199,10 @@ class TaskWizard {
 
                 if (compError) {
                     console.error('❌ [WIZARD] Errore componenti:', compError);
+                    throw compError;
                 } else {
                     console.log('✅ [WIZARD] Componenti salvati con successo');
                 }
-            } else if (this.wizardData.id) {
-                // Update senza componenti: elimina quelli vecchi
-                await supabaseClient.from('task_components').delete().eq('task_id', task.id);
             }
 
             // Salva preventivi collegati (multi-preventivo)
@@ -1177,17 +1210,20 @@ class TaskWizard {
             if (prevSelezionati.length > 0) {
                 console.log('📋 [WIZARD] Salvando', prevSelezionati.length, 'preventivi collegati...');
                 // Elimina vecchi collegamenti per questo task (in caso di update)
-                await supabaseClient.from('task_preventivi').delete().eq('task_id', task.id);
+                const { error: prevDeleteError } = await supabaseClient.from('task_preventivi').delete().eq('task_id', task.id);
+                if (prevDeleteError) throw prevDeleteError;
                 const prevRows = prevSelezionati.map(p => ({ task_id: task.id, preventivo_id: p.id }));
                 const { error: prevErr } = await supabaseClient.from('task_preventivi').insert(prevRows);
-                if (prevErr) console.error('❌ [WIZARD] Errore preventivi collegati:', prevErr);
+                if (prevErr) throw prevErr;
                 else console.log('✅ [WIZARD] Preventivi collegati salvati');
                 // Aggiorna anche preventivo_id singolo (compatibilità)
-                await supabaseClient.from('tasks').update({ preventivo_id: prevSelezionati[0].id }).eq('id', task.id);
+                const { error: prevUpdateError } = await supabaseClient.from('tasks').update({ preventivo_id: prevSelezionati[0].id }).eq('id', task.id);
+                if (prevUpdateError) throw prevUpdateError;
             }
 
             console.log('🎉 [WIZARD] Lavorazione completata! Mostrando alert...');
             await showWizardAlert(this.wizardData.id ? 'Lavorazione aggiornata con successo!' : 'Lavorazione creata con successo!', 'success');
+            if (typeof window.onTaskWizardSaved === 'function') window.onTaskWizardSaved(task);
             
             console.log('🔄 [WIZARD] Chiudendo wizard...');
             this.closeWizard();
@@ -1207,7 +1243,10 @@ class TaskWizard {
         } catch (error) {
             console.error('❌ [WIZARD] Errore critico in submitWizard():', error);
             console.error('❌ [WIZARD] Stack trace:', error.stack);
-            await showWizardAlert('Errore durante la creazione della lavorazione: ' + error.message, 'error');
+            const warning = (this._createAttempted || editUpdateCompleted) ? ' Il salvataggio potrebbe essere parziale: verifica la lavorazione prima di riprovare.' : '';
+            await showWizardAlert('Errore durante il salvataggio della lavorazione: ' + error.message + warning, 'error');
+        } finally {
+            this._submitting = false;
         }
     }
 
@@ -1300,16 +1339,18 @@ class TaskWizard {
     // ═══════════════════════════════════════════════════
     async preloadKitComponenti(kitId) {
         try {
-            const { data: kit } = await supabaseClient
+            const { data: kit, error } = await supabaseClient
                 .from('v_kits_completi')
                 .select('id, nome_kit, codice_kit, destinatario_nome, numero_componenti, quantita_totale')
                 .eq('id', kitId)
                 .single();
 
-            if (!kit) { console.warn('[Wizard] Kit non trovato:', kitId); return; }
+            if (error) throw error;
+            if (!kit) throw new Error('Kit non trovato.');
 
             // Salva il riferimento kit (NON i singoli componenti)
             this.wizardData.kit_id     = kit.id;
+            this._kitChangeRequested = true;
             this.wizardData.kit_codice = kit.codice_kit;
             this.wizardData.kit_nome   = kit.nome_kit;
 
@@ -1319,6 +1360,7 @@ class TaskWizard {
             console.log(`[Wizard] ✅ Kit collegato: "${kit.nome_kit}" (${kit.codice_kit})`);
         } catch(e) {
             console.error('[Wizard] Errore preload kit:', e);
+            throw e;
         }
     }
 
@@ -1360,6 +1402,7 @@ class TaskWizard {
     }
 
     _rimuoviKitRiferimento() {
+        this._kitChangeRequested = true;
         this.wizardData.kit_id     = null;
         this.wizardData.kit_codice = null;
         this.wizardData.kit_nome   = null;
@@ -1369,6 +1412,13 @@ class TaskWizard {
     }
 
     resetData() {
+        this._pendingKitId = null;
+        this._kitChangeRequested = false;
+        this._duplicateTeamId = null;
+        this._sourceBlockReason = null;
+        this._editPageMode = false;
+        this._editOriginalAssignments = null;
+        this._createAttempted = false;
         this.wizardData = {
             titolo: '',
             cliente_id: null,

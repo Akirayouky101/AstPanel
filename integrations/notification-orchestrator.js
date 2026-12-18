@@ -10,8 +10,7 @@ class NotificationOrchestrator {
     constructor() {
         this.services = {
             email: window.EmailService,
-            whatsapp: window.WhatsAppService,
-            calendar: window.GoogleCalendarService
+            whatsapp: window.WhatsAppService
         };
     }
 
@@ -23,14 +22,12 @@ class NotificationOrchestrator {
         
         const results = await Promise.allSettled([
             this.services.email.init(),
-            this.services.whatsapp.init(),
-            this.services.calendar.init()
+            this.services.whatsapp.init()
         ]);
 
         console.log('📊 Services status:', {
             email: results[0].status === 'fulfilled' && results[0].value,
-            whatsapp: results[1].status === 'fulfilled' && results[1].value,
-            calendar: results[2].status === 'fulfilled' && results[2].value
+            whatsapp: results[1].status === 'fulfilled' && results[1].value
         });
     }
 
@@ -55,15 +52,6 @@ class NotificationOrchestrator {
                 this.services.whatsapp.sendTaskConfirmation(task, client)
                     .then(r => ({ channel: 'whatsapp', ...r }))
                     .catch(e => ({ channel: 'whatsapp', success: false, error: e.message }))
-            );
-        }
-
-        // Google Calendar
-        if (this.services.calendar.isConfigured) {
-            promises.push(
-                this.services.calendar.syncTask(task)
-                    .then(r => ({ channel: 'calendar', success: true, event: r }))
-                    .catch(e => ({ channel: 'calendar', success: false, error: e.message }))
             );
         }
 
@@ -107,11 +95,6 @@ class NotificationOrchestrator {
             promises.push(this.services.whatsapp.sendStatusUpdate(task, client, newStatus));
         }
 
-        // Update calendar event
-        if (task.google_calendar_event_id && this.services.calendar.isConfigured) {
-            promises.push(this.services.calendar.updateEventFromTask(task, task.google_calendar_event_id));
-        }
-
         const results = await Promise.allSettled(promises);
         console.log('📊 Status update sent:', results);
         
@@ -132,11 +115,6 @@ class NotificationOrchestrator {
             promises.push(this.services.whatsapp.sendTaskCompletion(task, client));
         }
 
-        // Update calendar event color to green (completed)
-        if (task.google_calendar_event_id && this.services.calendar.isConfigured) {
-            promises.push(this.services.calendar.updateEventFromTask(task, task.google_calendar_event_id));
-        }
-
         const results = await Promise.allSettled(promises);
         console.log('✅ Task completion sent:', results);
         
@@ -153,16 +131,6 @@ class NotificationOrchestrator {
         console.log('👤 User assignment sent:', result);
         
         return result;
-    }
-
-    /**
-     * Delete calendar event
-     */
-    async deleteCalendarEvent(eventId) {
-        if (eventId && this.services.calendar.isConfigured) {
-            return await this.services.calendar.deleteEvent(eventId);
-        }
-        return false;
     }
 
     /**

@@ -1,4 +1,5 @@
 // Service Worker per Magazzino PWA
+importScripts('/firebase-sw.js');
 const CACHE_NAME = 'magazzino-v2';
 const urlsToCache = [
   '/magazzino-semplice.html',

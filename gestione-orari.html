@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="it">
 <head>
+    <link rel="stylesheet" href="/panel-layout.css">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Gestione Orari - AST Panel Admin</title>
@@ -21,17 +22,112 @@
     <script src="/Admin/auth-helper.js"></script>
     <script src="./gps-map-modal.js"></script>
     <script src="./attendance-utils.js"></script>
+    <script src="./attendance-office-alerts.js"></script>
     <link rel="stylesheet" href="./attendance-calendar.css">
     <script src="./attendance-calendar.js" defer></script>
     <script src="./pdf-email-service.js"></script>
     <style>
+        [id$="Modal"].overflow-y-auto,
+        [id$="Modal"] .overflow-y-auto,
+        [id$="Modal"] .overflow-auto {
+            scrollbar-width: none;
+        }
+        [id$="Modal"].overflow-y-auto::-webkit-scrollbar,
+        [id$="Modal"] .overflow-y-auto::-webkit-scrollbar,
+        [id$="Modal"] .overflow-auto::-webkit-scrollbar {
+            display: none;
+        }
+
         #deleteTimbraturaModal::backdrop {
             background: rgb(15 23 42 / 55%);
             backdrop-filter: blur(4px);
         }
+
+        #monthlyAlignmentDiscardDialog::backdrop {
+            background: rgb(15 23 42 / 65%);
+            backdrop-filter: blur(3px);
+        }
+
+        .attendance-view-tabs {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+            padding: 0.35rem;
+            border: 1px solid #e2e8f0;
+            border-radius: 0.9rem;
+            background: #f8fafc;
+        }
+
+        .attendance-view-tab {
+            min-height: 2.75rem;
+            padding: 0.65rem 1rem;
+            border: 1px solid transparent;
+            border-radius: 0.65rem;
+            color: #475569;
+            font-size: 0.875rem;
+            font-weight: 700;
+            transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+        }
+
+        .attendance-view-tab:hover {
+            background: #e2e8f0;
+            color: #0f172a;
+        }
+
+        .attendance-view-tab[aria-pressed="true"] {
+            background: #1e3a8a;
+            color: #fff;
+            box-shadow: 0 2px 6px rgb(15 23 42 / 18%);
+        }
+
+        .attendance-view-tab:focus-visible {
+            outline: 3px solid #93c5fd;
+            outline-offset: 2px;
+        }
+
+        .punch-timeline {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            position: relative;
+        }
+
+        .punch-timeline::before {
+            content: "";
+            position: absolute;
+            top: 0.55rem;
+            left: 0.75rem;
+            right: 0.75rem;
+            height: 2px;
+            background: #e2e8f0;
+        }
+
+        .punch-timeline-event {
+            position: relative;
+            z-index: 1;
+        }
+
+        .punch-timeline-dot {
+            width: 1.15rem;
+            height: 1.15rem;
+            border: 3px solid white;
+            border-radius: 9999px;
+            box-shadow: 0 0 0 1px #cbd5e1;
+        }
+
+        @media (max-width: 640px) {
+            .punch-timeline {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                row-gap: 1rem;
+            }
+
+            .punch-timeline::before {
+                display: none;
+            }
+        }
     </style>
 </head>
 <body class="bg-gradient-to-br from-gray-50 to-blue-50 min-h-screen">
+    <nav class="panel-topbar" aria-label="Navigazione principale"><a href="/admin-functional.html"><span aria-hidden="true">←</span> Torna alla Dashboard</a></nav>
     
     <div class="container mx-auto px-4 py-8 max-w-7xl">
         <!-- Header -->
@@ -57,6 +153,9 @@
                         <i data-lucide="plus-circle" class="w-5 h-5"></i>
                         Nuova Timbratura
                     </button>
+                    <button onclick="openAttendanceProposals()" class="bg-amber-700 hover:bg-amber-800 text-white font-bold py-2 px-4 rounded-lg shadow-lg">
+                        Richieste e proposte orari
+                    </button>
                     <button onclick="exportToCSV()" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded-lg shadow-lg transition-all duration-200 flex items-center gap-2">
                         <i data-lucide="download" class="w-5 h-5"></i>
                         Esporta CSV
@@ -69,6 +168,7 @@
             </div>
         </div>
 
+        <div id="attendanceOperationsPanel" data-attendance-panel="operations" class="hidden">
         <!-- Stato Live Dipendenti -->
         <div class="bg-gradient-to-br from-blue-50 to-indigo-50 border-2 border-blue-300 rounded-2xl shadow-lg p-6 mb-6">
             <div class="flex justify-between items-center mb-4">
@@ -97,6 +197,7 @@
             <div id="pendingList" class="space-y-3">
                 <!-- Popolato dinamicamente -->
             </div>
+        </div>
         </div>
 
         <!-- Filtri -->
@@ -152,34 +253,38 @@
             </div>
         </div>
 
-        <div class="bg-white rounded-2xl shadow-lg p-5 mb-6">
-            <h3 class="text-lg font-bold text-gray-800 mb-4">Riepilogo del periodo selezionato
-            </h3>
-            <div class="overflow-x-auto">
-                <table class="min-w-full divide-y divide-gray-200">
-                    <thead class="bg-gray-50">
-                        <tr>
-                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Dipendente</th>
-                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ore Ordinarie</th>
-                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ore Straordinarie</th>
-                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ore Festive</th>
-                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ore notturne (22–06)</th>
-                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Permessi</th>
-                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ferie</th>
-                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Totale Ore</th>
-                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Azioni</th>
-                        </tr>
-                    </thead>
-                    <tbody id="summaryBody" class="bg-white divide-y divide-gray-200">
-                        <!-- Popolato dinamicamente -->
-                    </tbody>
-                </table>
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between bg-white rounded-2xl shadow-sm border border-gray-200 p-4 mb-5">
+            <div>
+                <h2 class="text-base font-bold text-gray-900">Vista di lavoro</h2>
+                <p class="text-sm text-gray-500">I filtri restano applicati passando da una vista all’altra.</p>
             </div>
-            <p class="text-xs text-gray-500 mt-3">Nei giorni feriali, le ore nette tra le 06:00 e le 22:00 sono ordinarie fino a 8 ore; l’eccedenza è straordinaria. Il notturno 22:00–06:00 è suddiviso a mezzanotte. Sabato e domenica sono festivi; le ore notturne festive sono già comprese nel festivo e non vanno sommate due volte. La pausa effettiva è sottratta. I turni aperti o le pause storiche senza orari restano da verificare.</p>
+            <div class="attendance-view-tabs" role="group" aria-label="Vista gestione orari">
+                <button type="button" class="attendance-view-tab" data-attendance-view="summary" aria-pressed="true" onclick="setAttendanceView('summary')">Riepilogo</button>
+                <button type="button" class="attendance-view-tab" data-attendance-view="operations" aria-pressed="false" onclick="setAttendanceView('operations')">
+                    Operatività <span id="attendancePendingTabCount" class="ml-1 inline-flex min-w-5 justify-center rounded-full bg-orange-100 px-1.5 py-0.5 text-xs text-orange-800" aria-label="approvazioni in attesa">0</span>
+                </button>
+                <button type="button" class="attendance-view-tab" data-attendance-view="register" aria-pressed="false" onclick="setAttendanceView('register')">Registro</button>
+            </div>
+        </div>
+
+        <div id="attendanceSummaryPanel" data-attendance-panel="summary" class="bg-white rounded-2xl shadow-sm border border-gray-200 p-5 mb-6">
+            <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h3 class="text-lg font-bold text-gray-900">Orari dipendenti</h3>
+                    <p class="text-sm text-gray-500 mt-1">Scegli una scheda per controllare le timbrature e le ore giorno per giorno.</p>
+                </div>
+                <button type="button" onclick="openAttendanceComparison(null, null)"
+                        class="rounded-xl border border-indigo-300 px-4 py-2 text-sm font-bold text-indigo-700 hover:bg-indigo-50">Confronta tutti</button>
+            </div>
+            <div id="summaryCards" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"></div>
+            <details class="mt-4 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600">
+                <summary class="cursor-pointer font-semibold text-slate-700">Come leggere il riepilogo</summary>
+                <p class="mt-2">Nei feriali, le ore nette diurne sono ordinarie fino a 8 ore; l’eccedenza è straordinaria. Il notturno va dalle 22:00 alle 06:00. Sabato e domenica sono festivi. Le ore notturne sono già comprese nel totale e non vanno sommate di nuovo. La pausa effettiva viene sottratta; turni aperti e pause storiche senza orario restano da verificare.</p>
+            </details>
         </div>
 
         <!-- Dettaglio Timbrature -->
-        <div class="bg-white rounded-2xl shadow-lg p-6">
+        <div id="attendanceRegisterPanel" data-attendance-panel="register" class="hidden bg-white rounded-2xl shadow-sm border border-gray-200 p-6">
             <div class="flex justify-between items-center mb-4">
                 <h3 class="text-xl font-bold text-gray-800 flex items-center gap-2">
                     <i data-lucide="list" class="w-6 h-6 text-green-600"></i>
@@ -246,12 +351,228 @@
             <div class="bg-gradient-to-r from-blue-600 to-purple-600 p-6 text-white">
                 <h3 class="text-2xl font-bold" id="modalEmployeeName">Dettaglio Dipendente</h3>
             </div>
-            <div class="p-6 overflow-y-auto flex-1">
+            <div tabindex="0" class="p-6 overflow-y-auto flex-1">
+                <p id="modalAttendanceFreshness" class="hidden mb-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900" role="status"></p>
                 <div id="modalContent"></div>
             </div>
             <div class="p-6 border-t flex justify-end gap-3">
                 <button onclick="closeEmployeeModal()" class="bg-gray-600 hover:bg-gray-700 text-white font-bold py-2 px-6 rounded-lg">Chiudi</button>
             </div>
+        </div>
+    </div>
+
+    <div id="attendanceComparisonModal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[60] p-4" role="dialog" aria-modal="true" aria-labelledby="attendanceComparisonTitle">
+        <div class="bg-white rounded-2xl shadow-2xl max-w-7xl w-full max-h-[90vh] overflow-hidden flex flex-col">
+            <div class="bg-gradient-to-r from-indigo-700 via-blue-700 to-cyan-700 px-5 py-4 sm:px-7 text-white flex items-start justify-between gap-4">
+                <div><p class="text-xs font-bold uppercase tracking-wider text-indigo-200">Gestione orari · confronto</p>
+                    <h3 id="attendanceComparisonTitle" class="mt-1 text-xl font-bold">Confronto timbrature</h3>
+                    <p class="mt-1 text-sm text-indigo-100">Controlla le differenze tra i dipendenti, giornata per giornata.</p></div>
+                <button type="button" onclick="closeAttendanceComparison()" class="rounded-lg px-3 py-2 hover:bg-white/20" aria-label="Chiudi confronto">✕</button>
+            </div>
+            <div tabindex="0" class="bg-slate-50 p-4 sm:px-6 sm:py-4 overflow-y-auto flex-1">
+                <div class="flex flex-wrap items-end gap-3 mb-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <label class="text-xs font-bold text-slate-600">Mese
+                        <input id="comparisonMonth" type="month" onchange="changeComparisonMonth()" class="mt-1 block rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900">
+                    </label>
+                    <label id="comparisonEmployeeLabel" class="text-xs font-bold text-slate-600">Confronta con
+                        <select id="comparisonEmployee" onchange="renderAttendanceComparison()" class="mt-1 block max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"></select>
+                    </label>
+                    <button id="comparisonShowMonth" type="button" onclick="showComparisonMonth()" class="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm font-bold text-indigo-700 hover:bg-indigo-100">Mostra tutto il mese</button>
+                    <button type="button" onclick="loadAttendanceComparison()" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold text-slate-700">Aggiorna confronto</button>
+                    <button id="openMonthlyAlignmentButton" type="button" onclick="openMonthlyAlignment()" disabled class="rounded-lg bg-indigo-700 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-800 disabled:opacity-50">Allinea il mese</button>
+                </div>
+                <div id="comparisonContent" aria-live="polite"></div>
+            </div>
+        </div>
+    </div>
+
+    <div id="monthlyAlignmentModal" class="hidden fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center z-[70] p-4" role="dialog" aria-modal="true" aria-labelledby="monthlyAlignmentTitle">
+        <div class="bg-white rounded-2xl shadow-2xl max-w-6xl w-full max-h-[92vh] overflow-hidden flex flex-col">
+            <div class="border-b border-slate-200 bg-white px-5 py-4 sm:px-7 flex justify-between gap-4">
+                <div><p class="text-xs font-bold uppercase tracking-wider text-indigo-600">Gestione orari · Confronto mensile</p>
+                    <h3 id="monthlyAlignmentTitle" class="mt-1 text-xl font-bold text-slate-900">Allinea le timbrature</h3>
+                    <p class="mt-1 text-sm text-slate-500">Scegli il campione, i destinatari e verifica le giornate.</p></div>
+                <button type="button" onclick="closeMonthlyAlignment()" aria-label="Chiudi allineamento mensile" class="self-start rounded-lg px-3 py-2 text-slate-500 hover:bg-slate-100">✕</button>
+            </div>
+            <div tabindex="0" class="bg-slate-50 p-4 sm:p-6 overflow-y-auto flex-1">
+                <div id="monthlyAlignmentSetup"></div>
+                <div id="monthlyAlignmentDays" class="mt-5"></div>
+                <p id="monthlyAlignmentError" role="alert" class="hidden mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-800"></p>
+            </div>
+            <div class="border-t border-slate-200 bg-white p-4 flex flex-wrap items-center justify-between gap-3">
+                <span class="text-xs text-slate-500">Solo le proposte confermate saranno disponibili per il salvataggio.</span>
+                <div class="flex flex-wrap gap-3">
+                <button type="button" onclick="discardMonthlyAlignment()" class="rounded-lg border border-slate-300 px-4 py-2 font-bold text-slate-700">Annulla tutto</button>
+                <button type="button" onclick="previewMonthlyAlignment()" class="rounded-lg bg-indigo-700 px-4 py-2 font-bold text-white hover:bg-indigo-800">Rivedi e salva →</button>
+                </div>
+            </div>
+        </div>
+    </div>
+    <dialog id="monthlyAlignmentDiscardDialog" aria-labelledby="monthlyAlignmentDiscardTitle"
+        aria-describedby="monthlyAlignmentDiscardDescription"
+        class="m-auto w-[calc(100%_-_2rem)] max-w-md rounded-2xl border-0 bg-white p-0 text-slate-900 shadow-2xl">
+        <div class="p-6 sm:p-7">
+            <div class="flex items-start gap-4">
+                <span aria-hidden="true" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-xl font-bold text-amber-800">!</span>
+                <div>
+                    <p class="text-xs font-bold uppercase tracking-wider text-amber-700">Modifiche non inviate</p>
+                    <h3 id="monthlyAlignmentDiscardTitle" class="mt-1 text-xl font-bold">Annullare l’allineamento?</h3>
+                    <p id="monthlyAlignmentDiscardDescription" class="mt-3 text-sm leading-6 text-slate-600">
+                        Le scelte e le proposte non ancora inviate andranno perse. Le timbrature e le proposte già inviate non saranno modificate.
+                    </p>
+                </div>
+            </div>
+            <div class="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+                <form method="dialog">
+                    <button type="submit" autofocus class="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50">Continua la modifica</button>
+                </form>
+                <button type="button" onclick="confirmMonthlyAlignmentDiscard()" class="rounded-xl bg-red-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-red-800">Sì, annulla tutto</button>
+            </div>
+        </div>
+    </dialog>
+    <div id="monthlyAlignmentDayModal" class="hidden fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center z-[80] p-4" role="dialog" aria-modal="true" aria-labelledby="monthlyAlignmentDayTitle" onkeydown="monthlyAlignmentDayKeydown(event)">
+        <div class="bg-white rounded-2xl shadow-2xl max-w-5xl w-full max-h-[92vh] overflow-hidden flex flex-col">
+            <div class="bg-gradient-to-r from-indigo-700 via-blue-700 to-cyan-700 px-5 py-5 sm:px-7 flex justify-between gap-4 text-white">
+                <div><p class="text-xs font-bold uppercase tracking-wider text-indigo-200">Allineamento mensile · dettaglio giornata</p>
+                    <h3 id="monthlyAlignmentDayTitle" class="mt-1 text-xl font-bold"></h3>
+                    <p id="monthlyAlignmentDaySubtitle" class="mt-1 text-sm text-indigo-100"></p></div>
+                <button id="monthlyAlignmentDayClose" type="button" onclick="closeMonthlyAlignmentDay()" aria-label="Chiudi dettaglio giornata" class="self-start rounded-lg px-3 py-2 hover:bg-white/20">✕</button>
+            </div>
+            <div id="monthlyAlignmentDayBody" tabindex="0" class="bg-slate-50 p-4 sm:p-6 overflow-y-auto flex-1">
+                <p id="monthlyAlignmentDayError" role="alert" class="hidden mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-800"></p>
+                <div id="monthlyAlignmentDayContent"></div>
+            </div>
+            <div class="border-t border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
+                <span class="text-xs text-slate-500">Le proposte non modificano le timbrature fino al salvataggio finale.</span>
+                <div id="monthlyAlignmentDayActions" class="flex flex-wrap gap-2"></div>
+            </div>
+        </div>
+    </div>
+    <div id="monthlyAlignmentConfirmModal" class="hidden fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center z-[80] p-4" role="dialog" aria-modal="true" aria-labelledby="monthlyAlignmentConfirmTitle">
+        <div class="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[90vh] overflow-hidden flex flex-col">
+            <h3 id="monthlyAlignmentConfirmTitle" class="border-b p-5 text-xl font-bold">Riepilogo prima del salvataggio</h3>
+            <div tabindex="0" class="p-5 overflow-y-auto flex-1">
+                <div id="monthlyAlignmentPreview"></div>
+                <label for="monthlyAlignmentReason" class="block mt-4 text-sm font-bold">Motivo obbligatorio</label>
+                <textarea id="monthlyAlignmentReason" rows="2" maxlength="500" class="mt-1 w-full rounded-lg border border-slate-300 p-2"></textarea>
+                <p id="monthlyAlignmentConfirmError" role="alert" class="hidden mt-3 text-sm font-bold text-red-700"></p>
+            </div>
+            <div class="border-t p-4 flex justify-end gap-3">
+                <button type="button" onclick="discardMonthlyAlignment()" class="rounded-lg border border-red-200 px-4 py-2 font-bold text-red-700">Annulla tutto</button>
+                <button id="monthlyAlignmentBack" type="button" onclick="closeMonthlyAlignmentPreview()" class="rounded-lg border px-4 py-2 font-bold">Indietro</button>
+                <button id="monthlyAlignmentSave" type="button" onclick="saveMonthlyAlignment()" class="rounded-lg bg-indigo-700 px-4 py-2 font-bold text-white">Invia proposte</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="attendanceAlignmentModal" class="hidden fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center z-[70] p-4" role="dialog" aria-modal="true" aria-labelledby="attendanceAlignmentTitle">
+        <div class="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[90vh] overflow-hidden flex flex-col">
+            <div class="bg-gradient-to-r from-indigo-700 via-blue-700 to-cyan-700 px-5 py-4 sm:px-6 text-white">
+                <p class="text-xs font-bold uppercase tracking-wider text-indigo-200">Gestione orari · giornata singola</p>
+                <h3 id="attendanceAlignmentTitle" class="mt-1 text-xl font-bold">Conferma allineamento</h3>
+                <p class="mt-1 text-sm text-indigo-100">Controlla cosa sarà sostituito prima di confermare.</p>
+            </div>
+            <div tabindex="0" class="bg-slate-50 p-4 sm:px-6 overflow-y-auto flex-1">
+                <div id="alignmentPreview"></div>
+                <div id="alignmentContext" aria-live="polite" class="mt-4"></div>
+                <label id="alignmentRepeatLabel" class="hidden mt-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm font-bold text-amber-950">
+                    <input id="alignmentRepeatConfirm" type="checkbox" class="mr-2">
+                    Confermo di voler inviare comunque la nuova proposta.
+                </label>
+                <div class="mt-4 rounded-xl border border-slate-200 bg-white p-4">
+                    <label for="alignmentReason" class="block text-sm font-bold text-slate-800">Motivo obbligatorio</label>
+                    <p class="mt-1 text-xs text-slate-600">Indica perché stai sostituendo queste timbrature.</p>
+                    <textarea id="alignmentReason" maxlength="500" rows="2" class="mt-2 w-full rounded-lg border border-slate-300 p-2"></textarea>
+                    <p id="alignmentError" class="hidden mt-3 text-sm font-bold text-red-700" role="alert"></p>
+                </div>
+                <div class="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+                    <p>Verifica le assenze nel calendario: non sono incluse nel confronto. Turni aperti, non approvati, eventi e turni storici non affidabili devono essere corretti manualmente.</p>
+                    <p class="mt-1">La proposta viene inviata al dipendente: gli orari attuali restano validi fino alla sua accettazione.</p>
+                </div>
+            </div>
+            <div class="border-t border-slate-200 bg-white p-4 flex flex-wrap justify-end gap-3">
+                <button id="alignmentCancel" type="button" onclick="closeAttendanceAlignment()" class="rounded-lg border border-slate-300 px-4 py-2 font-bold text-slate-700">Annulla</button>
+                <button id="alignmentConfirm" type="button" onclick="confirmAttendanceAlignment()" class="rounded-lg bg-red-700 px-4 py-2 font-bold text-white hover:bg-red-800">Invia proposta</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="attendanceProposalsModal" class="hidden fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/60 p-2 backdrop-blur-sm sm:p-4"
+        onclick="if(event.target===this) closeAttendanceProposals()" onkeydown="if(event.key==='Escape') closeAttendanceProposals()">
+        <div role="dialog" aria-modal="true" aria-labelledby="attendanceProposalsTitle" aria-describedby="attendanceProposalsDescription" tabindex="-1"
+            class="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl ring-1 ring-slate-900/10">
+            <header class="flex shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 py-4 sm:px-6">
+                <div class="flex min-w-0 items-center gap-3">
+                    <span class="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-indigo-50 text-indigo-700">
+                        <i data-lucide="clipboard-clock" class="h-5 w-5"></i>
+                    </span>
+                    <div class="min-w-0">
+                        <h3 id="attendanceProposalsTitle" class="text-lg font-extrabold tracking-tight text-slate-900 sm:text-xl">Richieste e proposte orari</h3>
+                        <p id="attendanceProposalsDescription" class="mt-0.5 text-xs text-slate-500 sm:text-sm">Gestisci le richieste e consulta ogni passaggio registrato.</p>
+                    </div>
+                </div>
+                <button id="closeAttendanceProposalsButton" type="button" onclick="closeAttendanceProposals()" aria-label="Chiudi richieste e proposte"
+                    class="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    <i data-lucide="x" class="h-5 w-5"></i>
+                </button>
+            </header>
+            <div class="flex shrink-0 items-start gap-3 border-b border-indigo-100 bg-indigo-50/70 px-4 py-3 text-sm text-indigo-950 sm:px-6">
+                <i data-lucide="info" class="mt-0.5 h-4 w-4 shrink-0 text-indigo-600"></i>
+                <p>Gli orari originali restano validi fino all’accettazione del dipendente.</p>
+            </div>
+            <div role="tablist" aria-label="Richieste e cronologia" onkeydown="handleAttendanceProposalTabKey(event)" class="flex shrink-0 gap-1 border-b border-slate-200 bg-slate-50 px-3 pt-2 sm:px-6">
+                <button id="attendanceProposalsPendingTab" type="button" role="tab" aria-selected="true" aria-controls="attendanceProposalsPendingPanel" tabindex="0"
+                    onclick="switchAttendanceProposalTab('pending')" class="inline-flex items-center gap-2 rounded-t-xl border-b-2 border-indigo-600 bg-white px-4 py-3 text-sm font-bold text-indigo-700">
+                    <i data-lucide="inbox" class="h-4 w-4"></i>
+                    In sospeso
+                    <span id="attendanceProposalsCount" class="min-w-6 rounded-full bg-indigo-100 px-2 py-0.5 text-center text-xs font-extrabold text-indigo-800">0</span>
+                </button>
+                <button id="attendanceProposalsHistoryTab" type="button" role="tab" aria-selected="false" aria-controls="attendanceProposalsHistoryPanel" tabindex="-1"
+                    onclick="switchAttendanceProposalTab('history')" class="inline-flex items-center gap-2 rounded-t-xl border-b-2 border-transparent px-4 py-3 text-sm font-semibold text-slate-500 transition hover:bg-white hover:text-slate-800">
+                    <i data-lucide="history" class="h-4 w-4"></i>
+                    Cronologia
+                </button>
+            </div>
+            <section id="attendanceProposalsPendingPanel" role="tabpanel" aria-labelledby="attendanceProposalsPendingTab"
+                class="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+                <p id="attendanceProposalsError" class="hidden mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800" role="alert"></p>
+                <div id="attendanceProposalsList" class="space-y-4" aria-live="polite"></div>
+            </section>
+            <section id="attendanceProposalsHistoryPanel" role="tabpanel" aria-labelledby="attendanceProposalsHistoryTab" hidden
+                class="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+                <div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+                    <div class="mb-4 flex items-start gap-3">
+                        <span class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-violet-50 text-violet-700">
+                            <i data-lucide="history" class="h-5 w-5"></i>
+                        </span>
+                        <div>
+                            <h4 class="font-extrabold text-slate-900">Cronologia delle modifiche</h4>
+                            <p class="mt-1 text-sm text-slate-600">Filtra per mese o dipendente e ricostruisci proposte, risposte e orari precedenti.</p>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(150px,0.7fr)_minmax(220px,1fr)_auto] xl:items-end">
+                        <label class="text-xs font-bold uppercase tracking-wide text-slate-600">Mese
+                            <input id="attendanceHistoryMonth" type="month" class="mt-1 block min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100">
+                        </label>
+                        <label class="text-xs font-bold uppercase tracking-wide text-slate-600">Dipendente
+                            <select id="attendanceHistoryEmployee" class="mt-1 block min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"></select>
+                        </label>
+                        <div class="flex flex-wrap gap-2 xl:justify-end">
+                            <button type="button" onclick="loadAttendanceProposalHistory()" class="inline-flex min-h-11 items-center gap-2 rounded-xl bg-indigo-700 px-4 py-2 text-sm font-bold text-white transition hover:bg-indigo-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2">
+                                <i data-lucide="search" class="h-4 w-4"></i>Mostra
+                            </button>
+                            <button type="button" onclick="exportAttendanceProposalHistory('pdf')" class="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-700 transition hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                                <i data-lucide="file-text" class="h-4 w-4"></i>PDF
+                            </button>
+                            <button type="button" onclick="exportAttendanceProposalHistory('csv')" class="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-700 transition hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                                <i data-lucide="table" class="h-4 w-4"></i>CSV
+                            </button>
+                        </div>
+                    </div>
+                    <p id="attendanceHistorySummary" class="mt-4 rounded-xl bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-600" aria-live="polite">Seleziona i filtri e premi Mostra.</p>
+                </div>
+                <div id="attendanceProposalHistory" class="mt-4 space-y-3" aria-live="polite"></div>
+            </section>
         </div>
     </div>
 
@@ -261,7 +582,7 @@
             <div class="bg-gradient-to-r from-purple-600 to-pink-600 p-6 text-white">
                 <h3 class="text-2xl font-bold flex items-center gap-3">
                     <i data-lucide="pencil" class="w-7 h-7"></i>
-                    Modifica Timbratura
+                    Proponi modifica timbratura
                 </h3>
             </div>
             <div class="p-6 overflow-y-auto flex-1">
@@ -363,7 +684,7 @@
                 </div>
                 <button onclick="saveEdit()" type="button"
                         class="bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 text-white font-bold py-3 px-6 rounded-lg transition-all shadow-lg hover:shadow-xl">
-                    💾 Salva Modifiche
+                    Invia proposta
                 </button>
             </div>
         </div>
@@ -377,13 +698,14 @@
             <div class="w-14 h-14 rounded-2xl bg-red-50 text-red-600 flex items-center justify-center mb-5">
                 <i data-lucide="trash-2" class="w-7 h-7" aria-hidden="true"></i>
             </div>
-            <h2 id="deleteTimbraturaTitle" class="text-xl font-bold text-gray-900">Eliminare questa timbratura?</h2>
-            <p id="deleteTimbraturaDescription" class="text-sm text-gray-600 mt-2">La timbratura verrà rimossa definitivamente e i totali delle ore saranno aggiornati.</p>
+            <h2 id="deleteTimbraturaTitle" class="text-xl font-bold text-gray-900">Proporre l’eliminazione?</h2>
+            <p id="deleteTimbraturaDescription" class="text-sm text-gray-600 mt-2">Il turno resta valido fino all’accettazione del dipendente. Lo storico sarà conservato.</p>
             <div class="mt-5 bg-gray-50 border border-gray-200 rounded-xl p-4">
                 <p id="deleteTimbraturaEmployee" class="font-bold text-gray-900 break-words"></p>
                 <p id="deleteTimbraturaDetails" class="text-sm text-gray-600 mt-1"></p>
             </div>
-            <p class="mt-4 text-sm font-medium text-red-700">Questa operazione non può essere annullata.</p>
+            <label for="deleteTimbraturaReason" class="block mt-4 text-sm font-bold text-gray-700">Motivo obbligatorio</label>
+            <input id="deleteTimbraturaReason" maxlength="500" class="w-full mt-1 border rounded-lg p-2" />
             <p id="deleteTimbraturaError" role="alert" class="hidden mt-4 text-sm text-red-700 bg-red-50 rounded-lg p-3"></p>
         </div>
         <div class="bg-gray-50 border-t border-gray-100 p-4 sm:px-8 flex flex-col-reverse sm:flex-row gap-3 sm:justify-end">
@@ -393,7 +715,7 @@
             </button>
             <button id="deleteTimbraturaConfirm" type="button" onclick="confirmDeleteTimbratura()"
                     class="bg-red-600 hover:bg-red-700 text-white font-bold py-3 px-5 rounded-xl disabled:opacity-50 disabled:cursor-wait">
-                Elimina timbratura
+                Invia proposta
             </button>
         </div>
     </dialog>
@@ -867,6 +1189,7 @@
             document.getElementById('filterEndDate').value = period.end;
             window.AttendanceCalendar.sync();
             await loadData();
+            window.AttendanceOfficeAlerts.start({ onAccepted: refreshAttendanceWorkspace });
             
             console.log('✅ [INIT] Inizializzazione admin completata!');
             
@@ -1344,7 +1667,9 @@
 
             const section = document.getElementById('pendingSection');
             const badge = document.getElementById('pendingBadge');
+            const tabCount = document.getElementById('attendancePendingTabCount');
             const list = document.getElementById('pendingList');
+            if (tabCount) tabCount.textContent = data.length;
 
             if (data.length === 0) {
                 section.classList.add('hidden');
@@ -1397,57 +1722,59 @@
             lucide.createIcons();
         }
 
-        // Approva timbratura
-        async function approveTimbratura(id) {
-            const reason = null; // Potenzialmente chiedere una nota
-
-            const { error } = await window.supabaseClient
-                .from('timbrature')
-                .update({
-                    stato: 'approved',
-                    approved_by: currentUser.id,
-                    approved_at: new Date().toISOString()
-                })
-                .eq('id', id);
-
-            if (error) {
-                console.error('Errore approvazione:', error);
-                showNotification('❌ Errore durante l\'approvazione', 'error');
-                return;
+        async function proposeAttendanceDecision(id, decision, reason) {
+            try {
+                const { data: row, error: loadError } = await window.supabaseClient.from('timbrature')
+                    .select('updated_at').eq('id', id).maybeSingle();
+                if (loadError) throw loadError;
+                if (!row) throw new Error('Timbratura non disponibile.');
+                const { error } = await window.supabaseClient.rpc('propose_attendance_admin_operation', {
+                    p_kind: 'decision', p_attendance_id: id, p_expected_updated_at: row.updated_at,
+                    p_reason: reason, p_values: { stato: decision }
+                });
+                if (error) throw error;
+                showNotification('Decisione proposta. La timbratura resta invariata fino all’accettazione.', 'success');
+                await loadPendingApprovals();
+                await loadData();
+            } catch (error) {
+                console.error('Errore proposta decisione:', error);
+                showNotification('Impossibile inviare la proposta: ' + error.message, 'error');
             }
-
-            showNotification('✅ Richiesta approvata!', 'success');
-            await loadPendingApprovals();
-            await loadData();
         }
 
-        // Rifiuta timbratura
+        async function approveTimbratura(id) {
+            await proposeAttendanceDecision(id, 'approved', 'Approvazione proposta');
+        }
+
         async function rejectTimbratura(id) {
-            const reason = prompt('Motivo del rifiuto (opzionale):');
-
-            const { error } = await window.supabaseClient
-                .from('timbrature')
-                .update({
-                    stato: 'rejected',
-                    approved_by: currentUser.id,
-                    approved_at: new Date().toISOString(),
-                    rejection_reason: reason
-                })
-                .eq('id', id);
-
-            if (error) {
-                console.error('Errore rifiuto:', error);
-                showNotification('❌ Errore durante il rifiuto', 'error');
-                return;
-            }
-
-            showNotification('✅ Richiesta rifiutata', 'success');
-            await loadPendingApprovals();
-            await loadData();
+            const reason = prompt('Motivo del rifiuto:');
+            if (reason === null) return;
+            if (!reason.trim()) { showNotification('Inserisci il motivo.', 'error'); return; }
+            await proposeAttendanceDecision(id, 'rejected', reason.trim());
         }
 
         // Carica dati con filtri
         let summaryTimbrature = [];
+
+        function setAttendanceView(view) {
+            const panels = {
+                summary: 'attendanceSummaryPanel',
+                operations: 'attendanceOperationsPanel',
+                register: 'attendanceRegisterPanel'
+            };
+            const activePanel = panels[view];
+            if (!activePanel) {
+                console.error('Vista orari non valida:', view);
+                return;
+            }
+
+            Object.values(panels).forEach(id => {
+                document.getElementById(id).classList.toggle('hidden', id !== activePanel);
+            });
+            document.querySelectorAll('[data-attendance-view]').forEach(button => {
+                button.setAttribute('aria-pressed', String(button.dataset.attendanceView === view));
+            });
+        }
 
         async function loadDailyRecords(startDate, endDate, employeeFilter = '', typeFilter = '') {
             let query = window.supabaseClient.from('timbrature_giornaliere').select('*')
@@ -1463,41 +1790,54 @@
             }));
         }
 
+        let attendanceDataLoadId = 0;
         async function loadData() {
+            const loadId = ++attendanceDataLoadId;
             const employeeFilter = document.getElementById('filterEmployee').value;
             const typeFilter = document.getElementById('filterType').value;
             const startDate = document.getElementById('filterStartDate').value;
             const endDate = document.getElementById('filterEndDate').value;
 
-            let query = window.supabaseClient
-                .from('timbrature')
-                .select('*, user:users!user_id(nome, cognome, ruolo)')
-                .order('data', { ascending: false });
-
-            if (employeeFilter) query = query.eq('user_id', employeeFilter);
-            if (typeFilter) query = query.eq('tipo', typeFilter);
-            if (startDate) query = query.or(`data.gte.${startDate},data_uscita.gte.${startDate}`);
-            if (endDate) query = query.lte('data', endDate);
-
-            let data;
+            const freshness = document.getElementById('modalAttendanceFreshness');
+            freshness.textContent = 'Aggiornamento orari in corso...';
+            freshness.classList.remove('hidden');
             try {
-                data = await window.AttendanceUtils.fetchAll(query);
-            } catch (error) {
-                console.error('Errore caricamento dati:', error);
-                showNotification('Errore caricamento timbrature: ' + error.message, 'error');
-                return;
-            }
+                let query = window.supabaseClient
+                    .from('timbrature')
+                    .select('*, user:users!user_id(nome, cognome, ruolo)')
+                    .order('data', { ascending: false });
+                if (employeeFilter) query = query.eq('user_id', employeeFilter);
+                if (typeFilter) query = query.eq('tipo', typeFilter);
+                if (startDate) query = query.or(`data.gte.${startDate},data_uscita.gte.${startDate}`);
+                if (endDate) query = query.lte('data', endDate);
 
-            allTimbrature = data;
-            try {
-                summaryTimbrature = await loadDailyRecords(startDate, endDate, employeeFilter, typeFilter);
+                const data = await window.AttendanceUtils.fetchAll(query);
+                if (loadId !== attendanceDataLoadId) return false;
+                const daily = await loadDailyRecords(startDate, endDate, employeeFilter, typeFilter);
+                if (loadId !== attendanceDataLoadId) return false;
+                const modal = document.getElementById('employeeModal');
+                const employeeId = modal.dataset.employeeId;
+                const oldRows = employeeId && JSON.stringify(summaryTimbrature.filter(row => row.user_id === employeeId));
+                allTimbrature = data;
+                summaryTimbrature = daily;
+                renderSummary();
+                renderDetail();
+                freshness.classList.add('hidden');
+                if (employeeId && !modal.classList.contains('hidden') &&
+                    oldRows !== JSON.stringify(daily.filter(row => row.user_id === employeeId))) {
+                    const scroller = document.getElementById('modalContent').parentElement;
+                    const scrollTop = scroller?.scrollTop;
+                    showEmployeeModal(employeeId);
+                    if (scroller && scrollTop != null) scroller.scrollTop = scrollTop;
+                }
+                return true;
             } catch (error) {
-                console.error('Errore riepilogo timbrature:', error);
-                showNotification('Errore caricamento riepilogo: ' + error.message, 'error');
-                return;
+                if (loadId !== attendanceDataLoadId) return false;
+                console.error('Errore aggiornamento timbrature:', error);
+                freshness.textContent = 'Impossibile aggiornare gli orari: i dati visualizzati potrebbero non essere aggiornati.';
+                showNotification('Errore aggiornamento timbrature: ' + error.message, 'error');
+                return false;
             }
-            renderSummary();
-            renderDetail();
         }
 
         // Rendering riepilogo
@@ -1508,11 +1848,13 @@
                 if (t.stato !== 'approved') return;
 
                 const empId = t.user_id;
+                const employee = allEmployees.find(item => item.id === empId) || t.user;
+                if (!employee) return;
                 if (!employeeStats[empId]) {
                     employeeStats[empId] = {
-                        nome: t.user.nome,
-                        cognome: t.user.cognome,
-                        ruolo: t.user.ruolo,
+                        nome: employee.nome,
+                        cognome: employee.cognome,
+                        ruolo: employee.ruolo,
                         oreOrdinarie: 0,
                         oreStraordinarie: 0,
                         oreFestive: 0,
@@ -1530,47 +1872,93 @@
                 }
             });
 
-            const tbody = document.getElementById('summaryBody');
-            tbody.innerHTML = '';
+            const cards = document.getElementById('summaryCards');
+            cards.innerHTML = '';
 
             Object.entries(employeeStats).forEach(([empId, stats]) => {
-                const breakdown = window.AttendanceUtils.hoursBreakdown(
-                    summaryTimbrature.filter(t => t.user_id === empId && t.stato === 'approved')
-                );
+                const employeeRows = summaryTimbrature.filter(t => t.user_id === empId && t.stato === 'approved');
+                const breakdown = window.AttendanceUtils.hoursBreakdown(employeeRows);
                 stats.oreOrdinarie = breakdown.ordinary;
                 stats.oreStraordinarie = breakdown.overtime;
                 stats.oreFestive = breakdown.holiday;
                 stats.oreNotturne = breakdown.night;
                 stats.totale = breakdown.total;
-                const row = document.createElement('tr');
-                row.className = 'hover:bg-gray-50 cursor-pointer';
-                row.onclick = () => showEmployeeModal(empId);
-
-                row.innerHTML = `
-                    <td class="px-6 py-4 whitespace-nowrap">
-                        <div class="text-sm font-medium text-gray-900">${stats.nome} ${stats.cognome}</div>
-                        <div class="text-xs text-gray-500">${stats.ruolo}</div>
-                    </td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${window.AttendanceUtils.formatHours(stats.oreOrdinarie)}</td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm text-orange-600 font-semibold">${window.AttendanceUtils.formatHours(stats.oreStraordinarie)}</td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm text-rose-700 font-semibold">${window.AttendanceUtils.formatHours(stats.oreFestive)}</td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm text-indigo-700">
-                        ${nightBreakdown(summaryTimbrature.filter(t => t.user_id === empId && t.stato === 'approved'))}
-                    </td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${stats.permessi} giorni</td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${stats.ferie} giorni</td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm font-bold text-blue-600">${window.AttendanceUtils.formatHours(stats.totale)}</td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm">
-                        <button onclick="event.stopPropagation(); showEmployeeModal('${empId}')" class="text-blue-600 hover:text-blue-800 font-medium">
-                            Dettaglio →
-                        </button>
-                    </td>
+                const giorni = new Set(employeeRows.map(t => t.data)).size;
+                const totale = window.AttendanceUtils.formatHours(stats.totale);
+                const oreNonClassificate = Math.max(
+                    0,
+                    stats.totale - stats.oreOrdinarie - stats.oreStraordinarie - stats.oreFestive
+                );
+                const ripartizione = [
+                    { label: 'Ordinarie', value: stats.oreOrdinarie, color: 'bg-blue-500', text: 'text-blue-700' },
+                    { label: 'Straordinarie', value: stats.oreStraordinarie, color: 'bg-orange-500', text: 'text-orange-700' },
+                    { label: 'Festive', value: stats.oreFestive, color: 'bg-rose-500', text: 'text-rose-700' },
+                    {
+                        label: breakdown.unverified ? 'Da verificare' : 'Non classificate',
+                        value: oreNonClassificate,
+                        color: 'bg-slate-300',
+                        text: 'text-slate-500'
+                    }
+                ];
+                const segmenti = stats.totale > 0
+                    ? ripartizione.filter(item => item.value > 0).map(item =>
+                        `<span class="${item.color} h-full" style="width:${item.value / stats.totale * 100}%" title="${item.label}: ${window.AttendanceUtils.formatHours(item.value)}"></span>`
+                    ).join('')
+                    : '';
+                const iniziali = `${(stats.nome || '').trim().charAt(0)}${(stats.cognome || '').trim().charAt(0)}`.toUpperCase();
+                const eventi = [
+                    stats.permessi ? `<span class="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800">Permessi ${stats.permessi}</span>` : '',
+                    stats.ferie ? `<span class="rounded-full bg-cyan-50 px-2.5 py-1 text-xs font-medium text-cyan-800">Ferie ${stats.ferie}</span>` : ''
+                ].filter(Boolean).join('');
+                const card = document.createElement('button');
+                card.type = 'button';
+                card.className = 'group relative flex h-full w-full flex-col overflow-hidden rounded-3xl border border-slate-200 bg-gradient-to-br from-white via-white to-slate-50 p-5 text-left shadow-md transition duration-200 hover:-translate-y-1 hover:border-blue-200 hover:shadow-xl focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-200';
+                card.setAttribute('aria-label', `Apri timbrature di ${stats.nome} ${stats.cognome}`);
+                card.onclick = () => { showEmployeeModal(empId); loadData(); };
+                card.innerHTML = `
+                    <span class="absolute left-5 right-5 top-0 h-1.5 rounded-b-full bg-gradient-to-r from-blue-500 via-indigo-500 to-violet-500"></span>
+                    <div class="flex items-center gap-3">
+                        <span class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-blue-50 to-indigo-100 text-base font-bold text-blue-700 ring-1 ring-indigo-100">${iniziali}</span>
+                        <div class="min-w-0 flex-1">
+                            <h4 class="truncate text-lg font-bold text-slate-900">${stats.nome} ${stats.cognome}</h4>
+                            <p class="mt-0.5 text-sm capitalize text-slate-500">${stats.ruolo || 'Dipendente'}</p>
+                        </div>
+                        <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-lg text-slate-500 transition duration-200 group-hover:rotate-45 group-hover:bg-blue-600 group-hover:text-white" aria-hidden="true">↗</span>
+                    </div>
+                    <div class="mt-5 flex items-end justify-between gap-3">
+                        <div>
+                            <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Totale approvato</p>
+                            <p class="mt-1 text-3xl font-bold tracking-tight text-slate-900">${totale}</p>
+                        </div>
+                        <span class="mb-1 rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">${giorni} ${giorni === 1 ? 'giorno' : 'giorni'}</span>
+                    </div>
+                    <div class="mt-4 overflow-hidden rounded-full bg-slate-100" role="img" aria-label="Composizione delle ore approvate">
+                        <div class="flex h-3 w-full">${segmenti}</div>
+                    </div>
+                    <div class="mt-3 grid grid-cols-3 gap-2">
+                        ${ripartizione.slice(0, 3).map(item => `
+                            <div class="min-w-0">
+                                <span class="flex items-center gap-1.5 text-xs text-slate-500"><span class="h-2 w-2 shrink-0 rounded-full ${item.color}"></span>${item.label}</span>
+                                <strong class="mt-1 block truncate text-sm ${item.text}">${window.AttendanceUtils.formatHours(item.value)}</strong>
+                            </div>
+                        `).join('')}
+                    </div>
+                    <div class="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                        <span class="rounded-full border border-indigo-100 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-800">Notturne 22–06 · ${window.AttendanceUtils.formatHours(stats.oreNotturne)}</span>
+                        <span class="text-xs text-slate-400">incluse nel totale</span>
+                    </div>
+                    ${oreNonClassificate > 0 ? `<p class="mt-2 flex items-center gap-1.5 text-xs font-semibold text-amber-700"><span class="h-2 w-2 rounded-full bg-slate-300"></span>${window.AttendanceUtils.formatHours(oreNonClassificate)} ${breakdown.unverified ? 'da verificare' : 'non classificate'}</p>` : ''}
+                    ${eventi ? `<div class="mt-3 flex flex-wrap gap-2">${eventi}</div>` : ''}
+                    <div class="mt-auto flex items-center justify-between rounded-xl bg-blue-50/70 px-3 py-2.5 text-sm font-semibold text-blue-700 transition group-hover:bg-blue-600 group-hover:text-white">
+                        <span>Vedi timbrature</span>
+                        <span class="transition-transform group-hover:translate-x-1" aria-hidden="true">→</span>
+                    </div>
                 `;
-                tbody.appendChild(row);
+                cards.appendChild(card);
             });
 
             if (Object.keys(employeeStats).length === 0) {
-                tbody.innerHTML = '<tr><td colspan="9" class="px-6 py-4 text-center text-gray-500">Nessun dato disponibile con i filtri selezionati</td></tr>';
+                cards.innerHTML = '<div class="col-span-full rounded-xl border border-dashed border-slate-300 bg-slate-50 px-5 py-10 text-center text-slate-500">Nessun dato approvato nel periodo selezionato.</div>';
             }
         }
 
@@ -1853,14 +2241,33 @@
 
         // Mostra modal dettaglio dipendente
         function showEmployeeModal(empId) {
-            const employee = allEmployees.find(e => e.id === empId);
-            if (!employee) return;
+            const employee = allEmployees.find(e => e.id === empId) ||
+                summaryTimbrature.find(t => t.user_id === empId)?.user;
+            if (!employee) {
+                console.error('Dipendente non disponibile per il dettaglio orari:', empId);
+                showNotification('Impossibile aprire il dettaglio: dipendente non disponibile.', 'error');
+                return;
+            }
 
             document.getElementById('modalEmployeeName').textContent = `${employee.nome} ${employee.cognome}`;
 
             const empTimbrature = summaryTimbrature.filter(t => t.user_id === empId && t.stato === 'approved');
+            const formatShortDate = value => {
+                const [year, month, day] = value.split('-');
+                return `${day}/${month}/${year.slice(-2)}`;
+            };
+            const formatPunchLabel = value => String(value).replace(
+                /\((\d{4})-(\d{2})-(\d{2})\)/g,
+                (_, year, month, day) => `(${day}/${month}/${year.slice(-2)})`
+            );
+            const formatPauseLabel = (time, timestamp, displayedDay) => {
+                const label = window.AttendanceUtils.hm(time) || '—';
+                if (!timestamp) return label;
+                const pauseDay = window.AttendanceUtils.dateKey(timestamp);
+                return pauseDay === displayedDay ? label : `${label} (${formatShortDate(pauseDay)})`;
+            };
 
-            let html = '<div class="space-y-4">';
+            let html = `<div class="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-600"><span>Timbrature approvate nel periodo selezionato. Nei turni che passano la mezzanotte trovi sia la durata intera sia la quota conteggiata nella singola giornata.</span><button type="button" onclick="openAttendanceComparison('${empId}', null)" class="rounded-lg border border-indigo-300 px-3 py-2 font-bold text-indigo-700 hover:bg-indigo-50">Compara il mese</button></div><div class="space-y-4">`;
             const days = new Map();
             empTimbrature.forEach(t => {
                 if (!days.has(t.data)) days.set(t.data, []);
@@ -1868,41 +2275,456 @@
             });
             [...days.entries()].sort(([left], [right]) => right.localeCompare(left)).forEach(([day, rows]) => {
                 const breakdown = window.AttendanceUtils.hoursBreakdown(rows);
-                html += `
-                    <section class="border border-gray-200 rounded-xl p-4">
-                        <div class="flex flex-wrap justify-between gap-3 items-start">
-                            <div class="font-bold">${new Date(`${day}T00:00:00`).toLocaleDateString('it-IT', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })}</div>
-                            <div class="font-bold text-lg text-blue-700">${window.AttendanceUtils.formatHours(breakdown.total)} nette</div>
+                const dateLabel = formatShortDate(day);
+                const shifts = rows.map((t, index) => {
+                    if (!t.ora_ingresso && !t.ingresso_at) {
+                        return `
+                            <div class="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <span class="font-semibold capitalize text-slate-800">${t.tipo || 'Evento'}</span>
+                                    <span class="rounded-full bg-green-100 px-2.5 py-1 text-xs font-bold text-green-800">Approvato</span>
+                                </div>
+                                <p class="mt-2 text-sm text-slate-500">Evento registrato senza orari di ingresso e uscita.</p>
+                            </div>
+                        `;
+                    }
+
+                    const events = [
+                        { label: 'Ingresso', time: formatPunchLabel(window.AttendanceUtils.entryLabel(t)), color: 'bg-emerald-500' },
+                        { label: 'Inizio pausa', time: formatPauseLabel(t.pausa_inizio, t.pausa_inizio_at, day), color: 'bg-amber-400' },
+                        { label: 'Fine pausa', time: formatPauseLabel(t.pausa_fine, t.pausa_fine_at, day), color: 'bg-amber-400' },
+                        { label: 'Uscita', time: formatPunchLabel(window.AttendanceUtils.exitLabel(t)), color: 'bg-blue-500' }
+                    ];
+                    const shiftStartDay = t.data_turno || (t.ingresso_at
+                        ? window.AttendanceUtils.dateKey(t.ingresso_at)
+                        : t.data);
+                    const shiftEndDay = t.data_uscita || (t.uscita_at
+                        ? window.AttendanceUtils.dateKey(t.uscita_at)
+                        : shiftStartDay);
+                    const splitAcrossDays = shiftStartDay !== shiftEndDay;
+                    const preciseShiftDuration = t.calcolo_versione === 2 && t.ingresso_at && t.uscita_at
+                        ? window.AttendanceUtils.shiftHours(t)
+                        : null;
+                    const durationSummary = splitAcrossDays && preciseShiftDuration !== null
+                        ? `
+                            <div class="grid w-full grid-cols-2 gap-3">
+                                <div><span class="block text-xs text-slate-500">Netto intero turno</span><strong class="mt-1 block text-slate-800">${window.AttendanceUtils.formatHours(preciseShiftDuration)}</strong></div>
+                                <div><span class="block text-xs text-slate-500">Quota del ${formatShortDate(day)}</span><strong class="mt-1 block text-blue-700">${window.AttendanceUtils.formatHours(t.ore_lavorate)}</strong></div>
+                            </div>
+                        `
+                        : `
+                            <div class="flex w-full flex-wrap justify-between gap-2">
+                                <span class="text-slate-500">${splitAcrossDays ? `Ore attribuite al ${formatShortDate(day)}` : 'Ore nette del turno'}</span>
+                                <strong class="text-slate-800">${window.AttendanceUtils.formatHours(t.ore_lavorate)}</strong>
+                            </div>
+                        `;
+                    return `
+                        <div class="rounded-xl border border-slate-200 bg-white p-4">
+                            <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+                                <span class="text-sm font-semibold text-slate-700">Turno ${index + 1}${rows.length > 1 ? ` · ${t.tipo || 'lavoro'}` : ''}</span>
+                                <span class="rounded-full bg-green-100 px-2.5 py-1 text-xs font-bold text-green-800">Approvato</span>
+                            </div>
+                            <div class="punch-timeline">
+                                ${events.map(event => `
+                                    <div class="punch-timeline-event">
+                                        <span class="punch-timeline-dot ${event.color} mb-2 block"></span>
+                                        <span class="block text-xs text-slate-500">${event.label}</span>
+                                        <span class="mt-0.5 block font-mono text-base font-bold text-slate-900">${event.time || '—'}</span>
+                                    </div>
+                                `).join('')}
+                            </div>
+                            <div class="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-3 text-sm">
+                                ${durationSummary}
+                            </div>
                         </div>
-                        <div class="grid grid-cols-2 md:grid-cols-4 gap-2 mt-3 text-sm">
-                            <div><span class="text-gray-500">Ordinarie</span><div class="font-semibold">${window.AttendanceUtils.formatHours(breakdown.ordinary)}</div></div>
-                            <div><span class="text-gray-500">Straordinarie</span><div class="font-semibold text-orange-700">${window.AttendanceUtils.formatHours(breakdown.overtime)}</div></div>
-                            <div><span class="text-gray-500">Festive</span><div class="font-semibold text-rose-700">${window.AttendanceUtils.formatHours(breakdown.holiday)}</div></div>
-                            <div><span class="text-gray-500">Notturne${breakdown.holidayNight ? ' (di cui festive)' : ''}</span><div class="font-semibold text-indigo-700">${window.AttendanceUtils.formatHours(breakdown.night)}</div></div>
+                    `;
+                }).join('');
+                html += `
+                    <section class="overflow-hidden rounded-2xl border border-slate-200 bg-slate-50">
+                        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-4">
+                            <div>
+                                <h4 class="font-bold capitalize text-slate-900">${dateLabel}</h4>
+                                <p class="mt-1 text-xs text-slate-500">${rows.length} ${rows.length === 1 ? 'timbratura' : 'timbrature'}</p>
+                            </div>
+                            <div class="rounded-xl bg-blue-600 px-4 py-2 text-right text-white">
+                                <span class="block text-xs text-blue-100">Totale netto del giorno</span>
+                                <strong class="text-lg">${window.AttendanceUtils.formatHours(breakdown.total)}</strong>
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-2 gap-px bg-slate-200 sm:grid-cols-4">
+                            <div class="bg-white px-4 py-3"><span class="block text-xs text-slate-500">Ordinarie</span><strong class="mt-1 block text-slate-800">${window.AttendanceUtils.formatHours(breakdown.ordinary)}</strong></div>
+                            <div class="bg-white px-4 py-3"><span class="block text-xs text-orange-700">Straordinarie</span><strong class="mt-1 block text-orange-800">${window.AttendanceUtils.formatHours(breakdown.overtime)}</strong></div>
+                            <div class="bg-white px-4 py-3"><span class="block text-xs text-rose-700">Festive</span><strong class="mt-1 block text-rose-800">${window.AttendanceUtils.formatHours(breakdown.holiday)}</strong></div>
+                            <div class="bg-white px-4 py-3"><span class="block text-xs text-indigo-700">Notturne</span><strong class="mt-1 block text-indigo-800">${window.AttendanceUtils.formatHours(breakdown.night)}</strong></div>
                         </div>
                         ${breakdown.unverified ? `<p class="text-xs text-amber-700 mt-2">${breakdown.unverified} intervalli da verificare: pausa storica senza orario o turno incompleto.</p>` : ''}
-                        <div class="mt-3 border-t pt-2 space-y-1">
-                            ${rows.map(t => `<div class="flex flex-wrap justify-between gap-x-4 text-sm text-gray-600">
-                                <span>${window.AttendanceUtils.entryLabel(t)} – ${window.AttendanceUtils.exitLabel(t)} · ${t.tipo}</span>
-                                <span>${window.AttendanceUtils.formatHours(t.ore_lavorate)}</span>
-                            </div>`).join('')}
+                        <div class="space-y-3 p-4">
+                            ${shifts}
+                            <button type="button" onclick="openAttendanceComparison('${empId}', '${day}')" class="rounded-lg border border-indigo-300 px-4 py-2 text-sm font-bold text-indigo-700 hover:bg-indigo-50">Compara questa giornata</button>
                         </div>
                     </section>
                 `;
             });
+            if (!empTimbrature.length) {
+                html += '<div class="rounded-xl border border-dashed border-slate-300 p-8 text-center text-slate-500">Nessuna timbratura approvata nel periodo selezionato.</div>';
+            }
             html += '</div>';
 
             document.getElementById('modalContent').innerHTML = html;
-            document.getElementById('employeeModal').classList.remove('hidden');
+            const modal = document.getElementById('employeeModal');
+            modal.dataset.employeeId = empId;
+            modal.classList.remove('hidden');
         }
 
         // Chiudi modal
         function closeEmployeeModal() {
-            document.getElementById('employeeModal').classList.add('hidden');
+            const modal = document.getElementById('employeeModal');
+            delete modal.dataset.employeeId;
+            modal.classList.add('hidden');
         }
+
+        let attendanceComparison = null;
+        let attendanceAlignment = null;
+        let alignmentSaving = false;
+        let comparisonLoadId = 0;
+        const comparisonEscape = value => String(value ?? '').replace(/[&<>"']/g, char =>
+            ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+        const comparisonDate = day => `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(2, 4)}`;
+
+        async function openAttendanceComparison(employeeId, day) {
+            const start = document.getElementById('filterStartDate').value;
+            const month = (day || start || window.AttendanceUtils.dateKey()).slice(0, 7);
+            attendanceComparison = { employeeId, day, month, rows: [] };
+            const select = document.getElementById('comparisonEmployee');
+            select.innerHTML = allEmployees.filter(employee => employee.id !== employeeId).map(employee =>
+                `<option value="${comparisonEscape(employee.id)}">${comparisonEscape(employee.nome)} ${comparisonEscape(employee.cognome)}</option>`
+            ).join('');
+            document.getElementById('comparisonEmployeeLabel').classList.toggle('hidden', !employeeId);
+            document.getElementById('comparisonMonth').value = month;
+            document.getElementById('attendanceComparisonModal').classList.remove('hidden');
+            await loadAttendanceComparison();
+        }
+
+        function closeAttendanceComparison() {
+            comparisonLoadId++;
+            attendanceComparison = null;
+            document.getElementById('attendanceComparisonModal').classList.add('hidden');
+        }
+
+        async function changeComparisonMonth() {
+            if (!attendanceComparison) return;
+            const month = document.getElementById('comparisonMonth').value;
+            if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+                comparisonLoadId++;
+                attendanceComparison.loading = false;
+                attendanceComparison.rows = [];
+                document.getElementById('openMonthlyAlignmentButton').disabled = true;
+                document.getElementById('comparisonContent').textContent = 'Seleziona un mese valido.';
+                return;
+            }
+            attendanceComparison.month = month;
+            attendanceComparison.day = null;
+            await loadAttendanceComparison();
+        }
+
+        function showComparisonMonth() {
+            if (!attendanceComparison) return;
+            attendanceComparison.day = null;
+            renderAttendanceComparison();
+        }
+
+        async function loadAttendanceComparison() {
+            const state = attendanceComparison;
+            if (!state) return;
+            const loadId = ++comparisonLoadId;
+            state.loading = true;
+            state.rows = [];
+            document.getElementById('openMonthlyAlignmentButton').disabled = true;
+            document.getElementById('comparisonContent').textContent = 'Caricamento confronto...';
+            const start = `${state.month}-01`;
+            const nextMonth = new Date(Date.UTC(Number(state.month.slice(0, 4)), Number(state.month.slice(5, 7)), 1));
+            const end = window.AttendanceUtils.addDays(nextMonth.toISOString().slice(0, 10), -1);
+            try {
+                const rows = await loadDailyRecords(start, end);
+                if (loadId !== comparisonLoadId || attendanceComparison !== state) return;
+                state.rows = rows;
+                state.loading = false;
+                renderAttendanceComparison();
+                document.getElementById('openMonthlyAlignmentButton').disabled = false;
+            } catch (error) {
+                if (loadId !== comparisonLoadId || attendanceComparison !== state) return;
+                state.loading = false;
+                console.error('Errore caricamento confronto timbrature:', error);
+                document.getElementById('comparisonContent').textContent = `Impossibile caricare il confronto: ${error.message}`;
+            }
+        }
+
+        function comparisonRows(day, employeeId) {
+            return attendanceComparison.rows.filter(row => row.data === day && row.user_id === employeeId)
+                .sort((a, b) => String(a.ingresso_at || `${a.data_turno}T${a.ora_ingresso || ''}`)
+                    .localeCompare(String(b.ingresso_at || `${b.data_turno}T${b.ora_ingresso || ''}`)) || String(a.id).localeCompare(String(b.id)));
+        }
+
+        function comparisonPunch(row) {
+            const utils = window.AttendanceUtils;
+            const statuses = { approved: 'Approvato', pending: 'In attesa', rejected: 'Rifiutato' };
+            const time = (clock, timestamp) => {
+                const value = utils.hm(clock) || '—';
+                return timestamp ? `${value} (${comparisonDate(utils.dateKey(timestamp))})` : value;
+            };
+            return [
+                row.tipo || 'normale', statuses[row.stato] || row.stato || '—',
+                (utils.entryLabel(row) || '—').replace(/\((\d{4}-\d{2}-\d{2})\)/g, (_, day) => `(${comparisonDate(day)})`),
+                time(row.pausa_inizio, row.pausa_inizio_at), time(row.pausa_fine, row.pausa_fine_at),
+                (utils.exitLabel(row) || '—').replace(/\((\d{4}-\d{2}-\d{2})\)/g, (_, day) => `(${comparisonDate(day)})`),
+                row.pausa_minuti == null ? '—' : `${row.pausa_minuti} min`
+            ];
+        }
+
+        function comparisonDiffers(values, index) {
+            const counts = new Map();
+            values.forEach(value => counts.set(value, (counts.get(value) || 0) + 1));
+            if (counts.size < 2) return false;
+            const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+            if (ranked[0][1] > 1 && ranked[0][1] > ranked[1][1]) return values[index] !== ranked[0][0];
+            return true;
+        }
+
+        function renderAttendanceComparison() {
+            const state = attendanceComparison;
+            if (!state) return;
+            const otherId = document.getElementById('comparisonEmployee').value;
+            const employees = state.employeeId
+                ? allEmployees.filter(employee => employee.id === state.employeeId || employee.id === otherId)
+                    .sort((a, b) => Number(b.id === state.employeeId) - Number(a.id === state.employeeId))
+                : allEmployees.filter(employee => String(employee.stato || '').toLowerCase() === 'attivo' ||
+                    state.rows.some(row => row.user_id === employee.id));
+            document.getElementById('comparisonShowMonth').classList.toggle('hidden', !state.day);
+            const content = document.getElementById('comparisonContent');
+            if (state.loading) return;
+            if (state.employeeId && employees.length < 2) {
+                content.textContent = 'Seleziona un altro dipendente per confrontare le timbrature.';
+                return;
+            }
+            const days = state.day ? [state.day] : [...new Set(state.rows.map(row => row.data))].sort().reverse();
+            if (!days.length) {
+                content.textContent = 'Nessuna timbratura nel mese selezionato.';
+                return;
+            }
+            const labels = ['Tipo', 'Stato', 'Ingresso', 'Inizio pausa', 'Fine pausa', 'Uscita', 'Pausa'];
+            const summary = `<div class="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2">
+                <span class="rounded-full bg-amber-200 px-2.5 py-1 text-xs font-bold text-amber-900">Differenze in arancione</span>
+                <p class="text-xs text-amber-950">Una differenza o una timbratura assente non indica necessariamente un errore. Assenze del calendario escluse.</p>
+                <details class="text-xs text-amber-900"><summary class="cursor-pointer font-bold">Come funziona il confronto</summary>
+                    <p class="mt-1">Sono inclusi tutti i tipi e stati, indipendentemente dai filtri. Si evidenziano i valori diversi dal più frequente; in caso di parità, tutti i valori diversi.</p></details>
+            </div>`;
+            const monthSummary = state.day ? '' : `<div class="mb-5 rounded-2xl border border-indigo-100 bg-indigo-50 p-4">
+                <h4 class="mb-3 text-sm font-bold text-indigo-900">Riepilogo del mese</h4>
+                <div class="overflow-x-auto"><div class="${state.employeeId ? 'grid gap-3 md:grid-cols-2' : 'flex min-w-max gap-3'}">
+                ${employees.map(employee => {
+                    const rows = state.rows.filter(row => row.user_id === employee.id && row.stato === 'approved');
+                    const hours = window.AttendanceUtils.hoursBreakdown(rows);
+                    return `<div class="${state.employeeId ? 'min-w-0' : 'w-72 shrink-0'} rounded-xl bg-white p-4 shadow-sm"><strong class="text-slate-900">${comparisonEscape(employee.nome)} ${comparisonEscape(employee.cognome)}</strong>
+                        <p class="mt-2 text-sm text-indigo-700">Totale approvato del mese: <strong>${window.AttendanceUtils.formatHours(hours.total)}</strong></p>
+                        <p class="mt-1 text-xs text-slate-600">Ordinarie ${window.AttendanceUtils.formatHours(hours.ordinary)} · Straordinarie ${window.AttendanceUtils.formatHours(hours.overtime)} · Festive ${window.AttendanceUtils.formatHours(hours.holiday)} · Notturne ${window.AttendanceUtils.formatHours(hours.night)} (incluse)</p>
+                        ${hours.unverified ? '<p class="mt-1 text-xs text-amber-700">Intervalli da verificare.</p>' : ''}
+                    </div>`;
+                }).join('')}
+            </div></div></div>`;
+            content.innerHTML = summary + monthSummary + days.map(day => {
+                const groups = employees.map(employee => comparisonRows(day, employee.id));
+                const maxShifts = Math.max(0, ...groups.map(rows => rows.length));
+                const punches = groups.map(rows => rows.map(comparisonPunch));
+                const breakdowns = groups.map(rows => window.AttendanceUtils.hoursBreakdown(rows.filter(row => row.stato === 'approved')));
+                const totals = breakdowns.map(hours => hours.total);
+                const fieldDiffers = (index, field, employeeIndex) => comparisonDiffers(punches.map(group =>
+                    group[index] ? group[index][field] : '—'), employeeIndex);
+                const roundedTotals = totals.map(total => Math.round(total * 60));
+                return `<section class="mb-5 overflow-hidden rounded-2xl border border-blue-100 bg-white shadow-sm">
+                    <div class="bg-blue-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3"><div><p class="text-xs font-bold text-blue-600">GIORNATA</p><h4 class="mt-1 font-bold text-slate-900">${comparisonDate(day)}</h4></div>
+                        ${state.employeeId && maxShifts ? `<div><p class="mb-1 text-xs font-semibold text-slate-600">Scegli la direzione: il secondo dipendente viene modificato</p><div class="flex flex-wrap gap-2">
+                            <button type="button" onclick="openAttendanceAlignment('${day}', '${comparisonEscape(employees[0].id)}', '${comparisonEscape(employees[1].id)}')" class="rounded-xl border border-indigo-200 bg-white px-3 py-2 text-left text-xs font-bold text-indigo-700 hover:bg-indigo-50">Allinea ${comparisonEscape(employees[0].nome)} ${comparisonEscape(employees[0].cognome)} → ${comparisonEscape(employees[1].nome)} ${comparisonEscape(employees[1].cognome)} <span class="block font-normal text-slate-600">Modifica: ${comparisonEscape(employees[1].nome)} ${comparisonEscape(employees[1].cognome)}</span></button>
+                            <button type="button" onclick="openAttendanceAlignment('${day}', '${comparisonEscape(employees[1].id)}', '${comparisonEscape(employees[0].id)}')" class="rounded-xl border border-cyan-200 bg-white px-3 py-2 text-left text-xs font-bold text-cyan-800 hover:bg-cyan-50">Allinea ${comparisonEscape(employees[1].nome)} ${comparisonEscape(employees[1].cognome)} → ${comparisonEscape(employees[0].nome)} ${comparisonEscape(employees[0].cognome)} <span class="block font-normal text-slate-600">Modifica: ${comparisonEscape(employees[0].nome)} ${comparisonEscape(employees[0].cognome)}</span></button>
+                        </div></div>` : ''}
+                    </div>
+                    <div class="overflow-x-auto p-3 sm:p-4"><div class="${state.employeeId ? 'grid gap-3 md:grid-cols-2' : 'flex min-w-max gap-3'}">
+                        ${employees.map((employee, employeeIndex) => `<div class="${state.employeeId ? 'min-w-0' : 'w-72 shrink-0'} rounded-xl border ${employeeIndex % 2 ? 'border-cyan-100 bg-cyan-50' : 'border-indigo-100 bg-indigo-50'} p-4">
+                            <div class="flex items-center gap-2"><span aria-hidden="true" class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${employeeIndex % 2 ? 'bg-cyan-100 text-cyan-800' : 'bg-indigo-100 text-indigo-700'} text-xs font-bold">${comparisonEscape(`${employee.nome?.charAt(0) || ''}${employee.cognome?.charAt(0) || ''}`)}</span>
+                                <h5 class="font-bold text-slate-900">${comparisonEscape(employee.nome)} ${comparisonEscape(employee.cognome)}</h5></div>
+                            <div class="mt-3 rounded-xl bg-white p-3"><p class="text-xs font-semibold text-slate-500">Ore approvate del giorno</p>
+                                <p class="mt-1 text-lg font-bold ${comparisonDiffers(roundedTotals, employeeIndex) ? 'text-orange-700' : 'text-slate-900'}">${window.AttendanceUtils.formatHours(totals[employeeIndex])}</p>
+                                <p class="mt-1 text-xs text-slate-600">Ordinarie ${window.AttendanceUtils.formatHours(breakdowns[employeeIndex].ordinary)} · Straordinarie ${window.AttendanceUtils.formatHours(breakdowns[employeeIndex].overtime)} · Festive ${window.AttendanceUtils.formatHours(breakdowns[employeeIndex].holiday)} · Notturne ${window.AttendanceUtils.formatHours(breakdowns[employeeIndex].night)} (incluse)</p>
+                                ${breakdowns[employeeIndex].unverified ? '<p class="mt-1 text-xs text-amber-700">Intervalli da verificare.</p>' : ''}</div>
+                            ${maxShifts ? Array.from({ length: maxShifts }, (_, index) => {
+                                const punch = punches[employeeIndex][index];
+                                if (!punch) {
+                                    const different = comparisonDiffers(punches.map(group => group[index] ? 'presente' : 'assente'), employeeIndex);
+                                    return `<div class="mt-3 rounded-xl p-3 text-sm ${different ? 'border border-orange-200 bg-orange-50 font-semibold text-orange-800' : 'bg-white text-slate-600'}">Turno ${index + 1}: nessuna timbratura</div>`;
+                                }
+                                return `<div class="mt-3 rounded-xl border border-slate-100 bg-white p-3"><p class="mb-2 text-xs font-bold text-slate-700">Turno ${index + 1}</p>
+                                    ${labels.map((label, field) => `<div class="flex justify-between gap-2 rounded-md px-2 py-1 text-xs ${fieldDiffers(index, field, employeeIndex) ? 'bg-orange-50 font-bold text-orange-700' : 'text-slate-600'}"><span>${label}</span><span class="text-right">${comparisonEscape(punch[field])}</span></div>`).join('')}</div>`;
+                            }).join('') : '<p class="mt-3 text-sm text-slate-500">Nessuna timbratura.</p>'}
+                        </div>`).join('')}
+                    </div></div>
+                </section>`;
+            }).join('');
+        }
+
+        async function openAttendanceAlignment(day, sourceId, targetId) {
+            const state = attendanceComparison;
+            if (!state || state.loading || !/^\d{4}-\d{2}-\d{2}$/.test(day) ||
+                ![state.employeeId, document.getElementById('comparisonEmployee').value].includes(sourceId) ||
+                ![state.employeeId, document.getElementById('comparisonEmployee').value].includes(targetId) || sourceId === targetId) return;
+            const source = allEmployees.find(employee => employee.id === sourceId);
+            const target = allEmployees.find(employee => employee.id === targetId);
+            if (!source || !target) return;
+            const sourceRows = comparisonRows(day, sourceId);
+            const targetRows = comparisonRows(day, targetId);
+            const snapshot = rows => rows.map(row => ({ id: row.id, updated_at: row.updated_at ?? null }));
+            const alignment = { day, sourceId, targetId, sourceSnapshot: snapshot(sourceRows), targetSnapshot: snapshot(targetRows), contextReady: false };
+            attendanceAlignment = alignment;
+            const describe = rows => rows.length ? rows.map(row => {
+                const punch = comparisonPunch(row);
+                const start = row.data_turno || row.data;
+                const end = row.data_uscita || start;
+                return `<li class="rounded-xl border border-slate-100 bg-white p-3">
+                    <div class="grid grid-cols-2 gap-3">
+                        <div><p class="text-xs font-bold text-slate-500">Ingresso</p><p class="mt-1 font-bold text-slate-900">${comparisonEscape(punch[2])}</p></div>
+                        <div><p class="text-xs font-bold text-slate-500">Uscita</p><p class="mt-1 font-bold text-slate-900">${comparisonEscape(punch[5])}</p></div>
+                    </div>
+                    <p class="mt-2 text-xs text-slate-600">Pausa: ${comparisonEscape(punch[3])} – ${comparisonEscape(punch[4])}</p>
+                    <p class="mt-1 text-xs text-slate-600">Tipo: ${comparisonEscape(punch[0])} · Stato: ${comparisonEscape(punch[1])}</p>
+                    ${start !== end ? `<p class="mt-2 text-xs font-bold text-amber-800">Turno intero ${comparisonDate(start)}–${comparisonDate(end)}</p>` : ''}
+                </li>`;
+            }).join('') : '<li class="rounded-xl bg-white p-3 text-sm text-slate-600">Nessuna timbratura</li>';
+            document.getElementById('alignmentPreview').innerHTML = `
+                <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-blue-100 bg-white p-4 shadow-sm">
+                    <div class="flex flex-wrap items-center gap-2 text-sm">
+                        <div class="rounded-xl bg-indigo-50 px-3 py-2"><p class="text-xs font-bold text-indigo-700">CAMPIONE</p><p class="font-bold text-indigo-950">${comparisonEscape(source.nome)} ${comparisonEscape(source.cognome)}</p></div>
+                        <span class="px-1 text-lg font-bold text-blue-600" aria-label="allinea verso">→</span>
+                        <div class="rounded-xl bg-cyan-50 px-3 py-2"><p class="text-xs font-bold text-cyan-800">DA MODIFICARE</p><p class="font-bold text-cyan-950">${comparisonEscape(target.nome)} ${comparisonEscape(target.cognome)}</p></div>
+                    </div>
+                    <span class="rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-800">Giornata ${comparisonDate(day)}</span>
+                </div>
+                <div class="mt-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900">
+                    <p class="font-bold">Proposta di sostituzione delle timbrature</p>
+                    <p class="mt-1">Solo dopo l’accettazione di <strong>${comparisonEscape(target.nome)} ${comparisonEscape(target.cognome)}</strong>, le timbrature indicate saranno eliminate${sourceRows.length ? ` e sostituite con quelle di <strong>${comparisonEscape(source.nome)} ${comparisonEscape(source.cognome)}</strong>` : ' senza sostituzione: il campione non ha timbrature per questa giornata'}.</p>
+                    <p class="mt-1">I turni oltre la mezzanotte vengono sostituiti per intero e possono cambiare anche altri giorni. Note e posizione del campione non vengono copiate.</p>
+                </div>
+                <div class="mt-4 grid gap-3 md:grid-cols-2">
+                    <section class="rounded-2xl border border-orange-200 bg-orange-50 p-3"><h4 class="text-sm font-bold text-orange-900">Da eliminare (${targetRows.length})</h4>
+                        <p class="mb-2 mt-1 text-xs text-orange-800">Timbrature attuali di ${comparisonEscape(target.nome)} ${comparisonEscape(target.cognome)}</p><ul class="space-y-2">${describe(targetRows)}</ul></section>
+                    <section class="rounded-2xl border border-emerald-200 bg-emerald-50 p-3"><h4 class="text-sm font-bold text-emerald-900">Da creare (${sourceRows.length})</h4>
+                        <p class="mb-2 mt-1 text-xs text-emerald-800">Per ${comparisonEscape(target.nome)} ${comparisonEscape(target.cognome)}, dagli orari del campione</p><ul class="space-y-2">${describe(sourceRows)}</ul></section>
+                </div>`;
+            document.getElementById('alignmentReason').value = '';
+            document.getElementById('alignmentError').classList.add('hidden');
+            document.getElementById('alignmentContext').textContent = 'Verifica degli allineamenti precedenti e delle proposte in corso...';
+            document.getElementById('alignmentRepeatConfirm').checked = false;
+            document.getElementById('alignmentRepeatLabel').classList.add('hidden');
+            document.getElementById('alignmentConfirm').disabled = true;
+            document.getElementById('attendanceAlignmentModal').classList.remove('hidden');
+            try {
+                const [previous, pending] = await Promise.all([
+                    window.supabaseClient.from('attendance_alignment_audit').select('id')
+                        .eq('source_id', sourceId).eq('target_id', targetId).eq('day', day).limit(1).maybeSingle(),
+                    window.supabaseClient.from('attendance_proposals').select('id, revision, source_name')
+                        .eq('employee_id', targetId).eq('day', day).eq('kind', 'alignment_day')
+                        .in('status', ['pending', 'revision_requested']).limit(1).maybeSingle()
+                ]);
+                if (attendanceAlignment !== alignment) return;
+                if (previous.error) throw previous.error;
+                if (pending.error) throw pending.error;
+                alignment.pending = pending.data;
+                alignment.requiresConfirmation = Boolean(previous.data || pending.data);
+                alignment.contextReady = true;
+                const messages = [];
+                if (previous.data) messages.push(`${comparisonEscape(target.nome)} ${comparisonEscape(target.cognome)} è già stato allineato a ${comparisonEscape(source.nome)} ${comparisonEscape(source.cognome)} per questa giornata.`);
+                if (pending.data) messages.push(`Esiste una proposta di allineamento ancora aperta${pending.data.source_name ? ` (campione: ${comparisonEscape(pending.data.source_name)})` : ''}. Inviando questa proposta, la precedente sarà annullata e sostituita.`);
+                document.getElementById('alignmentContext').innerHTML = messages.length
+                    ? `<div class="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">${messages.map(message => `<p>${message}</p>`).join('')}<p class="mt-2 font-bold">Vuoi inoltrare comunque una nuova richiesta? Il dipendente dovrà accettarla.</p></div>`
+                    : '';
+                document.getElementById('alignmentRepeatLabel').classList.toggle('hidden', !alignment.requiresConfirmation);
+                document.getElementById('alignmentConfirm').disabled = false;
+            } catch (error) {
+                if (attendanceAlignment !== alignment) return;
+                console.error('Errore verifica allineamenti:', error);
+                document.getElementById('alignmentContext').textContent = `Impossibile verificare le proposte precedenti: ${error.message}. Chiudi e riprova.`;
+            }
+        }
+
+        function closeAttendanceAlignment() {
+            if (alignmentSaving) return;
+            attendanceAlignment = null;
+            document.getElementById('attendanceAlignmentModal').classList.add('hidden');
+        }
+
+        async function confirmAttendanceAlignment() {
+            if (alignmentSaving || !attendanceAlignment || !attendanceAlignment.contextReady) return;
+            const reason = document.getElementById('alignmentReason').value.trim();
+            const errorElement = document.getElementById('alignmentError');
+            if (!reason) {
+                errorElement.textContent = 'Inserisci il motivo dell’allineamento.';
+                errorElement.classList.remove('hidden');
+                document.getElementById('alignmentReason').focus();
+                return;
+            }
+            const alignment = attendanceAlignment;
+            if (alignment.requiresConfirmation && !document.getElementById('alignmentRepeatConfirm').checked) {
+                errorElement.textContent = 'Conferma esplicitamente il reinvio della proposta.';
+                errorElement.classList.remove('hidden');
+                return;
+            }
+            alignmentSaving = true;
+            document.getElementById('alignmentConfirm').disabled = true;
+            document.getElementById('alignmentCancel').disabled = true;
+            errorElement.classList.add('hidden');
+            let result;
+            try {
+                const params = {
+                    p_source: alignment.sourceId, p_target: alignment.targetId, p_day: alignment.day,
+                    p_reason: reason, p_source_snapshot: alignment.sourceSnapshot, p_target_snapshot: alignment.targetSnapshot
+                };
+                const { data, error } = alignment.pending
+                    ? await window.supabaseClient.rpc('replace_attendance_day_alignment', {
+                        ...params, p_existing: alignment.pending.id, p_existing_revision: alignment.pending.revision
+                    })
+                    : await window.supabaseClient.rpc('propose_attendance_day_alignment', params);
+                if (error) throw error;
+                if (typeof data !== 'string' || !data) {
+                    throw new Error('Risposta inattesa dal database: verifica le timbrature prima di riprovare.');
+                }
+                result = data;
+            } catch (error) {
+                console.error('Errore allineamento timbrature:', error);
+                errorElement.textContent = `Impossibile confermare l’esito dell’allineamento: ${error.message}. Aggiorna e verifica i dati prima di riprovare.`;
+                errorElement.classList.remove('hidden');
+            } finally {
+                alignmentSaving = false;
+                document.getElementById('alignmentConfirm').disabled = false;
+                document.getElementById('alignmentCancel').disabled = false;
+            }
+            if (!result) return;
+            closeAttendanceAlignment();
+            showNotification('Proposta di allineamento inviata: gli orari attuali restano validi fino all’accettazione.', 'success');
+            try {
+                await loadAttendanceComparison();
+                await loadData();
+                await loadLiveStatus();
+                if (attendanceComparison?.employeeId) showEmployeeModal(attendanceComparison.employeeId);
+            } catch (error) {
+                console.error('Errore aggiornamento dopo allineamento:', error);
+                showNotification(`Proposta inviata, ma aggiornamento dei dati non riuscito: ${error.message}`, 'error');
+            }
+        }
+
+        let newTimbraturaId = null;
+        let sendingNewTimbratura = false;
 
         // Apri modal nuova timbratura manuale
         function openNewTimbratura() {
+            if (sendingNewTimbratura) return;
+            newTimbraturaId = crypto.randomUUID();
             // Popola select dipendenti
             const sel = document.getElementById('newTimbrEmployee');
             sel.innerHTML = '<option value="">Seleziona dipendente...</option>';
@@ -1930,6 +2752,7 @@
         }
 
         function closeNewTimbrModal() {
+            if (sendingNewTimbratura) return;
             document.getElementById('newTimbrModal').classList.add('hidden');
             closeCal();
         }
@@ -2038,6 +2861,7 @@
         });
 
         async function saveNewTimbratura() {
+            if (sendingNewTimbratura) return;
             const userId = document.getElementById('newTimbrEmployee').value;
             const data = document.getElementById('newTimbrData').value;
             const tipo = document.getElementById('newTimbrTipo').value;
@@ -2051,35 +2875,615 @@
             if (!ingresso) { showNotification('⚠️ Inserisci l\'ora di ingresso', 'error'); return; }
             if (!motivo) { showNotification('⚠️ Inserisci il motivo dell\'inserimento manuale', 'error'); return; }
 
+            sendingNewTimbratura = true;
             try {
                 const interval = window.AttendanceUtils.manualInterval(
                     data, ingresso, uscita, document.getElementById('newTimbrDataUscita').value);
-                const { error } = await window.supabaseClient
-                    .from('timbrature')
-                    .insert({
-                        user_id: userId,
-                        ...interval,
-                        tipo,
-                        calcolo_versione: 2,
-                        pausa_minuti: 0,
-                        note: `[INSERIMENTO MANUALE ADMIN] ${motivo}${note ? ' | ' + note : ''}`,
-                        stato: 'approved',
-                        approved_by: currentUser?.id || null,
-                        approved_at: new Date().toISOString()
-                    });
+                if (!newTimbraturaId) newTimbraturaId = crypto.randomUUID();
+                const { error } = await window.supabaseClient.rpc('propose_attendance_admin_operation', {
+                    p_kind: 'create', p_attendance_id: newTimbraturaId, p_expected_updated_at: null,
+                    p_reason: motivo, p_values: { user_id: userId, ...interval, tipo, note: note || null }
+                });
                 if (error) throw error;
+                sendingNewTimbratura = false;
                 closeNewTimbrModal();
-                showNotification('✅ Timbratura inserita correttamente', 'success');
+                showNotification('Inserimento proposto. Il turno sarà creato dopo l’accettazione.', 'success');
                 await loadData();
                 await loadLiveStatus();
             } catch (err) {
                 console.error('Errore inserimento timbratura:', err);
-                showNotification('❌ Errore: ' + err.message, 'error');
+                showNotification('Impossibile confermare l’esito: ' + err.message + '. Verifica le proposte prima di riprovare.', 'error');
+            } finally {
+                sendingNewTimbratura = false;
+            }
+        }
+
+        let editingAttendanceProposal = null;
+        let editingAttendanceOriginal = null;
+        let attendanceProposalsReturnFocus = null;
+        let attendanceProposalsPreviousOverflow = '';
+
+        function switchAttendanceProposalTab(tab, shouldLoadHistory = true) {
+            const showHistory = tab === 'history';
+            const pendingTab = document.getElementById('attendanceProposalsPendingTab');
+            const historyTab = document.getElementById('attendanceProposalsHistoryTab');
+            const pendingPanel = document.getElementById('attendanceProposalsPendingPanel');
+            const historyPanel = document.getElementById('attendanceProposalsHistoryPanel');
+            pendingTab.setAttribute('aria-selected', String(!showHistory));
+            historyTab.setAttribute('aria-selected', String(showHistory));
+            pendingTab.tabIndex = showHistory ? -1 : 0;
+            historyTab.tabIndex = showHistory ? 0 : -1;
+            pendingTab.className = showHistory
+                ? 'inline-flex items-center gap-2 rounded-t-xl border-b-2 border-transparent px-4 py-3 text-sm font-semibold text-slate-500 transition hover:bg-white hover:text-slate-800'
+                : 'inline-flex items-center gap-2 rounded-t-xl border-b-2 border-indigo-600 bg-white px-4 py-3 text-sm font-bold text-indigo-700';
+            historyTab.className = showHistory
+                ? 'inline-flex items-center gap-2 rounded-t-xl border-b-2 border-violet-600 bg-white px-4 py-3 text-sm font-bold text-violet-700'
+                : 'inline-flex items-center gap-2 rounded-t-xl border-b-2 border-transparent px-4 py-3 text-sm font-semibold text-slate-500 transition hover:bg-white hover:text-slate-800';
+            pendingPanel.hidden = showHistory;
+            historyPanel.hidden = !showHistory;
+            if (showHistory && shouldLoadHistory) loadAttendanceProposalHistory();
+        }
+
+        function handleAttendanceProposalTabKey(event) {
+            const active = document.activeElement?.id;
+            const tabs = ['attendanceProposalsPendingTab', 'attendanceProposalsHistoryTab'];
+            const current = tabs.indexOf(active);
+            if (current < 0 || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+            event.preventDefault();
+            const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+                : (current + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
+            const tab = next === 1 ? 'history' : 'pending';
+            switchAttendanceProposalTab(tab);
+            document.getElementById(tabs[next]).focus();
+        }
+
+        async function openAttendanceProposals() {
+            attendanceProposalsReturnFocus = document.activeElement;
+            if (document.body?.style) {
+                attendanceProposalsPreviousOverflow = document.body.style.overflow;
+                document.body.style.overflow = 'hidden';
+            }
+            document.getElementById('attendanceProposalsModal').classList.remove('hidden');
+            switchAttendanceProposalTab('pending', false);
+            document.getElementById('closeAttendanceProposalsButton').focus();
+            const month = document.getElementById('attendanceHistoryMonth');
+            if (!month.value) month.value = window.AttendanceCalendar.range('month').start.slice(0, 7);
+            const employees = document.getElementById('attendanceHistoryEmployee');
+            if (!employees.options.length) {
+                employees.add(new Option('Tutti', ''));
+                allEmployees.forEach(employee => employees.add(new Option(`${employee.nome} ${employee.cognome}`, employee.id)));
+            }
+            lucide.createIcons();
+            await loadAttendanceProposals();
+        }
+
+        function closeAttendanceProposals() {
+            document.getElementById('attendanceProposalsModal').classList.add('hidden');
+            if (document.body?.style) document.body.style.overflow = attendanceProposalsPreviousOverflow;
+            if (attendanceProposalsReturnFocus?.focus) attendanceProposalsReturnFocus.focus();
+        }
+
+        async function fetchAttendanceProposalHistory(forExport) {
+            const month = document.getElementById('attendanceHistoryMonth').value;
+            if (!/^\d{4}-\d{2}$/.test(month)) throw new Error('Seleziona un mese valido.');
+            const start = `${month}-01`;
+            const next = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 1));
+            const end = window.AttendanceUtils.addDays(next.toISOString().slice(0, 10), -1);
+            const rows = [];
+            while (true) {
+                const { data, error } = await window.supabaseClient.rpc('attendance_proposal_history', {
+                    p_from: start, p_to: end,
+                    p_employee: document.getElementById('attendanceHistoryEmployee').value || null,
+                    p_export: forExport
+                }).range(rows.length, rows.length + 499);
+                if (error) throw error;
+                if (!Array.isArray(data)) throw new Error('Risposta cronologia non valida.');
+                rows.push(...data);
+                if (data.length < 500) return rows;
+            }
+        }
+
+        function attendanceHistoryText(row) {
+            const actions = { requested: 'Richiesta', proposed: 'Proposta', revision_requested: 'Rifiutata dal dipendente',
+                accepted: 'Accettata', cancelled: 'Annullata', kept: 'Turno mantenuto', deleted_snapshot: 'Storico del turno eliminato' };
+            const detail = row.detail || {};
+            const format = values => {
+                if (!values) return '—';
+                const shifts = Array.isArray(values) ? values : [values];
+                return shifts.length ? shifts.map(item => item.missing ? 'Nessuna timbratura' :
+                    `${item.data || '—'} ${item.ora_ingresso || '—'}–${item.ora_uscita || '—'} (${item.data_uscita || item.data || '—'}) pausa ${item.pausa_inizio || '—'}–${item.pausa_fine || '—'}${item.stato ? ` · ${item.stato}` : ''}`).join(' | ') : 'Nessuna timbratura';
+            };
+            return [row.day, row.employee_name, actions[row.action] || row.action, `Revisione ${row.revision}`,
+                row.created_at, row.actor_name, detail.source ? `Campione: ${detail.source}` : '', detail.reason || detail.note || '',
+                detail.before || detail.row ? `Prima: ${format(detail.before || detail.row)}` : '',
+                detail.after ? `Dopo: ${format(detail.after)}` : '',
+                Array.isArray(detail.history) && detail.history.length ? detail.history.map(item =>
+                    `Storico ${item.campo_modificato || 'campo'}: ${item.valore_vecchio ?? '—'} → ${item.valore_nuovo ?? '—'} · ${item.motivo || '—'}`).join('\n') : '',
+                detail.values && Object.keys(detail.values).length ? `Richiesto: ${JSON.stringify(detail.values)}` : '']
+                .filter(Boolean).join('\n');
+        }
+
+        function attendanceHistoryCard(row) {
+            const actions = {
+                requested: ['Richiesta', 'bg-blue-100 text-blue-800'],
+                proposed: ['Proposta', 'bg-amber-100 text-amber-800'],
+                revision_requested: ['Rifiutata dal dipendente', 'bg-red-100 text-red-800'],
+                accepted: ['Accettata', 'bg-emerald-100 text-emerald-800'],
+                cancelled: ['Annullata', 'bg-slate-200 text-slate-700'],
+                kept: ['Turno mantenuto', 'bg-slate-200 text-slate-700'],
+                deleted_snapshot: ['Storico turno eliminato', 'bg-slate-200 text-slate-700']
+            };
+            const fields = {
+                data: 'Data ingresso', data_uscita: 'Data uscita', ora_ingresso: 'Ingresso',
+                ora_uscita: 'Uscita', pausa_inizio: 'Inizio pausa', pausa_fine: 'Fine pausa',
+                pausa_minuti: 'Pausa (minuti)', tipo: 'Tipo', stato: 'Stato', note: 'Note'
+            };
+            const timeFields = new Set(['ora_ingresso', 'ora_uscita', 'pausa_inizio', 'pausa_fine']);
+            const dateFields = new Set(['data', 'data_uscita']);
+            const make = (tag, className, text) => {
+                const element = document.createElement(tag);
+                element.className = className;
+                if (text !== undefined) element.textContent = text;
+                return element;
+            };
+            const formatDate = value => {
+                const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value ?? ''));
+                return match ? `${match[3]}/${match[2]}/${match[1]}` : String(value ?? '—');
+            };
+            const formatValue = (key, value) => {
+                if (value === null || value === undefined || value === '') return '—';
+                if (dateFields.has(key)) return formatDate(value);
+                if (timeFields.has(key)) {
+                    const match = /^(\d{2}:\d{2})(?::(\d{2})(?:\.\d+)?)?$/.exec(String(value));
+                    if (match) return match[2] && match[2] !== '00' ? `${match[1]}:${match[2]}` : match[1];
+                }
+                return typeof value === 'object' ? JSON.stringify(value) : String(value);
+            };
+            const appendFields = (container, values, keys) => {
+                const grid = make('dl', 'grid grid-cols-2 gap-x-3 gap-y-2 text-sm');
+                keys.forEach(key => {
+                    const group = make('div', 'min-w-0');
+                    group.appendChild(make('dt', 'text-xs text-slate-500', fields[key] || key.replaceAll('_', ' ')));
+                    const value = make('dd', 'font-semibold text-slate-800 break-words', formatValue(key, values[key]));
+                    if (timeFields.has(key) && values[key]) value.title = String(values[key]);
+                    group.appendChild(value);
+                    grid.appendChild(group);
+                });
+                container.appendChild(grid);
+            };
+            const appendSnapshots = (container, label, values, color) => {
+                const section = make('section', `rounded-xl border p-3 ${color}`);
+                section.appendChild(make('h5', 'text-xs font-bold uppercase tracking-wide mb-2', label));
+                const shifts = Array.isArray(values) ? values : [values];
+                if (!shifts.length) section.appendChild(make('p', 'text-sm text-slate-600', 'Nessuna timbratura'));
+                shifts.forEach((shift, index) => {
+                    const item = make('div', 'rounded-lg bg-white p-3 mb-2 last:mb-0');
+                    if (shifts.length > 1) item.appendChild(make('p', 'mb-2 text-xs font-bold text-slate-600', `Turno ${index + 1}`));
+                    if (!shift || typeof shift !== 'object' || Array.isArray(shift)) {
+                        item.appendChild(make('p', 'text-sm text-slate-600', 'Dati del turno non disponibili'));
+                    } else if (shift.missing === true) {
+                        item.appendChild(make('p', 'text-sm text-slate-700', `Nessuna timbratura${shift.data ? ` · ${formatDate(shift.data)}` : ''}`));
+                    } else {
+                        const keys = Object.keys(fields).filter(key => Object.prototype.hasOwnProperty.call(shift, key));
+                        if (keys.length) appendFields(item, shift, keys);
+                        else item.appendChild(make('p', 'text-sm text-slate-600', 'Dettagli del turno non disponibili'));
+                    }
+                    section.appendChild(item);
+                });
+                container.appendChild(section);
+            };
+
+            const detail = row.detail && typeof row.detail === 'object' ? row.detail : {};
+            const [action, badge] = actions[row.action] || [row.action || 'Evento', 'bg-slate-200 text-slate-700'];
+            const card = make('article', 'overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-violet-200 hover:shadow-md sm:p-5');
+            const header = make('div', 'flex flex-wrap items-start justify-between gap-2');
+            const heading = make('div', 'min-w-0');
+            heading.appendChild(make('h4', 'font-bold text-slate-900 break-words', row.employee_name || 'Dipendente non disponibile'));
+            heading.appendChild(make('p', 'mt-1 text-sm font-medium text-slate-500', `Giornata: ${formatDate(row.day)}`));
+            header.appendChild(heading);
+            header.appendChild(make('span', `inline-flex shrink-0 items-center rounded-full px-3 py-1 text-xs font-bold ${badge}`, action));
+            card.appendChild(header);
+
+            const recorded = new Date(row.created_at);
+            const recordedLabel = row.created_at && !Number.isNaN(recorded.getTime())
+                ? new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', dateStyle: 'short', timeStyle: 'short' }).format(recorded)
+                : row.created_at || 'data non disponibile';
+            const metadata = [`Registrato: ${recordedLabel}`];
+            if (row.actor_name) metadata.push(`Da: ${row.actor_name}`);
+            if (row.revision != null) metadata.push(`Revisione ${row.revision}`);
+            card.appendChild(make('p', 'mt-3 border-t border-slate-100 pt-3 text-xs font-medium text-slate-500', metadata.join(' · ')));
+            if (detail.source) card.appendChild(make('p', 'mt-2 text-sm text-slate-700 break-words', `Allineamento con: ${detail.source}`));
+            if (detail.reason) card.appendChild(make('p', 'mt-2 text-sm text-slate-700 whitespace-pre-wrap break-words', `Motivo: ${detail.reason}`));
+            if (detail.note) card.appendChild(make('p', 'mt-2 text-sm text-slate-700 whitespace-pre-wrap break-words', `Nota: ${detail.note}`));
+            if (Number.isInteger(detail.shift_index) && detail.shift_index >= 0) {
+                card.appendChild(make('p', 'mt-2 text-xs font-bold text-slate-600', `Turno ${detail.shift_index + 1}`));
+            }
+
+            const before = detail.before ?? detail.row;
+            const hasBefore = before !== undefined && before !== null;
+            const hasAfter = detail.after !== undefined && detail.after !== null;
+            if (hasBefore || hasAfter) {
+                const comparison = make('div', 'mt-4 grid grid-cols-1 md:grid-cols-2 gap-3');
+                if (hasBefore) appendSnapshots(comparison, 'Orario precedente', before, 'border-red-200 bg-red-50 text-red-800');
+                if (hasAfter) appendSnapshots(comparison, row.action === 'accepted' ? 'Orario accettato' : 'Orario proposto',
+                    detail.after, 'border-emerald-200 bg-emerald-50 text-emerald-800');
+                card.appendChild(comparison);
+            }
+            if (detail.values && typeof detail.values === 'object' && !Array.isArray(detail.values) && Object.keys(detail.values).length) {
+                const requested = make('section', 'mt-4 rounded-xl border border-blue-200 bg-blue-50 p-3');
+                requested.appendChild(make('h5', 'mb-2 text-xs font-bold uppercase tracking-wide text-blue-800', 'Modifiche richieste'));
+                appendFields(requested, detail.values, Object.keys(detail.values));
+                card.appendChild(requested);
+            }
+            if (Array.isArray(detail.history) && detail.history.length) {
+                const history = make('section', 'mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3');
+                history.appendChild(make('h5', 'mb-2 text-xs font-bold uppercase tracking-wide text-slate-700', 'Storico del turno'));
+                detail.history.forEach(item => {
+                    const key = item.campo_modificato || 'campo';
+                    const text = `${fields[key] || key}: ${formatValue(key, item.valore_vecchio)} → ${formatValue(key, item.valore_nuovo)}${item.motivo ? ` · ${item.motivo}` : ''}`;
+                    history.appendChild(make('p', 'mt-1 text-sm text-slate-700 whitespace-pre-wrap break-words', text));
+                });
+                card.appendChild(history);
+            }
+            return card;
+        }
+
+        async function loadAttendanceProposalHistory() {
+            const target = document.getElementById('attendanceProposalHistory');
+            const summary = document.getElementById('attendanceHistorySummary');
+            target.textContent = 'Caricamento…';
+            summary.textContent = 'Caricamento cronologia…';
+            try {
+                const rows = await fetchAttendanceProposalHistory(false);
+                target.replaceChildren();
+                const employees = new Set(rows.map(row => row.employee_name).filter(Boolean)).size;
+                summary.textContent = `${rows.length} ${rows.length === 1 ? 'evento' : 'eventi'} · ${employees} ${employees === 1 ? 'dipendente' : 'dipendenti'} nel periodo selezionato`;
+                if (!rows.length) target.textContent = 'Nessuna modifica nel periodo selezionato.';
+                rows.forEach(row => target.appendChild(attendanceHistoryCard(row)));
+            } catch (error) {
+                summary.textContent = 'Cronologia non disponibile.';
+                target.textContent = 'Impossibile caricare la cronologia: ' + error.message;
+            }
+        }
+
+        async function exportAttendanceProposalHistory(format) {
+            try {
+                const rows = await fetchAttendanceProposalHistory(format === 'csv');
+                if (!rows.length) throw new Error('Nessuna modifica nel periodo.');
+                const month = document.getElementById('attendanceHistoryMonth').value;
+                if (format === 'csv') {
+                    const cell = value => {
+                        let text = String(value ?? '');
+                        if (/^[\s]*[=+\-@\t\r]/.test(text)) text = "'" + text;
+                        return `"${text.replaceAll('"', '""')}"`;
+                    };
+                    const csv = ['Data;Dipendente;Azione;Revisione;Registrato;Autore;Dettagli',
+                        ...rows.map(row => [row.day, row.employee_name, row.action, row.revision, row.created_at,
+                            row.actor_name, attendanceHistoryText(row)].map(cell).join(';'))].join('\r\n');
+                    const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }));
+                    const link = document.createElement('a');
+                    link.href = url; link.download = `modifiche-orari-${month}.csv`; link.click();
+                    URL.revokeObjectURL(url);
+                } else {
+                    if (typeof html2pdf !== 'function') throw new Error('Generatore PDF non disponibile.');
+                    const content = document.createElement('div');
+                    content.style.padding = '20px';
+                    const title = document.createElement('h2');
+                    title.textContent = `Cronologia modifiche orari · ${month}`;
+                    content.appendChild(title);
+                    rows.forEach(row => {
+                        const item = document.createElement('p');
+                        item.style.cssText = 'white-space:pre-wrap;page-break-inside:avoid;border-bottom:1px solid #ccc;padding:10px 0';
+                        item.textContent = attendanceHistoryText(row);
+                        content.appendChild(item);
+                    });
+                    await html2pdf().set({ margin: 10, filename: `modifiche-orari-${month}.pdf`,
+                        jsPDF: { unit: 'mm', format: 'a4' }, pagebreak: { mode: ['css', 'legacy'] } }).from(content).save();
+                }
+            } catch (error) {
+                showNotification('Impossibile esportare la cronologia: ' + error.message, 'error');
+            }
+        }
+
+        async function resubmitAttendanceOperation(proposal, kind, values, errorElement, button) {
+            const reason = prompt('Motivo della nuova proposta:');
+            if (reason === null) return;
+            if (!reason.trim()) { errorElement.textContent = 'Inserisci il motivo.'; errorElement.classList.remove('hidden'); return; }
+            button.disabled = true;
+            try {
+                const { data: row, error: loadError } = await window.supabaseClient.from('timbrature')
+                    .select('updated_at').eq('id', proposal.attendance_id).maybeSingle();
+                if (loadError) throw loadError;
+                if (!row) throw new Error('Timbratura non disponibile.');
+                const { error } = await window.supabaseClient.rpc('propose_attendance_admin_operation', {
+                    p_kind: kind, p_attendance_id: proposal.attendance_id,
+                    p_expected_updated_at: row.updated_at, p_reason: reason.trim(), p_values: values,
+                    p_existing_proposal: proposal.id, p_expected_revision: proposal.revision
+                });
+                if (error) throw error;
+                await loadAttendanceProposals();
+            } catch (err) {
+                errorElement.textContent = err.message;
+                errorElement.classList.remove('hidden');
+            } finally { button.disabled = false; }
+        }
+
+        async function loadAttendanceProposals() {
+            const list = document.getElementById('attendanceProposalsList');
+            const errorElement = document.getElementById('attendanceProposalsError');
+            const count = document.getElementById('attendanceProposalsCount');
+            errorElement.classList.add('hidden');
+            count.textContent = '…';
+            list.textContent = 'Caricamento richieste…';
+            try {
+                const proposals = [];
+                while (true) {
+                    const { data, error } = await window.supabaseClient.from('attendance_proposals').select('*')
+                        .in('status', ['requested', 'pending', 'revision_requested'])
+                        .order('created_at', { ascending: false }).order('id', { ascending: false })
+                        .range(proposals.length, proposals.length + 499);
+                    if (error) throw error;
+                    proposals.push(...data);
+                    if (data.length < 500) break;
+                }
+                list.replaceChildren();
+                count.textContent = String(proposals.length);
+                if (!proposals.length) {
+                    const empty = document.createElement('div');
+                    empty.className = 'rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-5 py-10 text-center';
+                    const title = document.createElement('h4');
+                    title.className = 'font-bold text-slate-800';
+                    title.textContent = 'Nessuna richiesta in sospeso';
+                    const description = document.createElement('p');
+                    description.className = 'mt-1 text-sm text-slate-500';
+                    description.textContent = 'Le nuove richieste e proposte dei dipendenti compariranno qui.';
+                    empty.appendChild(title);
+                    empty.appendChild(description);
+                    list.appendChild(empty);
+                    return;
+                }
+                for (const proposal of proposals) {
+                    const card = document.createElement('section');
+                    card.className = 'rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-indigo-200 hover:shadow-md sm:p-5';
+                    const employee = allEmployees.find(item => item.id === proposal.employee_id);
+                    const header = document.createElement('div');
+                    header.className = 'flex flex-wrap items-start justify-between gap-3';
+                    const identity = document.createElement('div');
+                    identity.className = 'min-w-0';
+                    const title = document.createElement('h4');
+                    title.className = 'break-words text-base font-extrabold text-slate-900';
+                    title.textContent = employee ? `${employee.nome} ${employee.cognome}` : 'Dipendente';
+                    identity.appendChild(title);
+                    const dayLabel = /^\d{4}-\d{2}-\d{2}$/.test(proposal.day || '')
+                        ? new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
+                            .format(new Date(`${proposal.day}T12:00:00Z`))
+                        : proposal.day || 'Data non disponibile';
+                    const day = document.createElement('p');
+                    day.className = 'mt-1 text-sm font-medium text-slate-500';
+                    day.textContent = dayLabel;
+                    identity.appendChild(day);
+                    header.appendChild(identity);
+                    const info = document.createElement('p');
+                    const statuses = {
+                        requested: ['Richiesta dipendente', 'bg-blue-100 text-blue-800'],
+                        pending: ['In attesa di accettazione', 'bg-amber-100 text-amber-800'],
+                        revision_requested: ['Rifiutata dal dipendente', 'bg-rose-100 text-rose-800']
+                    };
+                    const kinds = {
+                        create: 'Nuova timbratura', edit: 'Modifica turno', delete: 'Eliminazione turno',
+                        decision: 'Decisione', alignment_day: 'Allineamento giornata', alignment_month: 'Allineamento mese'
+                    };
+                    const [statusLabel, statusClass] = statuses[proposal.status] || [proposal.status || 'Stato non disponibile', 'bg-slate-100 text-slate-700'];
+                    const badge = document.createElement('span');
+                    badge.className = `inline-flex shrink-0 rounded-full px-3 py-1 text-xs font-bold ${statusClass}`;
+                    badge.textContent = statusLabel;
+                    header.appendChild(badge);
+                    card.appendChild(header);
+                    const type = document.createElement('p');
+                    type.className = 'mt-3 text-xs font-bold uppercase tracking-wide text-indigo-700';
+                    type.textContent = kinds[proposal.kind] || 'Proposta orario';
+                    card.appendChild(type);
+                    info.className = 'mt-2 rounded-xl bg-slate-50 px-3 py-2 text-sm leading-relaxed text-slate-700';
+                    info.textContent = proposal.reason || 'Nessun motivo aggiuntivo specificato.';
+                    card.appendChild(info);
+                    if (proposal.kind === 'decision') {
+                        const decision = document.createElement('p');
+                        decision.className = 'mt-2 text-sm font-bold text-slate-800';
+                        decision.textContent = `Decisione proposta: ${proposal.after_values?.stato === 'approved' ? 'approvazione' : 'rifiuto'}`;
+                        card.appendChild(decision);
+                    }
+                    for (const [heading, values] of [['Prima', proposal.before_values], ['Proposta', proposal.after_values]]) {
+                        if (!values) continue;
+                        const comparison = document.createElement('section');
+                        comparison.className = `mt-3 rounded-xl border p-3 ${heading === 'Prima' ? 'border-slate-200 bg-slate-50' : 'border-indigo-200 bg-indigo-50/60'}`;
+                        const comparisonTitle = document.createElement('h5');
+                        comparisonTitle.className = `mb-2 text-xs font-extrabold uppercase tracking-wide ${heading === 'Prima' ? 'text-slate-600' : 'text-indigo-800'}`;
+                        comparisonTitle.textContent = heading === 'Prima' ? 'Orario attuale' : 'Orario proposto';
+                        comparison.appendChild(comparisonTitle);
+                        const rows = [...(Array.isArray(values) ? values : [values])];
+                        const shifts = document.createElement('div');
+                        shifts.className = 'grid grid-cols-1 gap-2 sm:grid-cols-2';
+                        if (!rows.length) rows.push({ missing: true });
+                        rows.forEach((row, index) => {
+                            const shiftData = row && typeof row === 'object' && !Array.isArray(row) ? row : {};
+                            const shift = document.createElement('div');
+                            shift.className = 'rounded-lg bg-white/90 p-3';
+                            const shiftTitle = document.createElement('p');
+                            shiftTitle.className = 'text-xs font-bold text-slate-500';
+                            const shiftDay = shiftData.data || proposal.day;
+                            const formattedShiftDay = /^\d{4}-\d{2}-\d{2}$/.test(shiftDay || '')
+                                ? `${shiftDay.slice(8, 10)}/${shiftDay.slice(5, 7)}/${shiftDay.slice(0, 4)}`
+                                : shiftDay || 'Data non disponibile';
+                            shiftTitle.textContent = rows.length > 1 ? `Turno ${index + 1} · ${formattedShiftDay}` : formattedShiftDay;
+                            shift.appendChild(shiftTitle);
+                            const times = document.createElement('p');
+                            times.className = 'mt-1 text-sm font-bold text-slate-900';
+                            const clock = value => /^\d{2}:\d{2}/.test(String(value || '')) ? String(value).slice(0, 5) : value || '—';
+                            times.textContent = shiftData.missing
+                                ? 'Nessuna timbratura'
+                                : `${clock(shiftData.ora_ingresso)} → ${clock(shiftData.ora_uscita)}`;
+                            shift.appendChild(times);
+                            if (!shiftData.missing) {
+                                const pause = document.createElement('p');
+                                pause.className = 'mt-1 text-xs text-slate-600';
+                                const exitDay = shiftData.data_uscita || shiftData.data || proposal.day;
+                                const formattedExitDay = /^\d{4}-\d{2}-\d{2}$/.test(exitDay || '')
+                                    ? `${exitDay.slice(8, 10)}/${exitDay.slice(5, 7)}/${exitDay.slice(0, 4)}`
+                                    : exitDay || '—';
+                                pause.textContent = `Pausa ${clock(shiftData.pausa_inizio)}–${clock(shiftData.pausa_fine)} · uscita ${formattedExitDay}`;
+                                shift.appendChild(pause);
+                            }
+                            shifts.appendChild(shift);
+                        });
+                        comparison.appendChild(shifts);
+                        card.appendChild(comparison);
+                    }
+                    if (proposal.source_name) {
+                        const source = document.createElement('p');
+                        source.className = 'mt-3 text-sm font-medium text-slate-600';
+                        source.textContent = `Allineamento con ${proposal.source_name}`;
+                        card.appendChild(source);
+                    }
+                    if (proposal.kind === 'alignment_month' && proposal.alignment_payload?.shift_decisions) {
+                        const decisions = proposal.alignment_payload.shift_decisions;
+                        const rows = Array.isArray(proposal.after_values) ? proposal.after_values : [];
+                        rows.forEach((row, index) => {
+                            const decision = decisions[String(index)];
+                            const line = document.createElement('p');
+                            line.className = 'text-sm mt-2';
+                            const status = decision?.status === 'accepted' ? 'Accettato' :
+                                decision?.status === 'revision_requested' ? 'Rifiutato' : 'In attesa';
+                            line.textContent = `Turno ${index + 1} · ${row?.data || 'Data non disponibile'} · ${status}` +
+                                (decision?.note ? ` · Motivo: ${decision.note}` : '');
+                            card.appendChild(line);
+                        });
+                        const warning = document.createElement('p');
+                        warning.className = 'text-sm mt-2 font-semibold';
+                        warning.textContent = 'I turni già accettati restano validi anche se la pratica viene chiusa o annullata.';
+                        card.appendChild(warning);
+                    }
+                    if (proposal.requested_values && Object.keys(proposal.requested_values).length) {
+                        const requested = document.createElement('p');
+                        requested.className = 'text-sm mt-2';
+                        requested.textContent = 'Orari richiesti: ' + Object.entries(proposal.requested_values)
+                            .map(([key, value]) => `${key.replaceAll('_', ' ')}: ${value ?? 'rimuovere'}`).join(' · ');
+                        card.appendChild(requested);
+                    }
+                    if (proposal.employee_note) {
+                        const note = document.createElement('p');
+                        note.className = 'mt-3 rounded-xl border border-sky-100 bg-sky-50 px-3 py-2 text-sm text-sky-900';
+                        note.textContent = `Nota dipendente: ${proposal.employee_note}`;
+                        card.appendChild(note);
+                    }
+                    const actions = document.createElement('div');
+                    actions.className = 'mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-4';
+                    const edit = document.createElement('button');
+                    edit.type = 'button';
+                    edit.className = 'inline-flex min-h-10 items-center rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm font-bold text-indigo-800 transition hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50';
+                    edit.textContent = 'Modifica proposta';
+                    if (['alignment_day', 'alignment_month', 'create'].includes(proposal.kind)) {
+                        edit.disabled = true;
+                        edit.textContent = 'Modifica non disponibile';
+                        edit.title = 'Per modificare, annulla la proposta e creane una nuova.';
+                    }
+                    edit.onclick = async () => {
+                        try {
+                            const { data, error } = await window.supabaseClient.from('timbrature').select('*')
+                                .eq('id', proposal.attendance_id).maybeSingle();
+                            if (error) throw error;
+                            if (!data) throw new Error('Timbratura non disponibile.');
+                            closeAttendanceProposals();
+                            const displayed = { ...data, ...(proposal.after_values || {}),
+                                ...(proposal.status === 'pending' ? {} : proposal.requested_values || {}) };
+                            openEditModal(displayed);
+                            editingAttendanceOriginal = data;
+                            editingAttendanceProposal = proposal;
+                            if ((data.pausa_inizio || data.pausa_fine) && !displayed.pausa_inizio && !displayed.pausa_fine)
+                                document.getElementById('editPausaRimossa').value = 'true';
+                        } catch (err) {
+                            errorElement.textContent = err.message;
+                            errorElement.classList.remove('hidden');
+                        }
+                    };
+                    actions.appendChild(edit);
+                    if (proposal.status === 'revision_requested' && proposal.kind === 'delete') {
+                        const retryDelete = document.createElement('button');
+                        retryDelete.type = 'button';
+                        retryDelete.className = 'inline-flex min-h-10 items-center rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-bold text-rose-800 transition hover:bg-rose-100';
+                        retryDelete.textContent = 'Proponi nuovamente eliminazione';
+                        retryDelete.onclick = () => resubmitAttendanceOperation(proposal, 'delete', {}, errorElement, retryDelete);
+                        actions.appendChild(retryDelete);
+                    }
+                    if (proposal.status === 'revision_requested' && proposal.kind === 'decision') {
+                        for (const [decision, label] of [['approved', 'Proponi approvazione'], ['rejected', 'Proponi rifiuto']]) {
+                            const retryDecision = document.createElement('button');
+                            retryDecision.type = 'button';
+                            retryDecision.className = 'inline-flex min-h-10 items-center rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm font-bold text-indigo-800 transition hover:bg-indigo-100';
+                            retryDecision.textContent = label;
+                            retryDecision.onclick = () => resubmitAttendanceOperation(proposal, 'decision', { stato: decision }, errorElement, retryDecision);
+                            actions.appendChild(retryDecision);
+                        }
+                    }
+                    if (['requested', 'revision_requested'].includes(proposal.status)) {
+                        const keep = document.createElement('button');
+                        keep.type = 'button';
+                        keep.className = 'inline-flex min-h-10 items-center rounded-xl bg-emerald-700 px-3 py-2 text-sm font-bold text-white transition hover:bg-emerald-800 disabled:cursor-wait disabled:opacity-60';
+                        keep.textContent = proposal.kind === 'alignment_month' && proposal.alignment_payload?.shift_decisions
+                            ? 'Mantieni i turni rifiutati e chiudi' : 'Mantieni il turno e chiudi';
+                        keep.onclick = async () => {
+                            const reason = prompt('Motivo del mantenimento:');
+                            if (reason === null) return;
+                            if (!reason.trim()) { errorElement.textContent = 'Inserisci il motivo.'; errorElement.classList.remove('hidden'); return; }
+                            keep.disabled = true;
+                            try {
+                                const { error } = await window.supabaseClient.rpc('keep_attendance_proposal', {
+                                    p_id: proposal.id, p_revision: proposal.revision, p_reason: reason.trim()
+                                });
+                                if (error) throw error;
+                                await loadAttendanceProposals();
+                            } catch (err) {
+                                errorElement.textContent = err.message;
+                                errorElement.classList.remove('hidden');
+                            } finally { keep.disabled = false; }
+                        };
+                        actions.appendChild(keep);
+                    }
+                    const cancel = document.createElement('button');
+                    cancel.type = 'button';
+                    cancel.className = 'inline-flex min-h-10 items-center rounded-xl border border-rose-200 bg-white px-3 py-2 text-sm font-bold text-rose-700 transition hover:bg-rose-50 disabled:cursor-wait disabled:opacity-60';
+                    cancel.textContent = 'Annulla proposta';
+                    cancel.onclick = async () => {
+                        const reason = prompt('Motivo dell’annullamento:');
+                        if (reason === null) return;
+                        if (!reason.trim()) { errorElement.textContent = 'Inserisci il motivo.'; errorElement.classList.remove('hidden'); return; }
+                        cancel.disabled = true;
+                        try {
+                            const { error } = await window.supabaseClient.rpc('cancel_attendance_proposal', {
+                                p_id: proposal.id, p_revision: proposal.revision, p_reason: reason.trim()
+                            });
+                            if (error) throw error;
+                            await loadAttendanceProposals();
+                        } catch (err) {
+                            errorElement.textContent = err.message;
+                            errorElement.classList.remove('hidden');
+                        } finally { cancel.disabled = false; }
+                    };
+                    actions.appendChild(cancel);
+                    card.appendChild(actions);
+                    list.appendChild(card);
+                }
+            } catch (err) {
+                list.replaceChildren();
+                count.textContent = '—';
+                errorElement.textContent = 'Impossibile caricare le proposte: ' + err.message;
+                errorElement.classList.remove('hidden');
             }
         }
 
         // Apri modal modifica timbratura
         function openEditModal(timbratura) {
+            editingAttendanceProposal = null;
+            editingAttendanceOriginal = timbratura;
             document.getElementById('editTimbratureId').value = timbratura.id;
             document.getElementById('editData').value = timbratura.data;
             document.getElementById('editTipo').value = timbratura.tipo;
@@ -2125,6 +3529,7 @@
             const date = new Date(`${timbratura.data}T12:00:00`).toLocaleDateString('it-IT');
             document.getElementById('deleteTimbraturaDetails').textContent =
                 `${date} · ${window.AttendanceUtils.entryLabel(timbratura)} – ${window.AttendanceUtils.exitLabel(timbratura)}`;
+            document.getElementById('deleteTimbraturaReason').value = '';
             document.getElementById('deleteTimbraturaError').classList.add('hidden');
             document.getElementById('deleteTimbraturaModal').showModal();
             lucide.createIcons();
@@ -2143,41 +3548,50 @@
             const confirmButton = document.getElementById('deleteTimbraturaConfirm');
             const cancelButton = document.getElementById('deleteTimbraturaCancel');
             const errorMessage = document.getElementById('deleteTimbraturaError');
+            const reason = document.getElementById('deleteTimbraturaReason').value.trim();
+            if (!reason) {
+                errorMessage.textContent = 'Inserisci il motivo.';
+                errorMessage.classList.remove('hidden');
+                return;
+            }
+            const timbratura = allTimbrature.find(row => row.id === timbratureId);
+            if (!timbratura) {
+                errorMessage.textContent = 'Timbratura non disponibile. Aggiorna la pagina.';
+                errorMessage.classList.remove('hidden');
+                return;
+            }
             deletingTimbratura = true;
             confirmButton.disabled = true;
             cancelButton.disabled = true;
-            confirmButton.textContent = 'Eliminazione in corso...';
+            confirmButton.textContent = 'Invio in corso...';
             errorMessage.classList.add('hidden');
             try {
-                const { data, error } = await window.supabaseClient
-                    .from('timbrature')
-                    .delete()
-                    .eq('id', timbratureId)
-                    .select('id');
+                const { data, error } = await window.supabaseClient.rpc('propose_attendance_admin_operation', {
+                    p_kind: 'delete', p_attendance_id: timbratureId,
+                    p_expected_updated_at: timbratura.updated_at ?? null, p_reason: reason, p_values: {}
+                });
                 if (error) throw error;
-                if (!data?.some(row => row.id === timbratureId)) {
-                    throw new Error('Timbratura non eliminata. Verifica i permessi o aggiorna la pagina.');
-                }
+                if (typeof data !== 'string' || !data) throw new Error('Risposta proposta non valida.');
             } catch (err) {
                 console.error('Errore eliminazione timbratura:', err);
-                errorMessage.textContent = 'Impossibile eliminare la timbratura: ' + err.message;
+                errorMessage.textContent = 'Impossibile proporre l’eliminazione: ' + err.message;
                 errorMessage.classList.remove('hidden');
                 return;
             } finally {
                 deletingTimbratura = false;
                 confirmButton.disabled = false;
                 cancelButton.disabled = false;
-                confirmButton.textContent = 'Elimina timbratura';
+                confirmButton.textContent = 'Invia proposta';
             }
             closeDeleteTimbraturaModal();
             closeEditModal();
-            showNotification('✅ Timbratura eliminata', 'success');
+            showNotification('Eliminazione proposta. Il turno resta valido fino all’accettazione.', 'success');
             try {
                 await loadData();
                 await loadLiveStatus();
             } catch (err) {
                 console.error('Errore aggiornamento dopo eliminazione:', err);
-                showNotification('Timbratura eliminata, ma aggiornamento dei dati non riuscito: ' + err.message, 'error');
+                showNotification('Proposta inviata, ma aggiornamento dei dati non riuscito: ' + err.message, 'error');
             }
         }
 
@@ -2209,7 +3623,8 @@
 
 
             // Recupera timbratura originale
-            const originalTimbratura = allTimbrature.find(t => t.id === timbratureId);
+            const originalTimbratura = editingAttendanceOriginal?.id === timbratureId
+                ? editingAttendanceOriginal : allTimbrature.find(t => t.id === timbratureId);
             if (!originalTimbratura) {
                 showNotification('❌ Timbratura non trovata', 'error');
                 return;
@@ -2234,7 +3649,7 @@
                 }
                 if (breakChanged || intervalChanged) {
                     const resetBreak = breakChanged || newData !== originalTimbratura.data;
-                    breakValues = window.AttendanceUtils.manualBreak({
+                    const validatedBreak = window.AttendanceUtils.manualBreak({
                         ...originalTimbratura,
                         ...intervalValues,
                         ...(resetBreak ? {
@@ -2244,143 +3659,38 @@
                             pausa_fine_at: null
                         } : {})
                     });
-                    if (!breakChanged && !originalTimbratura.pausa_inizio && !originalTimbratura.pausa_inizio_at) {
-                        breakValues = {};
-                    }
+                    if (resetBreak) breakValues = validatedBreak;
                 }
             } catch (err) {
                 showNotification('❌ ' + err.message, 'error');
                 return;
             }
-            const modifiche = [];
-            if (intervalChanged && newUscita) {
-                modifiche.push({
-                    timbratura_id: timbratureId, campo_modificato: 'data_uscita',
-                    valore_vecchio: originalTimbratura.data_uscita || null,
-                    valore_nuovo: intervalValues.data_uscita,
-                    motivo, modificato_da: currentUser.id
-                });
-            }
-            if (originalTimbratura.data !== newData) {
-                modifiche.push({
-                    timbratura_id: timbratureId,
-                    campo_modificato: 'data',
-                    valore_vecchio: originalTimbratura.data,
-                    valore_nuovo: newData,
-                    motivo: motivo,
-                    modificato_da: currentUser.id
-                });
-            }
-            if (originalTimbratura.tipo !== newTipo) {
-                modifiche.push({
-                    timbratura_id: timbratureId,
-                    campo_modificato: 'tipo',
-                    valore_vecchio: originalTimbratura.tipo,
-                    valore_nuovo: newTipo,
-                    motivo: motivo,
-                    modificato_da: currentUser.id
-                });
-            }
-            if (!sameClock(originalTimbratura.ora_ingresso, newIngresso)) {
-                modifiche.push({
-                    timbratura_id: timbratureId,
-                    campo_modificato: 'ora_ingresso',
-                    valore_vecchio: originalTimbratura.ora_ingresso || null,
-                    valore_nuovo: newIngresso,
-                    motivo: motivo,
-                    modificato_da: currentUser.id
-                });
-            }
-            if (!sameClock(originalTimbratura.ora_uscita, newUscita)) {
-                modifiche.push({
-                    timbratura_id: timbratureId,
-                    campo_modificato: 'ora_uscita',
-                    valore_vecchio: originalTimbratura.ora_uscita || null,
-                    valore_nuovo: newUscita,
-                    motivo: motivo,
-                    modificato_da: currentUser.id
-                });
-            }
-            if (!sameClock(originalTimbratura.pausa_inizio, newPausaInizio)) {
-                modifiche.push({
-                    timbratura_id: timbratureId,
-                    campo_modificato: 'pausa_inizio',
-                    valore_vecchio: originalTimbratura.pausa_inizio || null,
-                    valore_nuovo: newPausaInizio || null,
-                    motivo: motivo,
-                    modificato_da: currentUser.id
-                });
-            }
-            if (!sameClock(originalTimbratura.pausa_fine, newPausaFine)) {
-                modifiche.push({
-                    timbratura_id: timbratureId,
-                    campo_modificato: 'pausa_fine',
-                    valore_vecchio: originalTimbratura.pausa_fine || null,
-                    valore_nuovo: newPausaFine || null,
-                    motivo: motivo,
-                    modificato_da: currentUser.id
-                });
-            }
-            if (breakChanged && Number(originalTimbratura.pausa_minuti || 0) !== breakValues.pausa_minuti) {
-                modifiche.push({
-                    timbratura_id: timbratureId,
-                    campo_modificato: 'pausa_minuti',
-                    valore_vecchio: String(originalTimbratura.pausa_minuti || 0),
-                    valore_nuovo: String(breakValues.pausa_minuti),
-                    motivo,
-                    modificato_da: currentUser.id
-                });
-            }
-            if ((originalTimbratura.note || '') !== newNote) {
-                modifiche.push({
-                    timbratura_id: timbratureId,
-                    campo_modificato: 'note',
-                    valore_vecchio: originalTimbratura.note || null,
-                    valore_nuovo: newNote || null,
-                    motivo: motivo,
-                    modificato_da: currentUser.id
-                });
-            }
-
             try {
-                // 1. Salva log modifiche (se tabella esiste)
-                if (modifiche.length > 0) {
-                    const { error: logError } = await window.supabaseClient
-                        .from('timbrature_modifiche')
-                        .insert(modifiche);
+                const { data: proposalId, error: updateError } = await window.supabaseClient
+                    .rpc('propose_attendance_edit', {
+                        p_attendance_id: timbratureId,
+                        p_expected_updated_at: originalTimbratura.updated_at ?? null,
+                        p_reason: motivo,
+                        p_values: {
+                            tipo: newTipo,
+                            ...intervalValues,
+                            ...breakValues,
+                            note: newNote || null
+                        },
+                        p_existing_proposal: editingAttendanceProposal?.id ?? null,
+                        p_expected_revision: editingAttendanceProposal?.revision ?? null
+                    });
 
-                    if (logError) {
-                        console.warn('⚠️ Tabella timbrature_modifiche non trovata, skip log modifiche:', logError);
-                    } else {
-                        console.log('✅ Log modifiche salvato:', modifiche.length, 'campi');
-                    }
-                }
+                if (updateError) throw updateError;
+                if (typeof proposalId !== 'string' || !proposalId) throw new Error('Risposta del database non valida.');
 
-                // 2. Aggiorna timbratura
-                const { error: updateError } = await window.supabaseClient
-                    .from('timbrature')
-                    .update({
-                        tipo: newTipo,
-                        ...intervalValues,
-                        ...breakValues,
-                        note: newNote || null,
-                        updated_at: new Date().toISOString()
-                    })
-                    .eq('id', timbratureId);
-
-                if (updateError) {
-                    console.error('❌ Errore aggiornamento timbratura:', updateError);
-                    showNotification('❌ Errore durante il salvataggio', 'error');
-                    return;
-                }
-
-                showNotification('✅ Timbratura modificata con successo!', 'success');
+                showNotification('✅ Proposta inviata: gli orari attuali restano validi fino all’accettazione.', 'success');
                 closeEditModal();
                 await loadData();
 
             } catch (err) {
                 console.error('❌ Errore durante il salvataggio:', err);
-                showNotification('❌ Errore imprevisto durante il salvataggio', 'error');
+                showNotification('❌ Errore durante il salvataggio: ' + err.message, 'error');
             }
         }
 
@@ -2822,17 +4132,39 @@
         }
 
         // Esporta CSV
-        function exportToCSV() {
+        async function exportToCSV() {
+            let rows;
+            try {
+                const query = window.supabaseClient.rpc('attendance_hours_export', {
+                    p_from: document.getElementById('filterStartDate').value || null,
+                    p_to: document.getElementById('filterEndDate').value || null,
+                    p_employee: document.getElementById('filterEmployee').value || null,
+                    p_type: document.getElementById('filterType').value || null
+                });
+                rows = (await window.AttendanceUtils.fetchAll(query)).map(row => ({
+                    ...window.AttendanceUtils.dailyRecord(row),
+                    user: allEmployees.find(employee => employee.id === row.user_id) || row.user
+                }));
+                if (rows.some(row => !row.user)) throw new Error('Dati del dipendente non disponibili.');
+            } catch (error) {
+                showNotification('Errore esportazione: ' + error.message, 'error');
+                return;
+            }
             let csv = 'Dipendente,Ruolo,Data,Tipo,Ingresso,Uscita,Ore Lavorate,Ore ordinarie giorno,Ore straordinarie giorno,Ore festive giorno,Ore notturne 22-06,Notturne festive,Stato calcolo fasce,Stato,Note\n';
             const exportedDays = new Set();
+            const cell = value => {
+                let text = String(value ?? '');
+                if (/^[\s]*[=+\-@\t\r]/.test(text)) text = "'" + text;
+                return `"${text.replaceAll('"', '""')}"`;
+            };
 
-            summaryTimbrature.filter(t => t.stato !== 'rejected' && t.stato !== 'rifiutato').forEach(t => {
+            rows.filter(t => t.stato !== 'rejected' && t.stato !== 'rifiutato').forEach(t => {
                 const hours = t.ore_lavorate ? t.ore_lavorate.toFixed(2) : '0.00';
                 const dayKey = `${t.user_id}:${t.data}`;
                 const firstForDay = !exportedDays.has(dayKey);
                 exportedDays.add(dayKey);
                 const dayRows = firstForDay
-                    ? summaryTimbrature.filter(row => row.user_id === t.user_id && row.data === t.data &&
+                    ? rows.filter(row => row.user_id === t.user_id && row.data === t.data &&
                         row.stato !== 'rejected' && row.stato !== 'rifiutato')
                     : [];
                 const breakdown = firstForDay ? window.AttendanceUtils.hoursBreakdown(dayRows) : null;
@@ -2840,7 +4172,11 @@
                 const hasWorkInterval = t.ora_ingresso || t.ingresso_at;
                 const isWeekend = [0, 6].includes(new Date(`${t.data}T12:00:00Z`).getUTCDay());
                 const eventType = hasWorkInterval ? (isWeekend ? 'Festivo' : 'Lavorata') : t.tipo;
-                csv += `"${t.user.nome} ${t.user.cognome}","${t.user.ruolo}","${t.data}","${eventType}","${window.AttendanceUtils.entryLabel(t)}","${window.AttendanceUtils.exitLabel(t)}","${hours}","${dayValue(breakdown?.ordinary)}","${dayValue(breakdown?.overtime)}","${dayValue(breakdown?.holiday)}","${dayValue(breakdown?.night)}","${dayValue(breakdown?.holidayNight)}","${breakdown?.unverified ? 'Da verificare' : 'Calcolato'}","${t.stato}","${(t.note || '').replace(/"/g, '""')}"\n`;
+                csv += [`${t.user.nome} ${t.user.cognome}`, t.user.ruolo, t.data, eventType,
+                    window.AttendanceUtils.entryLabel(t), window.AttendanceUtils.exitLabel(t), hours,
+                    dayValue(breakdown?.ordinary), dayValue(breakdown?.overtime), dayValue(breakdown?.holiday),
+                    dayValue(breakdown?.night), dayValue(breakdown?.holidayNight),
+                    breakdown?.unverified ? 'Da verificare' : 'Calcolato', t.stato, t.note].map(cell).join(',') + '\n';
             });
 
             const blob = new Blob([csv], { type: 'text/csv' });
@@ -2901,6 +4237,30 @@
         }
 
         // Auto-refresh stato live ogni 60 secondi
+        let refreshingAttendanceWorkspace = false;
+        let refreshAttendanceWorkspaceAgain = false;
+        async function refreshAttendanceWorkspace() {
+            if (document.hidden) return;
+            if (refreshingAttendanceWorkspace) {
+                refreshAttendanceWorkspaceAgain = true;
+                return;
+            }
+            refreshingAttendanceWorkspace = true;
+            try {
+                do {
+                    refreshAttendanceWorkspaceAgain = false;
+                    if (await loadData()) {
+                        await loadLiveStatus();
+                    }
+                } while (refreshAttendanceWorkspaceAgain && !document.hidden);
+            } finally {
+                refreshingAttendanceWorkspace = false;
+            }
+        }
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) refreshAttendanceWorkspace();
+        });
+        setInterval(refreshAttendanceWorkspace, 30000);
         setInterval(() => {
             loadLiveStatus();
         }, 60000);
@@ -3442,5 +4802,6 @@ ${doc.innerHTML}
         }
 
     </script>
+    <script src="./attendance-month-alignment.js"></script>
 </body>
 </html>

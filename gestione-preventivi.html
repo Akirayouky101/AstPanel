@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="it">
 <head>
+    <link rel="stylesheet" href="/panel-layout.css">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Gestione Preventivi - AST Panel</title>
@@ -123,6 +124,7 @@
     </style>
 </head>
 <body class="bg-gray-50">
+    <nav class="panel-topbar" aria-label="Navigazione principale"><a href="/admin-functional.html"><span aria-hidden="true">←</span> Torna alla Dashboard</a></nav>
     <!-- Header -->
     <div class="bg-gradient-to-r from-purple-600 to-purple-800 text-white shadow-lg no-print">
         <div class="container mx-auto px-4 py-4">
@@ -1521,70 +1523,11 @@ ${preventivo.note_cliente ? `<div class="note-box"><strong style="font-size:10px
         // Crea lavorazione da preventivo
         async function creaLavorazione(preventivoId) {
             const preventivo = preventivi.find(p => p.id === preventivoId);
-            if (!preventivo) return;
-            
-            // Modal semplice con prompt (in futuro può essere sostituito con modal HTML)
-            const conferma = await showConfirm(
-                `Crea lavorazione`,
-                `Preventivo ${preventivo.numero} · ${preventivo.cliente_nome}\n"${preventivo.oggetto}" · € ${parseFloat(preventivo.totale).toFixed(2)}\n\nI materiali verranno scaricati automaticamente dal magazzino.`,
-                '🔧', 'Crea lavorazione', false
-            );
-            if (!conferma) return;
-            
-            try {
-                // 1. Crea task (lavorazione)
-                const taskData = {
-                    preventivo_id: preventivoId,
-                    cliente_id: preventivo.cliente_id,
-                    titolo: preventivo.oggetto,
-                    descrizione: `Lavorazione da preventivo ${preventivo.numero}`,
-                    stato: 'da_fare',
-                    data_inizio: new Date().toISOString().split('T')[0],
-                    created_by: currentUser.id
-                };
-                
-                const { data: task, error: taskError } = await supabase
-                    .from('tasks')
-                    .insert(taskData)
-                    .select()
-                    .single();
-                
-                if (taskError) throw taskError;
-                
-                // 2. Scarica materiali dal magazzino
-                const { data: items, error: itemsError } = await supabase
-                    .from('preventivi_items')
-                    .select('prodotto_id, quantita')
-                    .eq('preventivo_id', preventivoId);
-                
-                if (itemsError) throw itemsError;
-                
-                // Scarica ogni prodotto
-                for (const item of items) {
-                    if (item.prodotto_id) {
-                        try {
-                            const { error: scaricoError } = await supabase.rpc('scarica_magazzino', {
-                                p_prodotto_id: item.prodotto_id,
-                                p_quantita: item.quantita,
-                                p_lavorazione_id: task.id,
-                                p_user_id: currentUser.id
-                            });
-                            
-                            if (scaricoError) {
-                                console.warn(`Avviso scarico materiale: ${scaricoError.message}`);
-                            }
-                        } catch (err) {
-                            console.warn('Errore scarico prodotto:', err);
-                        }
-                    }
-                }
-                
-                showToast('Lavorazione creata! Materiali scaricati dal magazzino.', 'success');
-                
-            } catch (error) {
-                console.error('Errore creazione lavorazione:', error);
-                showToast('Errore nella creazione lavorazione: ' + error.message, 'error');
+            if (!preventivo) {
+                showToast('Preventivo non disponibile. Aggiorna la pagina e riprova.', 'error');
+                return;
             }
+            window.location.href = '/calendario-admin.html?preventivo_id=' + encodeURIComponent(preventivoId);
         }
 
         // Filter styles for preventivi

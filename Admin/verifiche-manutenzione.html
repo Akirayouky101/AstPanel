@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <link rel="stylesheet" href="/panel-layout.css">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Verifiche Manutenzione - AST Panel</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.4/jspdf.plugin.autotable.min.js"></script>
+    <script src="../supabase-client.js"></script>
+    <script src="auth-helper.js"></script>
+    <style>
+        body { font-family: Inter, "Helvetica Neue", Arial, sans-serif; }
+        .form-label { display:block; margin-bottom:6px; color:#6b7280; font-size:11px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; }
+        .form-input { width:100%; border:1.5px solid #d1d5db; border-radius:10px; background:#fff; padding:10px 12px; color:#1f2937; font-size:14px; outline:none; transition:border-color .15s, box-shadow .15s; }
+        .form-input:focus { border-color:#14b8a6; box-shadow:0 0 0 3px rgba(20,184,166,.13); }
+        .check-row { min-height:45px; }
+        @media print {
+            body { background:#fff !important; }
+            .no-print { display:none !important; }
+            #editorView { display:block !important; }
+            #listView { display:none !important; }
+            .sheet { box-shadow:none !important; border:0 !important; padding:0 !important; }
+            @page { size:A4 portrait; margin:12mm; }
+        }
+    </style>
+</head>
+<body class="min-h-screen bg-gray-50 text-gray-800">
+    <nav class="panel-topbar" aria-label="Navigazione principale"><a href="/admin-functional.html"><span aria-hidden="true">←</span> Torna alla Dashboard</a></nav>
+    <header class="no-print bg-gradient-to-r from-green-700 to-emerald-600 text-white shadow-lg">
+        <div class="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-4">
+            <div class="flex items-center gap-3">
+                <a href="/admin-functional.html" class="rounded-lg p-2 transition hover:bg-white/15" aria-label="Torna alla dashboard"><i class="fas fa-arrow-left"></i></a>
+                <div>
+                    <h1 class="text-lg font-bold sm:text-xl"><i class="fas fa-screwdriver-wrench mr-2"></i>Verifiche Manutenzione</h1>
+                    <p class="mt-0.5 text-xs text-green-100 sm:text-sm">Schede intervento impianti Tecnoalarm</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-2">
+                <span id="userName" class="hidden text-sm text-green-100 sm:block"></span>
+                <button id="newButton" type="button" class="rounded-xl bg-white px-3 py-2 text-sm font-bold text-green-800 transition hover:bg-green-50 sm:px-4" onclick="openNew()"><i class="fas fa-plus mr-1"></i><span class="hidden sm:inline">Nuova scheda</span><span class="sm:hidden">Nuova</span></button>
+            </div>
+        </div>
+    </header>
+
+    <main id="listView" class="mx-auto max-w-7xl px-4 py-5 sm:py-7">
+        <section class="mb-5 rounded-2xl border border-gray-100 bg-white p-4 shadow-sm sm:p-5">
+            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                    <h2 class="text-lg font-bold text-gray-800">Archivio schede</h2>
+                    <p class="text-sm text-gray-500">Manutenzioni ordinarie, straordinarie e interventi in garanzia</p>
+                </div>
+                <div class="relative w-full sm:max-w-sm">
+                    <i class="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"></i>
+                    <input id="searchInput" class="form-input pl-9" placeholder="Cerca cliente, indirizzo o centrale..." oninput="renderList()">
+                </div>
+            </div>
+            <div class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+                <div class="rounded-xl border border-teal-100 bg-teal-50 p-3"><div class="text-xs font-bold uppercase text-teal-700">Schede archiviate</div><div id="countTotal" class="mt-1 text-2xl font-black text-teal-800">0</div></div>
+                <div class="rounded-xl border border-blue-100 bg-blue-50 p-3"><div class="text-xs font-bold uppercase text-blue-700">Questo mese</div><div id="countMonth" class="mt-1 text-2xl font-black text-blue-800">0</div></div>
+                <div class="col-span-2 rounded-xl border border-purple-100 bg-purple-50 p-3 sm:col-span-1"><div class="text-xs font-bold uppercase text-purple-700">Ultima scheda</div><div id="lastSheet" class="mt-1 truncate text-sm font-bold text-purple-800">—</div></div>
+            </div>
+        </section>
+
+        <section class="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm">
+            <div class="flex items-center justify-between border-b border-gray-100 px-4 py-3 sm:px-5">
+                <h3 class="font-bold text-gray-800"><i class="fas fa-clipboard-list mr-2 text-teal-600"></i>Storico verifiche</h3>
+                <button type="button" onclick="loadSheets()" class="rounded-lg p-2 text-gray-500 hover:bg-gray-100" title="Aggiorna"><i class="fas fa-rotate"></i></button>
+            </div>
+            <div id="listLoading" class="py-12 text-center text-gray-400"><i class="fas fa-spinner fa-spin mr-2"></i>Caricamento schede...</div>
+            <div id="listEmpty" class="hidden px-4 py-14 text-center text-gray-400"><i class="fas fa-folder-open mb-3 block text-4xl text-gray-200"></i>Nessuna scheda salvata</div>
+            <div id="sheetList" class="divide-y divide-gray-100"></div>
+        </section>
+    </main>
+
+    <main id="editorView" class="hidden mx-auto max-w-5xl px-3 py-4 sm:px-5 sm:py-6">
+        <div class="no-print mb-3 flex flex-wrap items-center justify-between gap-2">
+            <button type="button" onclick="backToList()" class="rounded-xl px-3 py-2 text-sm font-bold text-gray-600 hover:bg-white"><i class="fas fa-arrow-left mr-2"></i>Archivio</button>
+            <div class="flex flex-wrap gap-2">
+                <span id="saveStatus" class="self-center text-xs text-gray-400"></span>
+                <button type="button" onclick="downloadPdf()" class="rounded-xl bg-rose-600 px-3 py-2 text-sm font-bold text-white hover:bg-rose-700"><i class="fas fa-file-pdf mr-1"></i>PDF</button>
+                <button type="button" onclick="saveSheet()" class="rounded-xl bg-green-700 px-4 py-2 text-sm font-bold text-white hover:bg-green-800"><i class="fas fa-cloud-arrow-up mr-1"></i>Salva</button>
+            </div>
+        </div>
+
+        <article class="sheet space-y-5 rounded-2xl border border-gray-100 bg-white p-4 shadow-lg sm:p-6">
+            <div class="flex items-center justify-between gap-3 border-b-2 border-emerald-700/70 pb-4">
+                <img src="/logo_zg.jpg" alt="AST Sicurezza" class="h-12 w-auto object-contain sm:h-16">
+                <div class="text-right">
+                    <div class="text-[10px] font-bold uppercase tracking-wider text-gray-500 sm:text-xs">Installazione Sistemi</div>
+                    <div class="text-xl font-black tracking-tight text-sky-900 sm:text-3xl">Tecnoalarm<span class="text-xs align-top">®</span></div>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 gap-0 overflow-hidden rounded-xl border-2 border-gray-800 sm:grid-cols-[170px_1fr]">
+                <label class="border-b border-gray-400 bg-gray-50 px-3 py-2 font-bold sm:border-b-0 sm:border-r">Cliente</label><input id="customer" class="form-input !rounded-none !border-0" placeholder="Nome cliente">
+                <label class="border-y border-gray-400 bg-gray-50 px-3 py-2 font-bold sm:border-r">Indirizzo</label><input id="address" class="form-input !rounded-none !border-0" placeholder="Via, CAP, città">
+                <label class="border-y border-gray-400 bg-gray-50 px-3 py-2 font-bold sm:border-r">ID Centrale</label><input id="panelId" class="form-input !rounded-none !border-0" placeholder="Identificativo centrale">
+            </div>
+
+            <section>
+                <h2 class="mb-2 text-sm font-extrabold uppercase tracking-wide text-gray-800">Attività</h2>
+                <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <label class="flex min-h-12 items-center justify-between gap-2 rounded-xl border border-gray-200 bg-gray-50 px-3 py-2"><span class="text-sm font-semibold">Manutenzione in loco</span><input id="activityOnsite" type="checkbox" class="h-5 w-5 accent-teal-600"></label>
+                    <div class="grid grid-cols-2 gap-2">
+                        <label class="flex items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-xs font-semibold"><input id="onsiteOrdinary" type="checkbox" class="h-4 w-4 accent-teal-600">Ordinaria</label>
+                        <label class="flex items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-xs font-semibold"><input id="onsiteExtraordinary" type="checkbox" class="h-4 w-4 accent-teal-600">Straordinaria</label>
+                    </div>
+                    <label class="flex min-h-12 items-center justify-between gap-2 rounded-xl border border-gray-200 bg-gray-50 px-3 py-2"><span class="text-sm font-semibold">Manutenzione remota</span><input id="activityRemote" type="checkbox" class="h-5 w-5 accent-teal-600"></label>
+                    <div class="grid grid-cols-2 gap-2">
+                        <label class="flex items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-xs font-semibold"><input id="remoteOrdinary" type="checkbox" class="h-4 w-4 accent-teal-600">Ordinaria</label>
+                        <label class="flex items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-xs font-semibold"><input id="remoteExtraordinary" type="checkbox" class="h-4 w-4 accent-teal-600">Straordinaria</label>
+                    </div>
+                    <label class="col-span-full flex min-h-12 items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2"><span class="text-sm font-semibold text-amber-900">Intervento in garanzia</span><input id="activityWarranty" type="checkbox" class="h-5 w-5 accent-amber-600"></label>
+                </div>
+            </section>
+
+            <section>
+                <div class="mb-2 flex items-end justify-between gap-2">
+                    <h2 class="text-sm font-extrabold uppercase tracking-wide text-gray-800">Controlli</h2>
+                    <span id="checkCount" class="text-xs font-bold text-teal-700">0 / 22 verificati</span>
+                </div>
+                <div id="checklist" class="grid grid-cols-1 gap-2 md:grid-cols-2"></div>
+            </section>
+
+            <section>
+                <div class="mb-2 flex items-center justify-between gap-2">
+                    <h2 class="text-sm font-extrabold uppercase tracking-wide text-gray-800">Misure elettriche</h2>
+                    <span class="hidden text-xs text-gray-400 sm:inline">Valori in Volt</span>
+                </div>
+                <div id="measurements" class="space-y-2"></div>
+            </section>
+
+            <section class="space-y-3">
+                <label class="form-label" for="notes">Note</label>
+                <textarea id="notes" rows="5" class="form-input resize-y" placeholder="Annotazioni sull'intervento..."></textarea>
+                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <label><span class="form-label">Segnale GSM</span><input id="gsmLevel" class="form-input" placeholder="Livello segnale"></label>
+                    <label><span class="form-label">Operatore</span><input id="operator" class="form-input" placeholder="Operatore telefonico"></label>
+                    <label><span class="form-label">Versione Firmware</span><input id="firmware" class="form-input" placeholder="Versione installata"></label>
+                    <label><span class="form-label">Luogo e data</span><input id="placeDate" class="form-input" placeholder="Caluso, 29/09/2026"></label>
+                </div>
+                <label><span class="form-label">Il cliente</span><input id="customerSignature" class="form-input" placeholder="Nome e firma del cliente"></label>
+            </section>
+
+            <footer class="border-t border-gray-200 pt-3 text-center text-[10px] text-gray-500 sm:text-xs">
+                Sede Legale: Via Guala 27, 10014 Caluso TO · Tel 011/9832028 · e-mail: info@astcaluso.it
+            </footer>
+        </article>
+    </main>
+
+    <div id="toast" class="fixed bottom-5 left-1/2 z-50 hidden -translate-x-1/2 rounded-xl bg-gray-900 px-4 py-3 text-sm font-semibold text-white shadow-xl"></div>
+
+    <script>
+    (() => {
+        'use strict';
+
+        const db = window.supabase;
+        const CHECKS = [
+            'Verifica Anomalie', 'Controllo Orologio', 'Controllo Batteria Centrale',
+            'Controllo Batteria Moduli Alimentati', 'Controllo Batteria Sirene',
+            'Controllo Batteria Tecnocell', 'Controllo Batteria Rivelatori',
+            'Controllo Alimentazione Centrale', 'Controllo Alimentazione Sirena',
+            'Controllo Alimentazione Tecnocell', 'Controllo Alimentazione Dispositivi',
+            'Controllo Alimentazioni Rivelatori', 'Connessione Servizio TCS',
+            'Livello segnale GSM', 'Test funzionamento comunicatori', 'Pulizia sensori',
+            'Aggiornamento Firmware', 'Controllo zone', 'Test funzionamento Sirene',
+            'PSNT network type', '', ''
+        ];
+        const MEASURE_ROWS = ['Centrale', 'Sirena 1', 'Sirena 2', '', '', ''];
+        let user = null;
+        let sheets = [];
+        let currentId = null;
+        let checks = Array(22).fill(false);
+        let measureRows = MEASURE_ROWS.map(name => ({ name, supply: '', battery: '', disconnected: '' }));
+        let busy = false;
+
+        document.addEventListener('DOMContentLoaded', init);
+
+        async function init() {
+            if (!await window.AuthHelper.requireLogin()) return;
+            user = window.AuthHelper.getCurrentUser();
+            document.getElementById('userName').textContent = `${user.nome || ''} ${user.cognome || ''}`.trim();
+            renderChecklist();
+            renderMeasurements();
+            resetForm();
+            await loadSheets();
+        }
+
+        function escapeHtml(value) {
+            return String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]);
+        }
+
+        async function loadSheets() {
+            const loading = document.getElementById('listLoading');
+            loading.classList.remove('hidden');
+            document.getElementById('listEmpty').classList.add('hidden');
+            document.getElementById('sheetList').innerHTML = '';
+            const { data, error } = await db.from('verifiche_manutenzione').select('*').order('data_verifica', { ascending: false }).order('updated_at', { ascending: false });
+            loading.classList.add('hidden');
+            if (error) {
+                toast(`Archivio non disponibile: ${error.message}`, true);
+                document.getElementById('listEmpty').classList.remove('hidden');
+                document.getElementById('listEmpty').innerHTML = '<i class="fas fa-database mb-3 block text-4xl text-gray-200"></i>Prima di usare il modulo, esegui <b>create-verifiche-manutenzione.sql</b> nel Supabase SQL Editor.';
+                return;
+            }
+            sheets = data || [];
+            renderList();
+        }
+
+        function renderList() {
+            const query = document.getElementById('searchInput').value.trim().toLowerCase();
+            const visible = sheets.filter(s => [s.cliente, s.indirizzo, s.id_centrale].some(v => String(v || '').toLowerCase().includes(query)));
+            const now = new Date();
+            document.getElementById('countTotal').textContent = sheets.length;
+            document.getElementById('countMonth').textContent = sheets.filter(s => String(s.data_verifica || '').slice(0, 7) === now.toISOString().slice(0, 7)).length;
+            document.getElementById('lastSheet').textContent = sheets[0] ? `${sheets[0].cliente} · ${formatDate(sheets[0].data_verifica)}` : '—';
+            const empty = document.getElementById('listEmpty');
+            const list = document.getElementById('sheetList');
+            list.innerHTML = '';
+            if (!visible.length) { empty.classList.remove('hidden'); return; }
+            empty.classList.add('hidden');
+            visible.forEach(sheet => {
+                const checksDone = (sheet.controlli || []).filter(Boolean).length;
+                const card = document.createElement('article');
+                card.className = 'flex flex-col gap-3 px-4 py-4 transition hover:bg-teal-50/40 sm:flex-row sm:items-center sm:justify-between sm:px-5';
+                card.innerHTML = `
+                    <div class="min-w-0 flex-1">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <h3 class="font-bold text-gray-800">${escapeHtml(sheet.cliente)}</h3>
+                            <span class="rounded-full bg-teal-50 px-2.5 py-1 text-[10px] font-bold uppercase text-teal-700">Manutenzione</span>
+                            <span class="rounded-full bg-blue-50 px-2.5 py-1 text-[10px] font-bold text-blue-700">${checksDone}/22 controlli</span>
+                        </div>
+                        <p class="mt-1 truncate text-xs text-gray-500">${escapeHtml(sheet.indirizzo || 'Indirizzo non inserito')} · Centrale ${escapeHtml(sheet.id_centrale || '—')}</p>
+                        <p class="mt-1 text-xs text-gray-400">${formatDate(sheet.data_verifica)} · Aggiornata ${formatDate(sheet.updated_at)}</p>
+                    </div>
+                    <div class="flex flex-wrap gap-2">
+                        <button class="rounded-lg border border-teal-200 bg-white px-3 py-2 text-xs font-bold text-teal-700 hover:bg-teal-50" data-action="edit"><i class="fas fa-pen mr-1"></i>Apri</button>
+                        <button class="rounded-lg border border-rose-200 bg-white px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50" data-action="pdf"><i class="fas fa-file-pdf mr-1"></i>PDF</button>
+                        <button class="rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs font-bold text-gray-500 hover:bg-gray-50" data-action="delete" title="Elimina scheda"><i class="fas fa-trash"></i></button>
+                    </div>`;
+                card.querySelector('[data-action="edit"]').onclick = () => openEdit(sheet.id);
+                card.querySelector('[data-action="pdf"]').onclick = () => exportPdf(sheet);
+                card.querySelector('[data-action="delete"]').onclick = () => deleteSheet(sheet);
+                list.appendChild(card);
+            });
+        }
+
+        function renderChecklist() {
+            const host = document.getElementById('checklist');
+            host.innerHTML = CHECKS.map((label, index) => `
+                <div class="check-row flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-3 py-2.5">
+                    <span class="w-7 flex-shrink-0 text-xs font-extrabold text-teal-700">${index + 1}.</span>
+                    ${label ? `<span class="min-w-0 flex-1 text-xs font-medium text-gray-700 sm:text-sm">${escapeHtml(label)}</span>` : `<input data-custom-label="${index}" class="form-input min-w-0 flex-1 !py-1.5 !text-xs" placeholder="Controllo ${index + 1}">`}
+                    <input data-check="${index}" type="checkbox" class="h-5 w-5 flex-shrink-0 accent-teal-600" aria-label="Controllo ${index + 1}">
+                </div>`).join('');
+            host.querySelectorAll('[data-check]').forEach(input => input.addEventListener('change', updateCheckCount));
+        }
+
+        function updateCheckCount() {
+            const done = [...document.querySelectorAll('[data-check]')].filter(input => input.checked).length;
+            document.getElementById('checkCount').textContent = `${done} / 22 verificati`;
+        }
+
+        function renderMeasurements(values = MEASURE_ROWS.map(name => ({ name, supply: '', battery: '', disconnected: '' }))) {
+            measureRows = values;
+            document.getElementById('measurements').innerHTML = measureRows.map((row, index) => `
+                <div class="grid grid-cols-1 gap-2 rounded-xl border border-gray-200 bg-white p-3 sm:grid-cols-[1fr_repeat(3,minmax(0,1fr))] sm:items-center">
+                    <input data-measure="name" data-index="${index}" class="form-input !py-2 !text-sm font-semibold" value="${escapeHtml(row.name)}" placeholder="Dispositivo">
+                    <label class="text-[10px] font-bold text-gray-500 sm:hidden">Volt. alimentazione</label>
+                    <input data-measure="supply" data-index="${index}" class="form-input !py-2 !text-sm" value="${escapeHtml(row.supply)}" placeholder="Volt. alimentazione">
+                    <label class="text-[10px] font-bold text-gray-500 sm:hidden">Volt. batteria</label>
+                    <input data-measure="battery" data-index="${index}" class="form-input !py-2 !text-sm" value="${escapeHtml(row.battery)}" placeholder="Volt. batteria">
+                    <label class="text-[10px] font-bold text-gray-500 sm:hidden">Batteria disalimentata</label>
+                    <input data-measure="disconnected" data-index="${index}" class="form-input !py-2 !text-sm" value="${escapeHtml(row.disconnected)}" placeholder="Volt. batteria disalimentata">
+                </div>`).join('');
+        }
+
+        function resetForm() {
+            currentId = null;
+            document.getElementById('customer').value = '';
+            document.getElementById('address').value = '';
+            document.getElementById('panelId').value = '';
+            ['activityOnsite','onsiteOrdinary','onsiteExtraordinary','activityRemote','remoteOrdinary','remoteExtraordinary','activityWarranty'].forEach(id => document.getElementById(id).checked = false);
+            checks = Array(22).fill(false);
+            document.querySelectorAll('[data-check]').forEach(input => input.checked = false);
+            document.querySelectorAll('[data-custom-label]').forEach(input => input.value = '');
+            updateCheckCount();
+            renderMeasurements();
+            document.getElementById('notes').value = '';
+            document.getElementById('gsmLevel').value = '';
+            document.getElementById('operator').value = '';
+            document.getElementById('firmware').value = '';
+            document.getElementById('placeDate').value = `Caluso, ${new Date().toLocaleDateString('it-IT')}`;
+            document.getElementById('customerSignature').value = '';
+            document.getElementById('saveStatus').textContent = 'Nuova scheda';
+            showEditor();
+        }
+
+        function openNew() { resetForm(); }
+        function openEdit(id) {
+            const sheet = sheets.find(item => item.id === id);
+            if (!sheet) return;
+            resetForm();
+            currentId = id;
+            document.getElementById('customer').value = sheet.cliente || '';
+            document.getElementById('address').value = sheet.indirizzo || '';
+            document.getElementById('panelId').value = sheet.id_centrale || '';
+            const activity = sheet.attivita || {};
+            const activityFields = { activityOnsite:'in_loco', onsiteOrdinary:'in_loco_ordinaria', onsiteExtraordinary:'in_loco_straordinaria', activityRemote:'remota', remoteOrdinary:'remota_ordinaria', remoteExtraordinary:'remota_straordinaria', activityWarranty:'garanzia' };
+            Object.entries(activityFields).forEach(([id, key]) => document.getElementById(id).checked = Boolean(activity[key]));
+            checks = Array.isArray(sheet.controlli) ? sheet.controlli : Array(22).fill(false);
+            document.querySelectorAll('[data-check]').forEach(input => input.checked = Boolean(checks[Number(input.dataset.check)]));
+            (sheet.controlli_testo || []).forEach(item => {
+                const input = document.querySelector(`[data-custom-label="${item.index}"]`);
+                if (input) input.value = item.label || '';
+            });
+            updateCheckCount();
+            renderMeasurements(Array.isArray(sheet.misure) ? sheet.misure : undefined);
+            document.getElementById('notes').value = sheet.note || '';
+            document.getElementById('gsmLevel').value = sheet.livello_gsm || '';
+            document.getElementById('operator').value = sheet.operatore || '';
+            document.getElementById('firmware').value = sheet.versione_firmware || '';
+            document.getElementById('placeDate').value = sheet.luogo_data || '';
+            document.getElementById('customerSignature').value = sheet.cliente_firma || '';
+            document.getElementById('saveStatus').textContent = `Salvata il ${formatDate(sheet.updated_at)}`;
+            showEditor();
+        }
+
+        function collectForm() {
+            const controlli = [...document.querySelectorAll('[data-check]')].map(input => input.checked);
+            const controlli_testo = [...document.querySelectorAll('[data-custom-label]')].map(input => ({ index: Number(input.dataset.customLabel), label: input.value.trim() }));
+            const misure = MEASURE_ROWS.map((_, index) => ({
+                name: document.querySelector(`[data-measure="name"][data-index="${index}"]`).value.trim(),
+                supply: document.querySelector(`[data-measure="supply"][data-index="${index}"]`).value.trim(),
+                battery: document.querySelector(`[data-measure="battery"][data-index="${index}"]`).value.trim(),
+                disconnected: document.querySelector(`[data-measure="disconnected"][data-index="${index}"]`).value.trim()
+            }));
+            return {
+                cliente: document.getElementById('customer').value.trim(),
+                indirizzo: document.getElementById('address').value.trim(),
+                id_centrale: document.getElementById('panelId').value.trim(),
+                attivita: {
+                    in_loco: document.getElementById('activityOnsite').checked,
+                    in_loco_ordinaria: document.getElementById('onsiteOrdinary').checked,
+                    in_loco_straordinaria: document.getElementById('onsiteExtraordinary').checked,
+                    remota: document.getElementById('activityRemote').checked,
+                    remota_ordinaria: document.getElementById('remoteOrdinary').checked,
+                    remota_straordinaria: document.getElementById('remoteExtraordinary').checked,
+                    garanzia: document.getElementById('activityWarranty').checked
+                },
+                controlli,
+                controlli_testo,
+                misure,
+                note: document.getElementById('notes').value.trim(),
+                livello_gsm: document.getElementById('gsmLevel').value.trim(),
+                operatore: document.getElementById('operator').value.trim(),
+                versione_firmware: document.getElementById('firmware').value.trim(),
+                luogo_data: document.getElementById('placeDate').value.trim(),
+                cliente_firma: document.getElementById('customerSignature').value.trim(),
+                data_verifica: new Date().toISOString().slice(0, 10),
+                created_by: user.id
+            };
+        }
+
+        async function saveSheet() {
+            if (busy) return;
+            const payload = collectForm();
+            if (!payload.cliente) { toast('Inserisci il cliente', true); document.getElementById('customer').focus(); return; }
+            busy = true;
+            document.getElementById('saveStatus').textContent = 'Salvataggio...';
+            const result = currentId
+                ? await db.from('verifiche_manutenzione').update(payload).eq('id', currentId).select('id').single()
+                : await db.from('verifiche_manutenzione').insert(payload).select('id').single();
+            busy = false;
+            if (result.error) { document.getElementById('saveStatus').textContent = 'Errore salvataggio'; toast(result.error.message, true); return; }
+            currentId = result.data.id;
+            document.getElementById('saveStatus').textContent = 'Salvata';
+            toast('Scheda salvata');
+            await loadSheets();
+        }
+
+        async function deleteSheet(sheet) {
+            if (!confirm(`Eliminare definitivamente la scheda di ${sheet.cliente} del ${formatDate(sheet.data_verifica)}?`)) return;
+            const { error } = await db.from('verifiche_manutenzione').delete().eq('id', sheet.id);
+            if (error) { toast(error.message, true); return; }
+            toast('Scheda eliminata');
+            await loadSheets();
+        }
+
+        function showEditor() {
+            document.getElementById('listView').classList.add('hidden');
+            document.getElementById('editorView').classList.remove('hidden');
+            window.scrollTo({ top: 0, behavior: 'instant' });
+        }
+        function backToList() {
+            document.getElementById('editorView').classList.add('hidden');
+            document.getElementById('listView').classList.remove('hidden');
+            renderList();
+            window.scrollTo({ top: 0, behavior: 'instant' });
+        }
+        function formatDate(value) { return value ? new Date(value).toLocaleDateString('it-IT') : '—'; }
+        function toast(message, isError = false) {
+            const el = document.getElementById('toast');
+            el.textContent = message;
+            el.classList.remove('hidden');
+            el.className = `fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-xl px-4 py-3 text-sm font-semibold text-white shadow-xl ${isError ? 'bg-red-700' : 'bg-gray-900'}`;
+            setTimeout(() => el.classList.add('hidden'), 3500);
+        }
+
+        async function downloadPdf(source = collectForm()) {
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+            const margin = 14;
+            doc.setTextColor(30, 41, 59);
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(18);
+            doc.text('AST SICUREZZA', margin, 18);
+            doc.setFontSize(9);
+            doc.setFont('helvetica', 'normal');
+            doc.text('Alpha Secure Technology', margin, 23);
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(18);
+            doc.setTextColor(3, 105, 161);
+            doc.text('Tecnoalarm', 196, 19, { align: 'right' });
+            doc.setFontSize(8);
+            doc.setTextColor(100, 116, 139);
+            doc.text('Installazione Sistemi', 196, 12, { align: 'right' });
+            doc.setDrawColor(15, 23, 42);
+            doc.setLineWidth(0.35);
+            doc.rect(margin, 31, 182, 22);
+            [38.3, 45.6].forEach(y => doc.line(margin, y, 196, y));
+            doc.line(49, 31, 49, 53);
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(9);
+            doc.setTextColor(30, 41, 59);
+            doc.text('Cliente:', margin + 2, 36);
+            doc.text('Indirizzo:', margin + 2, 44);
+            doc.text('ID Centrale:', margin + 2, 51);
+            doc.setFont('helvetica', 'normal');
+            doc.text(doc.splitTextToSize(source.cliente || '', 140), 52, 36);
+            doc.text(doc.splitTextToSize(source.indirizzo || '', 140), 52, 44);
+            doc.text(doc.splitTextToSize(source.id_centrale || '', 140), 52, 51);
+
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(10);
+            doc.text('Attività:', margin, 62);
+            const activityItems = [
+                ['MANUTENZIONE IN LOCO', source.attivita.in_loco],
+                ['ORDINARIA', source.attivita.in_loco_ordinaria],
+                ['STRAORDINARIA', source.attivita.in_loco_straordinaria],
+                ['MANUTENZIONE REMOTA', source.attivita.remota],
+                ['ORDINARIA', source.attivita.remota_ordinaria],
+                ['STRAORDINARIA', source.attivita.remota_straordinaria],
+                ['INTERVENTO IN GARANZIA', source.attivita.garanzia]
+            ];
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(8.5);
+            activityItems.forEach((item, i) => {
+                const x = margin + (i < 3 ? 0 : i < 6 ? 61 : 128);
+                const y = 70 + (i < 3 ? i * 7 : i < 6 ? (i - 3) * 7 : 0);
+                const labelWidth = i < 3 ? 49 : i < 6 ? 30 : 50;
+                doc.text(item[0], x, y);
+                doc.rect(x + labelWidth, y - 4, 5, 5);
+                if (item[1]) doc.text('X', x + labelWidth + 1.2, y - 0.3);
+            });
+
+            const customLabels = source.controlli_testo || [];
+            const checkRows = CHECKS.map((label, i) => [String(i + 1) + '.', label || customLabels.find(item => item.index === i)?.label || '', source.controlli[i] ? 'X' : '']);
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(10);
+            doc.text('Controlli:', margin, 96);
+            doc.autoTable({
+                startY: 99,
+                margin: { left: margin, right: margin },
+                head: [['#', 'Controllo', 'Esito']],
+                body: checkRows,
+                theme: 'grid',
+                styles: { font: 'helvetica', fontSize: 7.5, cellPadding: 1.7, textColor: [31, 41, 55], lineColor: [203, 213, 225], lineWidth: 0.2 },
+                headStyles: { fillColor: [209, 250, 229], textColor: [6, 78, 59], fontStyle: 'bold' },
+                columnStyles: { 0: { cellWidth: 9 }, 1: { cellWidth: 158 }, 2: { cellWidth: 15, halign: 'center', fontStyle: 'bold' } }
+            });
+
+            let y = doc.lastAutoTable.finalY + 7;
+            doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.text('Note:', margin, y); y += 3;
+            doc.setDrawColor(148, 163, 184);
+            for (let i = 0; i < 4; i++) { y += 7; doc.line(margin, y, 196, y); }
+            y += 8;
+            doc.autoTable({
+                startY: y,
+                margin: { left: margin, right: margin },
+                head: [['', 'Volt. Alimentazione', 'Volt. Batteria', 'Volt. Batteria disalimentata']],
+                body: source.misure.map(row => [row.name, row.supply, row.battery, row.disconnected]),
+                theme: 'grid',
+                styles: { font: 'helvetica', fontSize: 7.5, cellPadding: 2.2, lineColor: [71, 85, 105], lineWidth: 0.25 },
+                headStyles: { fillColor: [248, 250, 252], textColor: [31, 41, 55], fontStyle: 'bold' },
+                columnStyles: { 0: { cellWidth: 38, fontStyle: 'bold' }, 1: { cellWidth: 45 }, 2: { cellWidth: 42 }, 3: { cellWidth: 57 } }
+            });
+            y = doc.lastAutoTable.finalY + 8;
+            doc.setFont('helvetica', 'normal'); doc.setFontSize(8);
+            doc.text('○  Alimentazioni rivelatori/dispositivi: fare riferimento alla coerenza hardware allegata', margin, y); y += 7;
+            doc.text(`○  Segnale GSM: ${source.livello_gsm || '________________________'}  -  Operatore: ${source.operatore || '________________________'}`, margin, y); y += 7;
+            doc.text(`○  Versione Firmware: ${source.versione_firmware || '________________________'}`, margin, y); y += 7;
+            doc.text(`○  Lì ${source.luogo_data || '____________________________________________'}`, margin, y); y += 13;
+            doc.setFont('helvetica', 'bold');
+            doc.text(`Il cliente  ${source.cliente_firma || ''}`, margin, y);
+            doc.setDrawColor(71, 85, 105); doc.line(margin + 32, y + 1, 132, y + 1);
+            doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(100, 116, 139);
+            doc.text('Sede Legale: Via Guala 27, 10014 Caluso TO - Tel 011/9832028 - e-mail: info@astcaluso.it', 105, 287, { align: 'center' });
+            doc.save(`Manutenzione_${(source.cliente || 'Cliente').replace(/[^a-z0-9_-]/gi, '_')}_${source.data_verifica || new Date().toISOString().slice(0,10)}.pdf`);
+        }
+
+        window.openNew = openNew;
+        window.openEdit = openEdit;
+        window.saveSheet = saveSheet;
+        window.loadSheets = loadSheets;
+        window.downloadPdf = downloadPdf;
+        window.backToList = backToList;
+    })();
+    </script>
+</body>
+</html>

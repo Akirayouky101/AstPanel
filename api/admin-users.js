@@ -128,6 +128,25 @@ export async function createUser(input) {
   }
 }
 
+export async function createProfileOnly(input) {
+  const ruolo = requireText(input.ruolo, 'ruolo').toLowerCase();
+  if (!['dipendente', 'tecnico', 'segreteria', 'titolare'].includes(ruolo)) {
+    throw Object.assign(new Error('Ruolo non valido'), { status: 400 });
+  }
+  const email = requireText(input.email, 'email').toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw Object.assign(new Error('Email non valida'), { status: 400 });
+  }
+  const user = unwrap(await supabaseAdmin.from('users').insert({
+    nome: requireText(input.nome, 'nome'),
+    cognome: requireText(input.cognome, 'cognome'),
+    email,
+    telefono: typeof input.telefono === 'string' ? input.telefono.trim() || null : null,
+    ruolo, stato: 'attivo', auth_id: null
+  }).select('id,nome,cognome,email,telefono,ruolo,stato').single());
+  return { user };
+}
+
 export async function updateUser(id, input) {
   const user = normalizeUser(input);
   const password = typeof input.password === 'string' ? input.password.trim() : '';
@@ -245,6 +264,7 @@ export default async function handler(request, response) {
 
     if (action === 'list') return response.status(200).json({ users: await listUsers() });
     if (action === 'create') return response.status(201).json(await createUser(user || {}));
+    if (action === 'create-profile-only') return response.status(201).json(await createProfileOnly(user || {}));
     if (action === 'update' && id) return response.status(200).json(await updateUser(id, user || {}));
     if (action === 'delete' && id) return response.status(200).json(await deleteUser(id));
     return sendError(response, 400, 'Operazione non valida');

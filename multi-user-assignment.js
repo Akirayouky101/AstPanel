@@ -433,7 +433,7 @@ class MultiUserAssignment {
                 task_id: taskId,
                 user_id: user.user_id,
                 ruolo_assegnazione: user.ruolo_assegnazione || 'membro',
-                ore_assegnate: user.ore_assegnate || oreTask || 0
+                ore_assegnate: user.ore_assegnate ?? oreTask ?? 0
             }));
 
             const { error } = await supabaseClient

@@ -312,6 +312,10 @@ async function processQRConsegna(code) {
         s.innerHTML = '<i class="fas fa-exclamation-triangle text-amber-500 mr-1"></i>Kit già consegnato';
         await startScanner1(); return;
     }
+    if (data.stato !== 'pronto') {
+        s.textContent = 'Il kit deve essere In consegna prima di poter essere consegnato.';
+        await startScanner1(); return;
+    }
 
     _kit = data;
     document.getElementById('verNomeKit').textContent      = data.nome_kit || '-';
@@ -319,7 +323,7 @@ async function processQRConsegna(code) {
     document.getElementById('verDestinatario').textContent = data.destinatario_nome || 'Non specificato';
     document.getElementById('verComponenti').textContent   = (data.numero_componenti||0)+' componenti ('+( data.quantita_totale||0)+' pz)';
     const se = document.getElementById('verStato');
-    se.textContent = data.stato || '-';
+    se.textContent = 'In consegna';
     se.className = 'font-semibold capitalize ' + (data.stato==='pronto'?'text-green-600':'text-amber-600');
     showStep(2);
 }
@@ -602,10 +606,15 @@ async function confermaConsegna() {
         const pos = await new Promise((res,rej) => navigator.geolocation?.getCurrentPosition(res,rej,{timeout:4000}) ?? rej());
         upd.consegna_latitudine = pos.coords.latitude; upd.consegna_longitudine = pos.coords.longitude;
     } catch(e) {}
-    const { error } = await supabase.from('kits').update(upd).eq('id', _kit.id);
+    const { data: updated, error } = await supabase.from('kits').update(upd)
+        .eq('id', _kit.id).eq('stato', 'pronto').select('id');
     if (error) {
         btn.disabled=false; btn.innerHTML='<i class="fas fa-check-circle text-xl"></i> Conferma Consegna';
         alert('Errore: '+error.message); return;
+    }
+    if (!updated?.length) {
+        btn.disabled=false; btn.innerHTML='<i class="fas fa-check-circle text-xl"></i> Conferma Consegna';
+        alert('Il kit è stato modificato. Ripeti la verifica prima di consegnarlo.'); return;
     }
     document.getElementById('succNomeKit').textContent      = _kit.nome_kit || '-';
     document.getElementById('succDestinatario').textContent = _kit.destinatario_nome || '-';

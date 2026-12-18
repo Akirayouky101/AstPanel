@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="it">
 <head>
+    <link rel="stylesheet" href="/panel-layout.css">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Gestione Utenti - Admin Panel</title>
@@ -33,6 +34,7 @@
     </style>
 </head>
 <body class="bg-gray-50">
+    <nav class="panel-topbar" aria-label="Navigazione principale"><a href="/admin-functional.html"><span aria-hidden="true">←</span> Torna alla Dashboard</a></nav>
     <!-- Sidebar -->
     <div class="fixed inset-y-0 left-0 w-64 bg-white shadow-lg transform transition-transform duration-300 ease-in-out z-50" id="sidebar">
         <div class="flex items-center justify-center h-16 gradient-bg">
@@ -291,6 +293,20 @@
                     </div>
                     
                     <!-- Telefono - CELESTE -->
+                    <div id="verificheAccessSection" class="hidden rounded-xl border border-green-200 bg-green-50 p-4">
+                        <label class="flex items-center gap-3 font-bold text-green-900">
+                            <input type="checkbox" id="verificheEnabled" disabled onchange="saveVerificheAccess(this)" class="h-5 w-5">
+                            Verifiche abilitate
+                        </label>
+                        <p id="verificheAccessStatus" class="mt-2 text-sm text-gray-600" role="status"></p>
+                    </div>
+                    <div id="adminAppAccessSection" class="hidden rounded-xl border border-indigo-200 bg-indigo-50 p-4">
+                        <label class="flex items-center gap-3 font-bold text-indigo-900">
+                            <input type="checkbox" id="adminAppEnabled" disabled onchange="saveAdminAppAccess(this)" class="h-5 w-5">
+                            App amministratori
+                        </label>
+                        <p id="adminAppAccessStatus" class="mt-2 text-sm text-gray-600" role="status"></p>
+                    </div>
                     <div class="bg-gradient-to-br from-cyan-50 to-sky-100 border-2 border-cyan-200 rounded-xl p-4">
                         <label for="userPhone" class="block text-sm font-bold text-cyan-900 mb-2">
                             <i data-lucide="phone" class="w-4 h-4 inline mr-1"></i>
@@ -365,10 +381,7 @@
             }
         }
 
-        // Il super admin ha i permessi di 'titolare' ma la sua qualifica reale è Tecnico Informatico
-        const SUPER_ADMIN_ID = '00000000-0000-0000-0000-000000000001';
         function roleLabel(user) {
-            if (user?.id === SUPER_ADMIN_ID) return 'Tecnico Informatico';
             const ruolo = user?.ruolo || '';
             return ruolo.charAt(0).toUpperCase() + ruolo.slice(1);
         }
@@ -530,6 +543,8 @@
             currentEditingUserId = null;
             document.getElementById('modalTitle').textContent = 'Aggiungi Utente';
             document.getElementById('userForm').reset();
+            document.getElementById('verificheAccessSection').classList.add('hidden');
+            document.getElementById('adminAppAccessSection').classList.add('hidden');
             toggleEsternoEmailField('');
             document.getElementById('userModal').classList.remove('hidden');
             lucide.createIcons();
@@ -643,6 +658,16 @@
                 document.getElementById('userRole').value = (user.ruolo || '').toLowerCase();
                 document.getElementById('userStatus').value = (user.stato || 'attivo').toLowerCase();
                 document.getElementById('userPhone').value = user.telefono || '';
+                await Promise.all([
+                    loadVerificheAccess(user).catch(error => {
+                        console.error('Errore caricamento abilitazione Verifiche:', error);
+                        if (currentEditingUserId !== user.id) return;
+                        document.getElementById('verificheAccessSection').classList.remove('hidden');
+                        document.getElementById('verificheEnabled').disabled = true;
+                        document.getElementById('verificheAccessStatus').textContent = 'Abilitazione non disponibile: ' + error.message;
+                    }),
+                    loadAdminAppAccess(user)
+                ]);
                 
                 // Mostra sezione password in modifica, resetta il campo
                 document.getElementById('passwordSection').classList.remove('hidden');
@@ -653,6 +678,102 @@
             } catch (error) {
                 console.error('Errore modifica utente:', error);
                 showAlert('Errore', 'Impossibile caricare i dati dell\'utente: ' + error.message, 'error');
+            }
+        }
+
+        async function loadVerificheAccess(user) {
+            const section = document.getElementById('verificheAccessSection');
+            const checkbox = document.getElementById('verificheEnabled');
+            const status = document.getElementById('verificheAccessStatus');
+            section.classList.add('hidden');
+            checkbox.disabled = true;
+            checkbox.checked = false;
+            const { data: canManage, error: permissionError } = await window.supabaseClient.rpc('can_manage_verifiche_access');
+            if (permissionError) throw new Error('Abilitazioni Verifiche non disponibili: ' + permissionError.message);
+            if (!canManage || user.ruolo.toLowerCase() === 'esterno') return;
+            section.classList.remove('hidden');
+            const { data, error } = await window.supabaseClient.from('verifiche_access').select('enabled').eq('user_id', user.id).maybeSingle();
+            if (error) throw error;
+            checkbox.checked = data?.enabled === true;
+            checkbox.disabled = false;
+            status.textContent = 'La modifica viene salvata subito, per web e Android.';
+        }
+
+        async function saveVerificheAccess(checkbox) {
+            const userId = currentEditingUserId;
+            const enabled = checkbox.checked;
+            const status = document.getElementById('verificheAccessStatus');
+            checkbox.disabled = true;
+            status.textContent = 'Salvataggio abilitazione...';
+            try {
+                const { error } = await window.supabaseClient.rpc('set_verifiche_access', { target_user_id: userId, access_enabled: enabled });
+                if (error) throw error;
+                if (currentEditingUserId !== userId) return;
+                status.textContent = enabled ? 'Accesso Verifiche abilitato su web e Android.' : 'Accesso Verifiche revocato su web e Android.';
+            } catch (error) {
+                console.error('Errore abilitazione Verifiche:', error);
+                if (currentEditingUserId !== userId) return;
+                checkbox.checked = !enabled;
+                status.textContent = 'Errore: ' + error.message;
+                showAlert('Errore', 'Abilitazione non salvata: ' + error.message, 'error');
+            } finally {
+                if (currentEditingUserId === userId) checkbox.disabled = false;
+            }
+        }
+
+        async function loadAdminAppAccess(user) {
+            const section = document.getElementById('adminAppAccessSection');
+            const checkbox = document.getElementById('adminAppEnabled');
+            const status = document.getElementById('adminAppAccessStatus');
+            section.classList.remove('hidden');
+            checkbox.disabled = true;
+            checkbox.checked = false;
+            status.textContent = 'Verifica abilitazione...';
+            try {
+                const { data: canManage, error: permissionError } = await window.supabaseClient.rpc('can_manage_admin_app_access');
+                if (permissionError) throw permissionError;
+                if (currentEditingUserId !== user.id) return;
+                if (!canManage) {
+                    section.classList.add('hidden');
+                    return;
+                }
+                const { data, error } = await window.supabaseClient.from('admin_app_access').select('enabled').eq('user_id', user.id).maybeSingle();
+                if (error) throw error;
+                if (currentEditingUserId !== user.id) return;
+                checkbox.checked = data?.enabled === true;
+                const eligible = (user.ruolo || '').toLowerCase() !== 'esterno' &&
+                    (user.stato || '').toLowerCase() === 'attivo';
+                checkbox.dataset.eligible = String(eligible);
+                checkbox.disabled = !eligible && !checkbox.checked;
+                status.textContent = eligible ? 'Accesso completo all’app e gestione abilitazioni, indipendentemente dal ruolo. Salvataggio immediato; nessuna modifica ai permessi del sito o dell’app dipendenti.' :
+                    'Richiede un utente attivo con credenziali. Per un esterno, salvare prima un ruolo con accesso. Un’abilitazione precedente può essere revocata.';
+            } catch (error) {
+                console.error('Errore caricamento abilitazione app amministratori:', error);
+                if (currentEditingUserId === user.id) status.textContent = 'Abilitazione non disponibile: ' + error.message;
+            }
+        }
+
+        async function saveAdminAppAccess(checkbox) {
+            const userId = currentEditingUserId;
+            const enabled = checkbox.checked;
+            const status = document.getElementById('adminAppAccessStatus');
+            checkbox.disabled = true;
+            status.textContent = 'Salvataggio abilitazione...';
+            try {
+                const { error } = await window.supabaseClient.rpc('set_admin_app_access', { target_user_id: userId, access_enabled: enabled });
+                if (error) throw error;
+                if (currentEditingUserId !== userId) return;
+                status.textContent = enabled ? 'App amministratori abilitata.' : 'Accesso revocato, anche per le sessioni già aperte.';
+            } catch (error) {
+                console.error('Errore abilitazione app amministratori:', error);
+                if (currentEditingUserId !== userId) return;
+                checkbox.checked = !enabled;
+                status.textContent = 'Errore: ' + error.message;
+                showAlert('Errore', 'Abilitazione non salvata: ' + error.message, 'error');
+            } finally {
+                if (currentEditingUserId === userId) {
+                    checkbox.disabled = checkbox.dataset.eligible !== 'true' && !checkbox.checked;
+                }
             }
         }
 
@@ -763,7 +884,7 @@
                 // UPDATE UTENTE ESISTENTE
                 if (currentEditingUserId) {
                     const nuovaPassword = document.getElementById('newPassword').value.trim();
-                    await window.AdminUsersAPI.update(currentEditingUserId, {
+                    const result = await window.AdminUsersAPI.update(currentEditingUserId, {
                         nome,
                         cognome,
                         email,
@@ -778,6 +899,7 @@
                     await loadUsers();
                     await updateStats();
                     lucide.createIcons();
+                    if (result.temporaryPassword) showTemporaryPasswordModal(email, result.temporaryPassword);
                     return;
                 }
 
