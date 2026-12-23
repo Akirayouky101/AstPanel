@@ -7,19 +7,53 @@ import { PGlite } from '@electric-sql/pglite';
 const source = await readFile(new URL('../Admin/verifiche-lampade.js', import.meta.url), 'utf8');
 const migration = await readFile(new URL('../migrations/add-lampade-emergenza-verifiche.sql', import.meta.url), 'utf8');
 
-function setup() {
+function setup({ useFlatpickr = false } = {}) {
     const events = {};
     const list = { innerHTML: '' };
-    const container = { innerHTML: '', querySelector() { return list; }, addEventListener(type, handler) { events[type] = handler; } };
+    const dateInputs = ['data_1', 'data_2'].map(field => ({
+        dataset: { section: '0', row: '0', field },
+        className: 'lampade-date-input',
+        getAttribute: name => name === 'aria-label' ? `Data ${field}` : null
+    }));
+    const container = {
+        innerHTML: '',
+        querySelector() { return list; },
+        querySelectorAll(selector) { return selector === 'input.lampade-date-input' && this.innerHTML.includes('lampade-date-input') ? dateInputs : []; },
+        addEventListener(type, handler) { events[type] = handler; }
+    };
     const storage = new Map();
     const localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) };
-    const context = vm.createContext({ structuredClone, confirm: () => true, localStorage, VerificationUppercase: { bind() {} } });
+    const datePickerCalls = [];
+    const contextData = { structuredClone, confirm: () => true, localStorage, VerificationUppercase: { bind() {} } };
+    if (useFlatpickr) {
+        contextData.document = {
+            createElement() {
+                return {
+                    addEventListener(type, handler) { this[`on${type}`] = handler; },
+                    setAttribute(name, value) { this[name] = value; }
+                };
+            }
+        };
+        contextData.flatpickr = (input, options) => {
+            const instance = {
+                altInput: { setAttribute(name, value) { this[name] = value; } },
+                calendarContainer: { appendChild(child) { this.clearButton = child; } },
+                clear() { options.onChange([], ''); },
+                close() {},
+                destroy() { this.destroyed = true; }
+            };
+            datePickerCalls.push({ input, options, instance });
+            options.onReady([], '', instance);
+            return instance;
+        };
+    }
+    const context = vm.createContext(contextData);
     vm.runInContext(source, context);
     const module = context.VerificheLampade.create(container);
     const click = dataset => events.click({ target: { closest: () => ({ dataset }) } });
     const change = (dataset, value) => events.input({ target: { dataset, value } });
     const blurChange = (dataset, value) => events.change({ target: { dataset, value } });
-    return { module, context, container, click, change, blurChange, list, storage };
+    return { module, context, container, click, change, blurChange, list, storage, datePickerCalls };
 }
 
 test('La ricerca non ricrea le opzioni quando perde il focus', () => {
@@ -124,6 +158,7 @@ test('Modulo della verifica conserva piani e prove semestrali, stampa e rimozion
     module.setAvailability(true);
     module.load(null);
     click({ action: 'add-module' });
+    assert.match(container.innerHTML, /type="date"/);
     change({ field: 'frequenza' }, 'MARZO / NOVEMBRE');
     change({ section: '0', field: 'piano' }, 'PIANO TERRA');
     for (const [field, value] of Object.entries({
@@ -154,6 +189,29 @@ test('Modulo della verifica conserva piani e prove semestrali, stampa e rimozion
     context.confirm = () => true;
     click({ action: 'remove-module' });
     assert.equal(module.payload(), null);
+});
+
+test('Date lampade usano il calendario italiano, restano ISO e si possono cancellare', () => {
+    const { module, container, click, datePickerCalls } = setup({ useFlatpickr: true });
+    module.setAvailability(true);
+    module.load(null);
+    click({ action: 'add-module' });
+
+    assert.match(container.innerHTML, /class="lampade-date-input"/);
+    assert.doesNotMatch(container.innerHTML, /type="date"/);
+    assert.equal(datePickerCalls.length, 2);
+    const firstDate = datePickerCalls[0];
+    assert.equal(firstDate.options.locale, 'it');
+    assert.equal(firstDate.options.dateFormat, 'Y-m-d');
+    assert.equal(firstDate.options.altFormat, 'd/m/Y');
+
+    firstDate.options.onChange([], '2026-12-23');
+    assert.equal(module.payload().sezioni[0].righe[0].data_1, '2026-12-23');
+    firstDate.instance.calendarContainer.clearButton.onclick();
+    assert.equal(module.payload().sezioni[0].righe[0].data_1, '');
+
+    click({ action: 'add-row', section: '0' });
+    assert.equal(firstDate.instance.destroyed, true);
 });
 
 test('Registro non disponibile o non riconosciuto non viene sovrascritto', () => {

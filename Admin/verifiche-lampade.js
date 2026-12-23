@@ -45,6 +45,7 @@
         let readable = true;
         let unavailableMessage = 'Verifica disponibilità del registro…';
         let picker = null;
+        let datePickers = [];
         const storageKeys = {
             id: 'verifiche_id_lampade_custom',
             modello: 'verifiche_modelli_lampade_custom',
@@ -103,9 +104,12 @@
         }
 
         function render() {
+            datePickers.forEach(datePicker => datePicker.destroy());
+            datePickers = [];
             const canEdit = available && readable;
             const status = !readable ? 'Registro lampade non leggibile: i dati esistenti non saranno modificati.'
                 : !available ? unavailableMessage : '';
+            const useFlatpickr = typeof root.flatpickr === 'function';
             container.innerHTML = `
                 <div class="flex flex-wrap items-center justify-between gap-3">
                     <div><label class="form-label mb-1"><i class="fas fa-lightbulb mr-1 text-green-600"></i>Registro Lampade di Emergenza</label>
@@ -140,6 +144,10 @@
                                                 let control;
                                                 if (Object.hasOwn(storageKeys, field)) control = `<button type="button" data-action="open-model" data-section="${index}" data-row="${rowIndex}" data-choice-field="${field}" aria-label="${label}, lampada ${rowIndex + 1}" ${canEdit ? '' : 'disabled'} class="lampade-choice">${escape(row[field]) || '<span class="text-gray-400">Scegli…</span>'}</button>`;
                                                 else if (field.startsWith('esito_')) control = `<select ${attrs}>${['', 'OK', 'NON OK'].map(option => `<option value="${option}" ${row[field] === option ? 'selected' : ''}>${option || '—'}</option>`).join('')}</select>`;
+                                                else if (field.startsWith('data_') && useFlatpickr) control = `<div class="lampade-date">
+                                                    <input type="text" inputmode="numeric" class="lampade-date-input" placeholder="gg/mm/aaaa" ${attrs} value="${escape(row[field])}">
+                                                    <i class="fas fa-calendar-alt" aria-hidden="true"></i>
+                                                </div>`;
                                                 else control = `<input type="${field.startsWith('data_') ? 'date' : 'text'}" ${attrs} value="${escape(row[field])}">`;
                                                 return `<div ${field === 'ubicazione' ? 'class="lampade-wide"' : ''}><span class="lampade-mobile-label">${label}</span>${control}</div>`;
                                             }).join('')}
@@ -153,6 +161,42 @@
                             </div>`).join('')}
                         <button type="button" data-action="add-section" ${canEdit ? '' : 'disabled'} class="rounded-lg border border-green-300 bg-green-50 px-3 py-2 text-xs font-bold text-green-800">+ Aggiungi piano</button>
                     </div>` : ''}${pickerHtml()}`;
+            if (useFlatpickr && typeof container.querySelectorAll === 'function') {
+                container.querySelectorAll('input.lampade-date-input').forEach(input => {
+                    const sectionIndex = Number(input.dataset.section);
+                    const rowIndex = Number(input.dataset.row);
+                    const field = input.dataset.field;
+                    const datePicker = root.flatpickr(input, {
+                        locale: 'it',
+                        dateFormat: 'Y-m-d',
+                        altInput: true,
+                        altFormat: 'd/m/Y',
+                        disableMobile: true,
+                        allowInput: true,
+                        onReady(_, __, instance) {
+                            instance.altInput.className = input.className;
+                            instance.altInput.placeholder = 'gg/mm/aaaa';
+                            instance.altInput.inputMode = 'numeric';
+                            instance.altInput.setAttribute('aria-label', input.getAttribute('aria-label'));
+                            const clearButton = root.document.createElement('button');
+                            clearButton.type = 'button';
+                            clearButton.className = 'lampade-date-clear';
+                            clearButton.textContent = 'Cancella data';
+                            clearButton.setAttribute('aria-label', `Cancella ${input.getAttribute('aria-label')}`);
+                            clearButton.addEventListener('click', () => {
+                                instance.clear();
+                                instance.close();
+                            });
+                            instance.calendarContainer.appendChild(clearButton);
+                        },
+                        onChange(_, dateString) {
+                            const row = value?.sezioni[sectionIndex]?.righe[rowIndex];
+                            if (row && (field === 'data_1' || field === 'data_2')) row[field] = dateString;
+                        }
+                    });
+                    datePickers.push(datePicker);
+                });
+            }
         }
 
         function update(event) {
