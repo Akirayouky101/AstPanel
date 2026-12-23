@@ -1,7 +1,7 @@
 (() => {
     'use strict';
     const sector = new URLSearchParams(location.search).get('settore');
-    const label = sector === 'azienda' ? 'Azienda' : 'Privato';
+    const label = sector === 'azienda' ? 'azienda' : 'privato';
     const key = `verifiche-soggetto-${sector}`;
     const $ = id => document.getElementById(id);
     const db = window.supabase;
@@ -14,11 +14,11 @@
         $('status').className = 'text-sm text-red-700';
     }
 
-    function options(select, placeholder, items, selected = '') {
+    function options(select, placeholder, items, selected = '', autoSelect = true) {
         select.replaceChildren(new Option(placeholder, ''));
         items.forEach(item => select.add(new Option(item.label, item.id)));
         select.disabled = items.length === 0;
-        select.value = items.some(item => item.id === selected) ? selected : items.length === 1 ? items[0].id : '';
+        select.value = items.some(item => item.id === selected) ? selected : autoSelect && items.length === 1 ? items[0].id : '';
     }
 
     function fieldValues() {
@@ -37,7 +37,7 @@
             label.className = 'text-sm font-bold text-gray-600';
             label.textContent = text;
             const input = document.createElement('input');
-            input.className = 'mt-1 w-full p-3 border rounded-xl font-normal';
+            input.className = 'mt-1 w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm font-normal';
             input.dataset.field = key;
             input.value = VerificationUppercase.text(values[key] || '');
             label.appendChild(input);
@@ -47,14 +47,15 @@
 
     function draft() {
         const site = $('site').selectedOptions[0];
+        const place = $('place').selectedOptions[0];
         return {
             client_id: selectedClient.id,
             ...fieldValues(),
             sede_id: site?.value && !site.value.startsWith('__') ? site.value : null,
             sede_key: site?.value || '',
             sede_nome: site?.value ? VerificationUppercase.text(site.textContent) : '',
-            luogo_id: null,
-            luogo_nome: '',
+            luogo_id: place?.value || null,
+            luogo_nome: place?.value ? VerificationUppercase.text(place.textContent) : '',
             indirizzo: $('address').value.trim()
         };
     }
@@ -63,14 +64,53 @@
         if (selectedClient) sessionStorage.setItem(key, JSON.stringify(draft()));
     }
 
-    function renderClients(query = '', selected = '') {
-        const matches = clients.filter(client => VerificheClienti.match(client, sector, query) || client.id === selected)
-            .map(client => ({ id: client.id, label: VerificheClienti.nameOf(client, sector) }));
-        options($('client'), '— Seleziona un cliente —', matches, selected);
-        if (!selected) $('client').value = '';
+    function closeClients() {
+        $('clientOptions').hidden = true;
+        $('clientSearch').setAttribute('aria-expanded', 'false');
+    }
+
+    function renderClients(query = '') {
+        const list = $('clientOptions');
+        list.replaceChildren();
+        const matches = clients.filter(client => VerificheClienti.match(client, sector, query));
+        matches.forEach(client => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.setAttribute('role', 'option');
+            button.className = 'block w-full px-3 py-2 text-left text-sm hover:bg-green-50 focus:bg-green-50';
+            button.textContent = [VerificheClienti.nameOf(client, sector), client.partita_iva || client.codice_fiscale].filter(Boolean).join(' · ');
+            button.addEventListener('click', () => {
+                $('clientSearch').value = VerificheClienti.nameOf(client, sector);
+                closeClients();
+                selectClient(client.id);
+            });
+            list.appendChild(button);
+        });
+        if (!matches.length) {
+            const message = document.createElement('p');
+            message.className = 'px-3 py-2 text-sm text-gray-500';
+            message.textContent = 'Nessun cliente trovato.';
+            list.appendChild(message);
+        }
+        list.hidden = false;
+        $('clientSearch').setAttribute('aria-expanded', 'true');
+    }
+
+    function renderPlaces(selected = '') {
+        const site = $('site').value;
+        const places = site && selectedClient ? VerificheClienti.placesFor(clients, selectedClient.id, site)
+            .map(place => ({ id: place.id, label: place.ragione_sociale || place.nome || VerificheClienti.addressOf(place) || 'Luogo senza nome' })) : [];
+        options($('place'), '— Nessun luogo specifico —', places, selected, false);
+        $('placeField').hidden = places.length === 0;
     }
 
     function setAddress() {
+        const place = clients.find(c => c.id === $('place').value);
+        const placeAddress = place && VerificheClienti.addressOf(place);
+        if (placeAddress) {
+            $('address').value = VerificationUppercase.text(placeAddress);
+            return;
+        }
         const site = clients.find(c => c.id === $('site').value);
         if ($('site').value === '__legal__') {
             $('address').value = VerificationUppercase.text(VerificheClienti.addressOf(selectedClient, 'sede_legale_'));
@@ -98,11 +138,11 @@
         $('historyStatus').textContent = data.length ? '' : 'Nessuna verifica registrata.';
         data.forEach(sheet => {
             const row = document.createElement('div');
-            row.className = 'py-3 flex flex-wrap items-center justify-between gap-3';
+            row.className = 'py-2 flex flex-wrap items-center justify-between gap-2 text-sm';
             const info = document.createElement('span');
             info.textContent = [sheet.data_verifica, sheet.cliente_snapshot?.sede_nome, sheet.cliente_snapshot?.luogo_nome, sheet.quadro_descrizione].filter(Boolean).join(' · ');
             const link = document.createElement('a');
-            link.className = 'px-4 py-2 rounded-xl border text-sm font-bold text-green-700';
+            link.className = 'px-3 py-1.5 rounded-lg border border-green-200 text-sm font-bold text-green-700 hover:bg-green-50';
             link.textContent = 'Apri verifica';
             link.href = `verifiche-semestrali-comune.html?settore=${sector}&vista=scheda&id=${encodeURIComponent(sheet.id)}`;
             row.append(info, link);
@@ -119,6 +159,7 @@
             historyVersion++;
             $('historyStatus').textContent = 'Seleziona un cliente.';
             options($('site'), '— Seleziona un cliente —', []);
+            renderPlaces();
             $('siteStatus').textContent = '';
             $('address').value = '';
             showFields({});
@@ -136,11 +177,12 @@
         if (legalAddress && legalAddress !== mainAddress) {
             sites.push({ id: '__legal__', label: `Sede legale — ${legalAddress}` });
         }
-        const savedSite = saved?.sede_key || saved?.sede_id || '';
+        const savedSite = saved?.sede_key || saved?.sede_id || (mainAddress ? '__main__' : '');
         options($('site'), '— Seleziona una sede —', sites, savedSite);
         $('siteStatus').textContent = sites.length ? 'Seleziona la sede della verifica.' : 'Nessuna sede o indirizzo principale registrati.';
+        renderPlaces(savedSite === $('site').value ? saved?.luogo_id : '');
         setAddress();
-        if (saved && !saved.luogo_id && !saved.luogo_nome && savedSite === $('site').value) {
+        if (saved && savedSite === $('site').value && (!saved.luogo_id || saved.luogo_id === $('place').value)) {
             $('address').value = VerificationUppercase.text(saved.indirizzo || '');
         }
         saveDraft();
@@ -160,7 +202,7 @@
                 clients.push(...data);
                 if (data.length < 1000) break;
             }
-            $('pageTitle').textContent = `Verifiche — ${label}`;
+            $('pageTitle').textContent = `Verifiche ${label}`;
             document.title = `Verifiche ${label} · AST Panel`;
             $('content').hidden = false;
             $('status').textContent = '';
@@ -170,7 +212,8 @@
                 try { saved = JSON.parse(savedText); }
                 catch (parseError) { console.error('Dati di selezione non validi:', parseError); sessionStorage.removeItem(key); }
             }
-            renderClients('', saved?.client_id || '');
+            const savedClient = clients.find(client => client.id === saved?.client_id && VerificheClienti.typeOf(client) === sector);
+            $('clientSearch').value = savedClient ? VerificheClienti.nameOf(savedClient, sector) : '';
             selectClient(saved?.client_id || '', saved);
         } catch (loadError) {
             console.error('Errore caricamento verifiche clienti:', loadError);
@@ -179,9 +222,27 @@
     }
 
     VerificationUppercase.bind(document, '#clientFields input, #address');
-    $('clientSearch').addEventListener('input', () => renderClients($('clientSearch').value, $('client').value));
-    $('client').addEventListener('change', () => selectClient($('client').value));
-    $('site').addEventListener('change', () => { $('status').textContent = ''; setAddress(); saveDraft(); });
+    $('clientSearch').addEventListener('focus', () => renderClients($('clientSearch').value));
+    $('clientSearch').addEventListener('input', () => {
+        if (selectedClient) selectClient('');
+        renderClients($('clientSearch').value);
+    });
+    $('clientSearch').addEventListener('keydown', event => {
+        if (event.key === 'Escape' || event.key === 'Tab') closeClients();
+        if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            if ($('clientOptions').hidden) renderClients($('clientSearch').value);
+            $('clientOptions').querySelector('button')?.focus();
+        }
+    });
+    $('clientOptions').addEventListener('keydown', event => {
+        if (event.key === 'Escape') { closeClients(); $('clientSearch').focus(); }
+    });
+    document.addEventListener('click', event => {
+        if (event.target !== $('clientSearch') && !$('clientOptions').contains(event.target)) closeClients();
+    });
+    $('site').addEventListener('change', () => { $('status').textContent = ''; renderPlaces(); setAddress(); saveDraft(); });
+    $('place').addEventListener('change', () => { setAddress(); saveDraft(); });
     $('clientFields').addEventListener('input', saveDraft);
     $('address').addEventListener('input', saveDraft);
     $('newSheet').addEventListener('click', () => {

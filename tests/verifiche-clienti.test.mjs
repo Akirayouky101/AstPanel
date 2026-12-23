@@ -50,7 +50,7 @@ test('Sedi legacy e luoghi vengono filtrati per cliente e sede', () => {
 });
 
 for (const sector of ['azienda', 'privato']) {
-    test(`La sede ${sector} usa l'indirizzo e non ripristina il vecchio luogo`, async () => {
+    test(`Selezione ${sector}: ricerca, sede, luogo e ripristino della bozza`, async () => {
         class Element {
             constructor(id = '') { this.id = id; this.value = ''; this.options = []; this.children = []; this.events = {}; this.dataset = {}; }
             replaceChildren(...children) { this.children = children; this.options = children; this.value = ''; }
@@ -58,6 +58,8 @@ for (const sector of ['azienda', 'privato']) {
             appendChild(child) { this.children.push(child); }
             append(...children) { this.children.push(...children); }
             addEventListener(event, callback) { this.events[event] = callback; }
+            setAttribute(name, value) { this[name] = value; }
+            contains(element) { return this.children.includes(element); }
             querySelectorAll() { return this.children.flatMap(child => child.children); }
             get selectedOptions() { return this.options.filter(option => option.value === this.value); }
         }
@@ -77,13 +79,13 @@ for (const sector of ['azienda', 'privato']) {
             client,
             { id: 's1', tipo_cliente: 'struttura', soggetto_id: 'a', indirizzo: 'Via Sede 2', citta: 'Caluso' },
             { id: 's2', tipo_cliente: 'struttura', soggetto_id: 'a', ragione_sociale: 'Deposito' },
-            { id: 'l1', tipo_cliente: 'luogo', soggetto_id: 'a', sede_id: 's1', indirizzo: 'Via Luogo 3' }
+            { id: 'l1', tipo_cliente: 'luogo', soggetto_id: 'a', sede_id: 's1', ragione_sociale: 'Laboratorio', indirizzo: 'Via Luogo 3' }
         ];
         const db = { from(table) {
             const query = {
                 select() { return query; }, order() { return query; }, range() { return query; },
                 eq() { return query; }, limit() { return query; },
-                then(resolve) { resolve({ data: table === 'clients' ? clients : [], error: null }); }
+                then(resolve) { resolve({ data: table === 'clients' ? clients : [{ id: 'check-1', data_verifica: '2026-01-02' }], error: null }); }
             };
             return query;
         } };
@@ -109,23 +111,47 @@ for (const sector of ['azienda', 'privato']) {
         vm.runInContext(subjectPage, context);
         await new Promise(resolve => setImmediate(resolve));
         const site = document.getElementById('site');
+        const place = document.getElementById('place');
         const address = document.getElementById('address');
         assert.equal(site.value, 's1');
         assert.equal(site.selectedOptions[0].textContent, 'Via Sede 2, Caluso');
-        assert.equal(address.value, 'VIA SEDE 2, CALUSO');
-        assert.equal(JSON.parse(storage.get(key)).luogo_id, null);
-        assert.equal(JSON.parse(storage.get(key)).luogo_nome, '');
+        assert.equal(place.value, 'l1');
+        assert.equal(address.value, 'VIA LUOGO 3');
+        assert.equal(JSON.parse(storage.get(key)).luogo_id, 'l1');
+        assert.equal(JSON.parse(storage.get(key)).luogo_nome, 'LABORATORIO');
         assert.equal(JSON.parse(storage.get(key)).client_id, 'a');
         assert.equal(JSON.parse(storage.get(key)).sede_id, 's1');
         assert.equal(JSON.parse(storage.get(key)).sede_nome, 'VIA SEDE 2, CALUSO');
+        const history = document.getElementById('history');
+        assert.equal(history.children.length, 1);
+        assert.equal(history.children[0].children[1].href, `verifiche-semestrali-comune.html?settore=${sector}&vista=scheda&id=check-1`);
         site.value = 's2';
         site.events.change();
         assert.equal(address.value, '');
+        assert.equal(place.value, '');
+        assert.equal(document.getElementById('placeField').hidden, true);
         assert.match(site.selectedOptions[0].textContent, /indirizzo non disponibile/);
         site.value = '__main__';
         site.events.change();
         assert.match(site.selectedOptions[0].textContent, /Via Principale 1/);
         assert.equal(address.value, 'VIA PRINCIPALE 1');
+        const search = document.getElementById('clientSearch');
+        search.value = sector === 'azienda' ? 'alfa' : 'rossi';
+        search.events.input();
+        const results = document.getElementById('clientOptions');
+        assert.equal(results.children.length, 1);
+        results.children[0].events.click();
+        assert.equal(search.value, sector === 'azienda' ? 'Alfa' : 'Anna Rossi');
+        assert.equal(document.getElementById('newSheet').disabled, false);
+        assert.equal(site.value, '__main__');
+        assert.equal(address.value, 'VIA PRINCIPALE 1');
+        site.value = 's1';
+        site.events.change();
+        assert.equal(address.value, 'VIA SEDE 2, CALUSO');
+        place.value = 'l1';
+        place.events.change();
+        assert.equal(address.value, 'VIA LUOGO 3');
+        assert.equal(JSON.parse(storage.get(key)).luogo_id, 'l1');
     });
 }
 
