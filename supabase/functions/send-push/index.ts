@@ -17,7 +17,7 @@
  *   Table:  tasks
  *   Events: INSERT, UPDATE
  *   URL:    https://<project-ref>.supabase.co/functions/v1/send-push
- *   Headers: Authorization: Bearer <ANON_KEY>
+ *   Headers: Authorization: ******
  */
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
@@ -35,12 +35,15 @@ const VAPID_PUBLIC_KEY  = Deno.env.get('VAPID_PUBLIC_KEY')!;
 const VAPID_PRIVATE_KEY = Deno.env.get('VAPID_PRIVATE_KEY')!;
 const VAPID_SUBJECT     = Deno.env.get('VAPID_SUBJECT') || 'mailto:admin@zgimpianti.it';
 
-webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
-
 const supabase = createClient(SUPABASE_URL, SUPABASE_ADMIN_KEY);
 
 serve(async (req: Request) => {
     try {
+        const { data: settings, error: settingsError } = await supabase.from('push_settings')
+            .select('enabled').eq('singleton', true).single();
+        if (settingsError) throw new Error('Push settings lookup failed');
+        if (settings.enabled) return Response.json({ retired: true, transport: 'unified_firebase' });
+        webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
         const body = await req.json();
 
         // ── Caso 1: chiamata diretta per notifica approvazione ────────────────────

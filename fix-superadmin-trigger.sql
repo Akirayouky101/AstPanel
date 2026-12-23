@@ -17,7 +17,7 @@ BEGIN
     IF OLD.id = '00000000-0000-0000-0000-000000000001'::UUID THEN
         
         -- Impedisci modifica ruolo
-        IF NEW.ruolo != OLD.ruolo THEN
+        IF NEW.ruolo IS DISTINCT FROM OLD.ruolo AND NEW.ruolo IS DISTINCT FROM 'tecnico' THEN
             RAISE EXCEPTION '🚫 IMPOSSIBILE MODIFICARE IL RUOLO DEL SUPER ADMIN!';
         END IF;
         
@@ -69,7 +69,7 @@ DO $$
 BEGIN 
     RAISE NOTICE '✅ Trigger super admin aggiornato!';
     RAISE NOTICE '🔒 Protezioni attive:';
-    RAISE NOTICE '  - ❌ Ruolo NON modificabile';
+    RAISE NOTICE '  - ❌ Ruolo protetto: Tecnico';
     RAISE NOTICE '  - ❌ Stato NON modificabile (deve essere attivo)';
     RAISE NOTICE '  - ❌ Auth ID NON modificabile';
     RAISE NOTICE '  - ✅ first_login MODIFICABILE';

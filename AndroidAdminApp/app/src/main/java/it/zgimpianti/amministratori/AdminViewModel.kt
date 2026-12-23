@@ -213,6 +213,40 @@ class AdminViewModel(internal val repository: AdminRepository, private val befor
         mutableState.update { it.copy(page = AdminPage.CALENDAR, calendarData = data, error = null, notice = null) }
     }
 
+    fun prepareCalendarTaskCreation(onLoaded: () -> Unit) = perform {
+        val tasks = repository.calendar("tasks-load", buildJsonObject {})
+        val options = repository.calendar("tasks-create-options", buildJsonObject {})
+        check(listOf("users", "tasks").all { tasks[it] is JsonArray } &&
+            listOf("clients", "products", "quotes").all { options[it] is JsonArray }) {
+            "Dati lavorazioni non validi."
+        }
+        mutableState.update { it.copy(tasksData = JsonObject(tasks + options)) }
+        onLoaded()
+    }
+
+    fun createCalendarTask(action: String, fields: JsonObject, onSaved: () -> Unit) = perform {
+        require(action == "tasks-create")
+        val result = repository.calendar(action, fields)
+        val saved = result["record"] as? JsonObject ?: error("Risposta lavorazione non valida.")
+        val id = fields.text("id")
+        check(id.isNotBlank() && saved.text("id") == id) { "Risposta lavorazione non valida." }
+        val payload = fields["data"] as? JsonObject ?: error("Dati lavorazione non validi.")
+        mutableState.update { current ->
+            val client = current.tasksData.wkRows("clients").firstOrNull { it.text("id") == payload.text("cliente_id") }
+            val local = JsonObject(saved + mapOf(
+                "clients" to (client ?: JsonNull),
+                "assigned_ids" to (payload["dipendenti"] ?: JsonArray(emptyList()))
+            ))
+            val tasks = current.calendarData.wkRows("tasks").filterNot { it.text("id") == id } + local
+            current.copy(calendarData = JsonObject(current.calendarData + ("tasks" to JsonArray(tasks))),
+                notice = result.text("message"))
+        }
+        onSaved()
+        val data = repository.calendar("calendar-load", buildJsonObject {})
+        check(listOf("blocks", "users", "tasks").all { data[it] is JsonArray }) { "Risposta calendario non valida." }
+        mutableState.update { it.copy(calendarData = data) }
+    }
+
     fun runCalendar(action: String, fields: JsonObject, onSaved: () -> Unit) = perform {
         require(action in setOf("calendar-block-create", "calendar-block-delete", "calendar-task-edit"))
         val result = repository.calendar(action, fields)
@@ -365,19 +399,8 @@ class AdminViewModel(internal val repository: AdminRepository, private val befor
             put("id", record.text("id")); put("decision", decision); put("reason", reason)
             put("expected_updated_at", record["updated_at"] ?: JsonNull)
         })
-        val saved = result["record"] as? JsonObject ?: error("Risposta del server non valida.")
-        mutableState.update { current ->
-            val id = saved.text("id")
-            fun updatedRows(key: String) = current.hoursData.wkRows(key).map { row ->
-                if (row.text("id") != id) row else if (key == "daily") JsonObject(row + ("stato" to JsonPrimitive(decision))) else saved
-            }
-            val data = JsonObject(current.hoursData + mapOf(
-                "records" to JsonArray(updatedRows("records")),
-                "daily" to JsonArray(updatedRows("daily")),
-                "pending" to JsonArray(current.hoursData.wkRows("pending").filterNot { it.text("id") == id })
-            ))
-            current.copy(hoursData = data, notice = result.text("message"))
-        }
+        check(result.text("proposal_id").isNotBlank()) { "Risposta del server non valida." }
+        mutableState.update { it.copy(hoursDataStale = true, notice = result.text("message")) }
         onSaved()
         val current = state.value
         val refreshed = repository.hours("hours-load", buildJsonObject { put("start", current.hoursStart); put("end", current.hoursEnd) })
@@ -387,8 +410,7 @@ class AdminViewModel(internal val repository: AdminRepository, private val befor
 
     fun createHours(fields: JsonObject, onSaved: () -> Unit) = perform {
         val result = repository.hours("hours-create", fields)
-        val saved = result["record"] as? JsonObject ?: error("Risposta del server non valida.")
-        check(saved.text("id") == fields.text("id")) { "Risposta del server non valida." }
+        check(result.text("proposal_id").isNotBlank()) { "Risposta del server non valida." }
         mutableState.update { it.copy(notice = result.text("message")) }
         onSaved()
         val current = state.value
@@ -399,21 +421,8 @@ class AdminViewModel(internal val repository: AdminRepository, private val befor
 
     fun editHours(fields: JsonObject, onSaved: () -> Unit) = perform {
         val result = repository.hours("hours-edit", fields)
-        val saved = result["record"] as? JsonObject ?: error("Risposta del server non valida.")
-        check(saved.text("id") == fields.text("id")) { "Risposta del server non valida." }
-        mutableState.update { current ->
-            val id = saved.text("id")
-            val inPeriod = saved.text("data") <= current.hoursEnd &&
-                (saved.text("data") >= current.hoursStart || saved.text("data_uscita") >= current.hoursStart)
-            val records = current.hoursData.wkRows("records").filterNot { it.text("id") == id } +
-                if (inPeriod) listOf(saved) else emptyList()
-            val pending = current.hoursData.wkRows("pending").filterNot { it.text("id") == id } +
-                if (saved.text("stato") == "pending") listOf(saved) else emptyList()
-            val daily = current.hoursData.wkRows("daily").filterNot { it.text("id") == id }
-            current.copy(hoursData = JsonObject(current.hoursData + mapOf(
-                "records" to JsonArray(records), "pending" to JsonArray(pending), "daily" to JsonArray(daily))),
-                hoursDataStale = true, hoursLive = null, notice = result.text("message"))
-        }
+        check(result.text("proposal_id").isNotBlank()) { "Risposta del server non valida." }
+        mutableState.update { it.copy(hoursDataStale = true, notice = result.text("message")) }
         onSaved()
         val current = state.value
         val refreshed = repository.hours("hours-load", buildJsonObject { put("start", current.hoursStart); put("end", current.hoursEnd) })
@@ -428,19 +437,15 @@ class AdminViewModel(internal val repository: AdminRepository, private val befor
         onLoaded(changes)
     }
 
-    fun deleteHours(record: JsonObject, onDeleted: () -> Unit) = perform {
+    fun deleteHours(record: JsonObject, reason: String, onDeleted: () -> Unit) = perform {
         val id = record.text("id")
         val result = repository.hours("hours-delete", buildJsonObject {
             put("id", id)
             put("expected_updated_at", record["updated_at"] ?: JsonNull)
+            put("reason", reason)
         })
-        check(result.text("id") == id) { "Risposta del server non valida." }
-        mutableState.update { current ->
-            val data = JsonObject(current.hoursData + listOf("records", "pending", "daily").associateWith { key ->
-                JsonArray(current.hoursData.wkRows(key).filterNot { it.text("id") == id })
-            })
-            current.copy(hoursData = data, notice = result.text("message"))
-        }
+        check(result.text("proposal_id").isNotBlank()) { "Risposta del server non valida." }
+        mutableState.update { it.copy(hoursDataStale = true, notice = result.text("message")) }
         onDeleted()
         val current = state.value
         val refreshed = repository.hours("hours-load", buildJsonObject { put("start", current.hoursStart); put("end", current.hoursEnd) })

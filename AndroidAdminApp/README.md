@@ -4,13 +4,16 @@ Progetto Kotlin / Jetpack Compose indipendente da [ZG Dipendenti](../AndroidApp/
 Pacchetto `it.zgimpianti.amministratori`, nome e icona distinti, dati e sessioni
 Android separati. Non utilizza WebView e non modifica il canale APK dei dipendenti.
 
-## Stato della versione 0.3.0 (code 6)
+## Stato della versione 0.3.1 (code 7)
 
-Versione pubblicata: **Impegni**. Lo sviluppo locale prosegue con
-Ordini fornitori, Prodotti e Kit. Non pubblicare APK intermedi: il prossimo
-aggiornamento unico e previsto quando tutte le sezioni Android richieste saranno
-complete, non alla sola conclusione del Magazzino. Le compilazioni di test
-rimangono nella directory build esterna, senza cambiare catalogo o versione.
+La versione 0.3.1 e pubblicata nel canale amministratori con il consenso per
+gli orari. E stata compilata da una copia isolata: Prodotti, Ordini fornitori e
+Kit restano disattivati nella release e continuano in sviluppo nel codice locale.
+Prima del prossimo rilascio incrementare versione e version code.
+
+Nel menu locale le aree Magazzino e Commerciale sono state rimosse; questo
+non modifica la versione gia pubblicata. Comunicazioni per annunci e Timbratura
+ufficio non sono ancora disponibili nell'app.
 
 Il rilascio degli impegni usa la migrazione
 [admin-warehouse-reservation-release.sql](../migrations/admin-warehouse-reservation-release.sql):
@@ -46,15 +49,39 @@ passare da uno stato attivo a un altro o completare la lavorazione: il
 completamento usa l'identita dell'utente e i trigger esistenti, con avviso sui
 possibili scarichi di magazzino. La riapertura di una lavorazione conclusa
 non e disponibile nell'app. Le date sono modificabili quando non esistono
-giornate dettagliate; gli orari e le ore stimate sono preservati. La creazione
-locale consente titolo, descrizione, categoria, priorita, cliente, giornate con
-orari, assegnatari multipli, preventivi, lavorazione madre e materiali con quantita intera. Il salvataggio usa
+giornate dettagliate; gli orari e le ore stimate sono preservati. Dal calendario,
+la creazione locale consente titolo, cliente, data, assegnatari multipli e,
+in "Altri dettagli", descrizione, categoria, priorita, giornate con orari e
+preventivi. Non aggiunge manualmente materiali ne seleziona una lavorazione madre.
+Il salvataggio usa
 una funzione transazionale con l'identita dell'utente: task, assegnazioni e
 materiali sono salvati insieme. Una richiesta ripetuta con lo stesso identificativo
 e gli stessi dati non crea duplicati; se la risposta manca, il modulo propone
 di ripetere la richiesta. L'identificativo in attesa resta in memoria durante
 la sessione, non sopravvive alla chiusura dell'app o alla fine della sessione: in quel caso verificare
 l'elenco prima di creare nuovamente la lavorazione.
+
+Prima della conferma dello stato completato l'app richiede la RPC autenticata
+`task_work_admin_summary(p_task_id)` e mostra le ore effettive per persona,
+giorno Europe/Rome e intervento, separate dagli orari pianificati, con totale
+giornaliero netto e dettagli espandibili per dipendente. Per le sessioni aperte
+e in pausa sono conteggiati solo gli intervalli delimitati da timestamp
+registrati (anche l'inizio di una pausa); il totale resta parziale.
+La visibilita di tutti i rientri non e garantita: il riepilogo non certifica
+la completezza. Se la RPC non e disponibile o scade dopo 15 secondi compare un
+errore; la conferma mantiene il comportamento esistente, inclusi gli eventuali
+effetti sul magazzino. La RPC deve essere distribuita separatamente nel backend.
+Dal calendario e dalla scheda, "Modifica dettagli" modifica solo titolo,
+descrizione e priorita: non consente di impostare stato o avanzamento al 100%.
+
+Dal dettaglio di una lavorazione aperta, "Programma rientro" risale alla
+principale e propone gli assegnatari dell'intervento selezionato. Il modulo
+usa data, eventuali orari, assegnatari e nota; mostra i materiali della
+principale senza copiarli. Il salvataggio riutilizza la stessa funzione
+transazionale e lascia aperta la principale. La funzione dipende dalla
+migrazione gia prevista sotto e va verificata in ambiente isolato prima del
+rilascio. Il calendario offre anche la scelta della lavorazione principale e
+precompila la data selezionata.
 
 L'API e riservata a titolare, tecnico e segreteria con accesso app abilitato.
 La creazione non supporta ancora assegnazione a squadra; eliminazione e modifica successiva di giornate, assegnazioni e materiali
@@ -65,7 +92,7 @@ La migrazione locale
 `migrations/admin-task-create.sql` richiede le migrazioni per accesso app,
 wizard, assegnazioni e collegamento preventivi e lo schema dei componenti effettivamente in uso. Prima
 del rilascio verificare in ambiente isolato schema, trigger di magazzino e push,
-e provare l'interfaccia sul dispositivo. I test grafici sono solo compilati;
+e provare l'interfaccia sul dispositivo. I test grafici mirati sono stati eseguiti su emulatore;
 nessuna migrazione e applicata automaticamente.
 
 ### Calendario: funzioni parziali in sviluppo locale
@@ -77,10 +104,11 @@ verifica l'abilitazione a ogni richiesta e valida date, destinatari e orari.
 Titolo, descrizione e priorita delle lavorazioni sono modificabili da titolare,
 tecnico e segreteria con controllo delle modifiche concorrenti; date, giornate,
 stato e assegnazioni non vengono alterati. La gestione completa delle lavorazioni
-e il wizard del web non sono ancora implementati. La schermata Android e contrassegnata
+e il wizard del web non sono ancora implementati. Creazione e rientro dal
+calendario richiedono l'API e la funzione transazionale descritte sopra.
+La schermata Android e contrassegnata
 come parziale; richiede le tabelle `giorni_bloccati` e le relative colonne
-orario gia previste dal web. I test grafici sono compilati ma non ancora
-eseguiti su dispositivo. Nessuna migrazione e applicata automaticamente.
+orario gia previste dal web. Nessuna migrazione e applicata automaticamente.
 
 ### Orari: funzioni parziali in sviluppo locale
 
@@ -216,9 +244,11 @@ Kit include creazione/modifica, destinatari, impegni e disponibilita, aggiunta
 prodotti e ordini interni, verifica dei codici, picking tramite barcode/QR,
 preparazione, stato In consegna, consegna verificata, storico,
 eliminazione/ripristino ed etichette con stampa Android PDF.
-La creazione di una lavorazione dal kit usa un modulo nativo con titolo,
-cliente, priorita, date, giornate/orari, pausa, dipendenti, preventivi,
-lavorazione padre, categoria e descrizione. Assegnazioni e preventivi collegati
+Dal kit, la creazione passa dal calendario: si sceglie un giorno e si apre il
+modulo nativo con il kit conservato, titolo, cliente, priorita, date,
+giornate/orari, pausa, dipendenti, preventivi, categoria e descrizione.
+Il collegamento a una principale si effettua tramite il flusso di rientro.
+Assegnazioni e preventivi collegati
 sono salvati nella stessa transazione; non vengono creati doppi impegni sui
 materiali gia prenotati dal kit.
 Il nuovo ciclo condiviso richiede

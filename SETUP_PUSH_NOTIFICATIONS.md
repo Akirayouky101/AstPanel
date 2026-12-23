@@ -1,5 +1,15 @@
 # 🔔 Setup Notifiche Push + PWA
 
+## Errori del servizio notifiche condiviso
+
+Il client Firebase viene caricato anche nelle pagine amministrative, inclusa la
+pubblicazione APK. Gli errori dei controlli automatici all'avvio, al cambio sessione
+o al ritorno in primo piano sono mostrati in un unico avviso non bloccante e
+registrati in console: non aprono `alert` o modal e non interrompono il lavoro.
+Lo stesso errore non duplica l'avviso; il primo controllo riuscito lo rimuove.
+Gli errori delle azioni scelte dall'utente restano nel pannello Notifiche, con
+possibilita di riprovare.
+
 ## ✅ Cosa è stato implementato
 
 ### Frontend

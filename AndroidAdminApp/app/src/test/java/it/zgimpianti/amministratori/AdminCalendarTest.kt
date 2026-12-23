@@ -15,6 +15,46 @@ import kotlinx.coroutines.test.setMain
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AdminCalendarTest {
+    @Test fun closedTasksAreNotEligibleForReturns() {
+        listOf("completato", "completata", "annullato", "annullata").forEach { state ->
+            assertFalse(taskIsOpen(buildJsonObject { put("stato", state) }))
+        }
+        assertTrue(taskIsOpen(buildJsonObject { put("stato", "in_corso") }))
+    }
+
+    @Test fun createdReturnRemainsInCalendarWhenReloadFails() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        try {
+            val fake = FakeRepository(AdminUser("u", "A", "B", "a@example.test", ruolo = "tecnico", stato = "attivo"))
+                .apply { authenticated = true }
+            var created = false
+            val repository = object : AdminRepository by fake {
+                override suspend fun calendar(action: String, fields: JsonObject): JsonObject = when (action) {
+                    "calendar-load" -> if (created) throw IOException("offline") else
+                        Json.parseToJsonElement("""{"blocks":[],"users":[],"tasks":[]}""").jsonObject
+                    "tasks-load" -> Json.parseToJsonElement("""{"tasks":[],"users":[]}""").jsonObject
+                    "tasks-create-options" -> Json.parseToJsonElement("""{"clients":[{"id":"c","ragione_sociale":"Cliente"}],"products":[],"quotes":[]}""").jsonObject
+                    "tasks-create" -> {
+                        created = true
+                        Json.parseToJsonElement("""{"record":{"id":"r","titolo":"Rientro","parent_task_id":"p","data_inizio":"2026-12-20","scadenza":"2026-12-20"},"message":"Salvato."}""").jsonObject
+                    }
+                    else -> error("Operazione inattesa")
+                }
+            }
+            val model = AdminViewModel(repository)
+            model.openCalendar()
+            model.prepareCalendarTaskCreation {}
+            var closed = false
+            model.createCalendarTask("tasks-create", Json.parseToJsonElement("""{"id":"r","data":{"cliente_id":"c","dipendenti":["u"]}}""").jsonObject) { closed = true }
+            assertTrue(closed)
+            val saved = model.state.value.calendarData.wkRows("tasks").single()
+            assertEquals("p", saved.text("parent_task_id"))
+            assertEquals("Cliente", taskClientName(saved))
+            assertEquals("Salvato.", model.state.value.notice)
+            assertNotNull(model.state.value.error)
+        } finally { Dispatchers.resetMain() }
+    }
+
     @Test fun monthGridStartsOnMondayAndIncludesLeapDays() {
         val february = calendarMonthCells(YearMonth.of(2028, 2))
         assertEquals(35, february.size)

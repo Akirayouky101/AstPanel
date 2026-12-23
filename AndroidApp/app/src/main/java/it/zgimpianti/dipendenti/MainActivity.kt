@@ -29,11 +29,16 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.AlertDialog
@@ -61,6 +66,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import coil.compose.AsyncImage
@@ -79,6 +85,10 @@ import androidx.compose.material.icons.filled.FactCheck
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import it.zgimpianti.dipendenti.data.VerificationRepository
+import it.zgimpianti.dipendenti.data.TaskIntervention
+import it.zgimpianti.dipendenti.data.TaskSchedule
+import it.zgimpianti.dipendenti.data.nextTaskSchedule
+import it.zgimpianti.dipendenti.data.taskInterventionLabel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import androidx.compose.material.icons.filled.Lock
@@ -134,6 +144,7 @@ class MainActivity : ComponentActivity() {
             EmployeeTheme {
                 AppUpdateGate {
                     val introEdition = when (ActiveSeasonalTheme) {
+                        SeasonalTheme.CHRISTMAS -> AppIntroEdition.CHRISTMAS
                         SeasonalTheme.AUTUMN -> AppIntroEdition.LUMINARIE
                         SeasonalTheme.HALLOWEEN -> AppIntroEdition.HALLOWEEN
                         SeasonalTheme.STANDARD -> AppIntroEdition.OFFICIAL
@@ -183,6 +194,11 @@ private fun EmployeeApp(pushTarget: RequestPushTarget?, onPushHandled: () -> Uni
         loading = true
         startupError = null
         sessionRestoreError = null
+        if (BuildConfig.IS_ISOLATED_BUILD && !BuildConfig.IS_ISOLATED_BACKEND_CONFIGURED) {
+            employee = null
+            loading = false
+            return@LaunchedEffect
+        }
         try {
             employee = SupabaseRepository.currentEmployee()
         } catch (failure: Throwable) {
@@ -382,6 +398,7 @@ internal fun LoginScreen(
     var error by remember(initialError) { mutableStateOf(initialError) }
     var submitting by remember { mutableStateOf(false) }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
+    val isolatedBackendUnavailable = BuildConfig.IS_ISOLATED_BUILD && !BuildConfig.IS_ISOLATED_BACKEND_CONFIGURED
     fun submit() {
         if (submitting || email.isBlank() || password.isBlank()) return
         submitting = true
@@ -407,9 +424,28 @@ internal fun LoginScreen(
             modifier = Modifier.fillMaxWidth().height(68.dp),
             contentScale = ContentScale.Fit
         )
-        Spacer(Modifier.height(40.dp))
-        Text("Pronto per\nla giornata?", color = Ink, fontSize = 36.sp, lineHeight = 42.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(22.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "BUONE FESTE",
+                    color = EmployeeColors.Accent,
+                    fontSize = 11.sp,
+                    letterSpacing = 1.4.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text("Pronto per\nla giornata?", color = Ink, fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold)
+            }
+            ChristmasTreeMark(Modifier.size(82.dp, 106.dp))
+        }
         Text("Lavori, timbrature e avvisi. Tutto qui.", color = Muted, fontSize = 16.sp, modifier = Modifier.padding(top = 12.dp, bottom = 24.dp))
+        if (isolatedBackendUnavailable) {
+            FeedbackCard("Backend isolato non configurato. Accesso e salvataggi sono disabilitati; nessuna richiesta verrà inviata in produzione.")
+        }
 
         OutlinedTextField(
             value = email,
@@ -460,13 +496,13 @@ internal fun LoginScreen(
         Spacer(Modifier.height(22.dp))
         Button(
             onClick = ::submit,
-            enabled = !submitting && email.isNotBlank() && password.isNotBlank(),
+            enabled = !isolatedBackendUnavailable && !submitting && email.isNotBlank() && password.isNotBlank(),
             modifier = Modifier.fillMaxWidth().height(56.dp),
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Forest)
         ) {
             if (submitting) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
-            else Text("Accedi", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            else Text(if (isolatedBackendUnavailable) "Accesso disabilitato" else "Accedi", fontSize = 16.sp, fontWeight = FontWeight.Bold)
         }
     }
     error?.takeIf(String::isNotBlank)?.let { message ->
@@ -524,6 +560,10 @@ internal fun EmployeeHome(
     var verificationError by remember { mutableStateOf<String?>(null) }
     var verificationBack by remember { mutableStateOf<(() -> Unit)?>(null) }
     var internalBack by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val attendanceProposals = rememberAttendanceProposals(employee.id)
+    LaunchedEffect(attendanceProposals.attendanceVersion) {
+        if (attendanceProposals.attendanceVersion > 0) onAttendanceChanged()
+    }
     LaunchedEffect(pushTarget, employee.id) {
         if (pushTarget?.employeeId == employee.id) {
             pageStack = listOf(Destination.TODAY.name)
@@ -586,15 +626,21 @@ internal fun EmployeeHome(
                         selected = page == destination.name || (!isMainPage && destination == Destination.MORE),
                         onClick = { taskToOpen = null; pageStack = emptyList(); page = destination.name },
                         icon = {
-                            Icon(
-                                when (destination) {
-                                    Destination.TODAY -> Icons.Default.Home
-                                    Destination.TASKS -> Icons.AutoMirrored.Filled.Assignment
-                                    Destination.COMMUNICATIONS -> Icons.Default.Notifications
-                                    Destination.MORE -> Icons.Default.GridView
-                                },
-                                contentDescription = null
-                            )
+                            BadgedBox(badge = {
+                                if (destination == Destination.MORE && (attendanceProposals.pending.isNotEmpty() || attendanceProposals.events.isNotEmpty())) {
+                                    Badge { Text((attendanceProposals.pending.size + attendanceProposals.events.size).toString()) }
+                                }
+                            }) {
+                                Icon(
+                                    when (destination) {
+                                        Destination.TODAY -> Icons.Default.Home
+                                        Destination.TASKS -> Icons.AutoMirrored.Filled.Assignment
+                                        Destination.COMMUNICATIONS -> Icons.Default.Notifications
+                                        Destination.MORE -> Icons.Default.GridView
+                                    },
+                                    contentDescription = null
+                                )
+                            }
                         },
                         label = { Text(destination.label) }
                     )
@@ -637,17 +683,26 @@ internal fun EmployeeHome(
                 }
             }
             pushSetup()
+            AttendanceChangeAlerts(attendanceProposals) { open("HOUR_CHANGES") }
             key(page) {
-                Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 12.dp, bottom = 24.dp)) {
+                if (page == Destination.TASKS.name) {
+                    TasksScreen(
+                        employee, tasks, tasksLoading, tasksError, taskToOpen,
+                        onTaskOpened = { taskToOpen = null },
+                        onRefresh = onRefresh,
+                        onTaskUpdated = { updated ->
+                            onTasksChanged(tasks.map { if (it.id == updated.id) updated else it })
+                        },
+                        modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 20.dp).padding(top = 12.dp, bottom = 8.dp)
+                    )
+                } else Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 12.dp, bottom = 24.dp)) {
                     if (operationError != null) FeedbackCard(operationError)
                     when (page) {
                         Destination.TODAY.name -> TodayScreen(employee, tasks, tasksLoading, tasksError, onOpen = ::open, onOpenTask = ::openTask, onRefresh = onRefresh, clockContent = clockContent)
-                        Destination.TASKS.name -> TasksScreen(employee, tasks, tasksLoading, tasksError, taskToOpen, onTaskOpened = { taskToOpen = null }, onRefresh = onRefresh, onTaskUpdated = { updated ->
-                            onTasksChanged(tasks.map { if (it.id == updated.id) updated else it })
-                        })
                         Destination.COMMUNICATIONS.name -> CommunicationsScreen(employee)
                         "CALENDAR" -> CalendarScreen(tasks, tasksLoading, tasksError, onRefresh, ::openTask)
-                        "HOURS" -> AttendanceScreen(employee, attendanceRevision, onAttendanceChanged)
+                        "HOURS" -> AttendanceScreen(employee, attendanceRevision, onAttendanceChanged, attendanceProposals)
+                        "HOUR_CHANGES" -> AttendanceChangesScreen(employee.id, attendanceProposals)
                         "REQUESTS" -> RequestsScreen(employee)
                         "INTERNAL_COMMUNICATIONS" -> InternalCommunicationsScreen(employee, internalThreadToOpen,
                             onExit = ::goBack, registerBack = { internalBack = it })
@@ -663,7 +718,7 @@ internal fun EmployeeHome(
                             MoreScreen(employee, verificationAllowed, onOpen = { destination ->
                                 if (destination == "INTERNAL_COMMUNICATIONS") internalThreadToOpen = null
                                 open(destination)
-                            }, onSignOut = { confirmSignOut = true })
+                            }, onSignOut = { confirmSignOut = true }, attendancePendingCount = attendanceProposals.pending.size + attendanceProposals.events.size)
                         }
                     }
                 }
@@ -688,11 +743,17 @@ private fun TasksScreen(
     initialTaskId: String?,
     onTaskOpened: () -> Unit,
     onRefresh: () -> Unit,
-    onTaskUpdated: (EmployeeTask) -> Unit
+    onTaskUpdated: (EmployeeTask) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     var selectedFilter by rememberSaveable { mutableStateOf("Attivi") }
     var search by rememberSaveable { mutableStateOf("") }
+    val listState = rememberLazyListState()
     var editingTask by remember { mutableStateOf<EmployeeTask?>(null) }
+    var interventions by remember { mutableStateOf<List<TaskIntervention>>(emptyList()) }
+    var interventionsLoading by remember { mutableStateOf(false) }
+    var interventionsError by remember { mutableStateOf<String?>(null) }
+    var interventionsReload by remember { mutableStateOf(0) }
     var signingTask by remember { mutableStateOf<EmployeeTask?>(null) }
     var managingComponentsTask by remember { mutableStateOf<EmployeeTask?>(null) }
     var inventoryComponents by remember { mutableStateOf<List<InventoryComponent>>(emptyList()) }
@@ -712,89 +773,120 @@ private fun TasksScreen(
             onTaskOpened()
         }
     }
-    val filteredTasks = tasks.filter { task ->
-        (when (selectedFilter) {
-            "Attivi" -> !task.isFinished
-            "Da fare" -> task.status == "da_fare"
-            "In corso" -> task.status == "in_corso" || task.status == "in-corso"
-            "Completate" -> task.status in setOf("completato", "completata")
-            else -> true
-        }) && listOf(task.title, task.clientName, task.description, task.clientCity).any { it.contains(search.trim(), ignoreCase = true) }
-    }
-
-    SectionHeading("I tuoi lavori", "Apri un lavoro per aggiornarlo.")
-    OutlinedTextField(
-        value = search,
-        onValueChange = { search = it },
-        modifier = Modifier.fillMaxWidth(),
-        placeholder = { Text("Cerca lavoro o cliente") },
-        leadingIcon = { Icon(Icons.Default.Search, null) },
-        trailingIcon = { if (search.isNotEmpty()) IconButton(onClick = { search = "" }) { Icon(Icons.Default.Close, "Cancella ricerca") } },
-        singleLine = true,
-        shape = RoundedCornerShape(16.dp)
-    )
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(if (loading) "Caricamento..." else if (error != null) "Lavori da aggiornare" else "${filteredTasks.size} lavori", color = Muted, modifier = Modifier.weight(1f))
-        TextButton(onClick = onRefresh, enabled = !loading) { Icon(Icons.Default.Refresh, null, Modifier.size(18.dp)); Text(" Aggiorna") }
-    }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        filters.forEach { filter ->
-            FilterChip(selected = selectedFilter == filter, onClick = { selectedFilter = filter }, label = { Text(filter) })
+    LaunchedEffect(editingTask?.id, interventionsReload) {
+        val selectedTask = editingTask ?: return@LaunchedEffect
+        val rootTaskId = selectedTask.parentTaskId ?: selectedTask.id
+        interventions = emptyList()
+        interventionsError = null
+        interventionsLoading = true
+        try {
+            interventions = SupabaseRepository.loadTaskInterventions(rootTaskId)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            interventionsError = e.userMessage()
+        } finally {
+            interventionsLoading = false
         }
     }
-    Spacer(Modifier.height(12.dp))
-    when {
-        loading -> CircularProgressIndicator(color = Forest, modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-        error != null -> FeedbackCard(error, onRetry = onRefresh)
-        filteredTasks.isEmpty() -> FeedbackCard("Nessun lavoro in questa vista. Prova un altro filtro o una ricerca diversa.", isError = false)
-        else -> filteredTasks.forEach { task ->
-            TaskCard(
-                task = task,
-                onClick = { saveError = null; editingTask = task },
-                onSign = { saveError = null; signingTask = task },
-                onReport = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(task.pdfReportUrl))) }.onFailure { saveError = "Impossibile aprire il PDF: ${it.userMessage()}" } }
-            )
+    val query = search.trim()
+    val filteredTasks = remember(tasks, selectedFilter, query) {
+        tasks.filter { task ->
+            (when (selectedFilter) {
+                "Attivi" -> !task.isFinished
+                "Da fare" -> task.status == "da_fare"
+                "In corso" -> task.status == "in_corso" || task.status == "in-corso"
+                "Completate" -> task.status in setOf("completato", "completata")
+                else -> true
+            }) && (query.isBlank() || listOf(task.title, task.clientName, task.description, task.clientCity)
+                .any { it.contains(query, ignoreCase = true) })
         }
     }
-    if (saveError != null && editingTask == null && signingTask == null) FeedbackCard(saveError.orEmpty())
 
-    editingTask?.let { task ->
-        TaskUpdateDialog(
-            task = task,
-            saving = saving,
-            error = saveError,
-            onDismiss = { if (!saving) editingTask = null },
-            onManageComponents = {
-                managingComponentsTask = task
-                componentsLoading = true
-                componentsError = null
-                scope.launch {
-                    runCatching { SupabaseRepository.loadInventoryComponents() }
-                        .onSuccess { inventoryComponents = it }
-                        .onFailure { componentsError = it.userMessage() }
-                    componentsLoading = false
+    Column(modifier.fillMaxSize()) {
+        SectionHeading("I tuoi lavori", "Apri un lavoro per aggiornarlo.")
+        OutlinedTextField(
+            value = search,
+            onValueChange = { search = it },
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text("Cerca lavoro o cliente") },
+            leadingIcon = { Icon(Icons.Default.Search, null) },
+            trailingIcon = { if (search.isNotEmpty()) IconButton(onClick = { search = "" }) { Icon(Icons.Default.Close, "Cancella ricerca") } },
+            singleLine = true,
+            shape = RoundedCornerShape(16.dp)
+        )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (loading) "Caricamento..." else if (error != null) "Lavori da aggiornare" else "${filteredTasks.size} lavori", color = Muted, modifier = Modifier.weight(1f))
+            TextButton(onClick = onRefresh, enabled = !loading) { Icon(Icons.Default.Refresh, null, Modifier.size(18.dp)); Text(" Aggiorna") }
+        }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            filters.forEach { filter ->
+                FilterChip(selected = selectedFilter == filter, onClick = { selectedFilter = filter }, label = { Text(filter) })
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth().testTag("task-list"),
+            verticalArrangement = Arrangement.spacedBy(0.dp)
+        ) {
+            when {
+                loading -> item(key = "loading") {
+                    CircularProgressIndicator(color = Forest, modifier = Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
                 }
-            },
-            onSave = { progress, status, notes, startTime, endTime ->
-                saving = true
-                saveError = null
-                scope.launch {
-                    runCatching { SupabaseRepository.updateTask(task, progress, status, notes, startTime, endTime) }
-                        .onSuccess {
-                            val finalProgress = when {
-                                status == "completato" -> 100
-                                status == "revisione" && progress < 90 -> 90
-                                else -> progress
-                            }
-                            onTaskUpdated(task.copy(progress = finalProgress, status = status, progressNotes = notes, startTime = startTime, endTime = endTime))
-                            editingTask = null
-                        }
-                        .onFailure { saveError = it.userMessage() }
-                    saving = false
+                error != null -> item(key = "error") { FeedbackCard(error, onRetry = onRefresh) }
+                filteredTasks.isEmpty() -> item(key = "empty") {
+                    FeedbackCard("Nessun lavoro in questa vista. Prova un altro filtro o una ricerca diversa.", isError = false)
+                }
+                else -> items(filteredTasks, key = EmployeeTask::id) { task ->
+                    TaskCard(
+                        task = task,
+                        onClick = { saveError = null; editingTask = task },
+                        onSign = { saveError = null; signingTask = task },
+                        onReport = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(task.pdfReportUrl))) }.onFailure { saveError = "Impossibile aprire il PDF: ${it.userMessage()}" } }
+                    )
                 }
             }
-        )
+        }
     }
+        if (saveError != null && editingTask == null && signingTask == null) FeedbackCard(saveError.orEmpty())
+
+        editingTask?.let { task ->
+            TaskUpdateDialog(
+                task = task,
+                workClockContent = { TaskWorkClockPanel(employee.id, task) },
+                interventionState = TaskInterventionPresentationState(
+                    interventions, interventionsLoading, interventionsError,
+                    onRetry = { interventionsReload++ }
+                ),
+                saving = saving,
+                error = saveError,
+                onDismiss = { if (!saving) editingTask = null },
+                onManageComponents = {
+                    managingComponentsTask = task
+                    componentsLoading = true
+                    componentsError = null
+                    scope.launch {
+                        runCatching { SupabaseRepository.loadInventoryComponents() }
+                            .onSuccess { inventoryComponents = it }
+                            .onFailure { componentsError = it.userMessage() }
+                        componentsLoading = false
+                    }
+                },
+                onSave = { notes, startTime, endTime ->
+                    saving = true
+                    saveError = null
+                    scope.launch {
+                        runCatching { SupabaseRepository.updateTaskDetails(task, notes, startTime, endTime) }
+                            .onSuccess {
+                                onTaskUpdated(task.copy(progressNotes = notes, startTime = startTime, endTime = endTime))
+                                editingTask = null
+                            }
+                            .onFailure { saveError = it.userMessage() }
+                        saving = false
+                    }
+                }
+            )
+        }
 
     managingComponentsTask?.let { task ->
         TaskComponentsDialog(
@@ -850,7 +942,7 @@ private fun TasksScreen(
                 scope.launch {
                     runCatching { SupabaseRepository.saveTaskSignature(task, signature) }
                         .onSuccess { reportUrl ->
-                            onTaskUpdated(task.copy(status = "completato", progress = 100, pdfReportUrl = reportUrl.orEmpty()))
+                            onTaskUpdated(task.copy(pdfReportUrl = reportUrl.orEmpty()))
                             signingTask = null
                         }
                         .onFailure { saveError = it.userMessage() }
@@ -1009,15 +1101,27 @@ internal fun TaskCard(
             }
             Spacer(Modifier.height(12.dp))
             Text(task.title, color = Ink, fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            task.parentTaskId?.let {
+                Text("${taskInterventionLabel(task.visitKind, task.title)} · Lavorazione principale: $it", color = Forest, fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 4.dp))
+            }
             if (task.clientName.isNotBlank()) {
                 Text(task.clientName, color = Muted, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
             }
             val address = listOf(task.clientAddress, task.clientCity).filter(String::isNotBlank).joinToString(", ")
             if (address.isNotBlank()) Text(address, color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
-            val scheduledDate = task.startDate ?: task.deadline
-            if (scheduledDate != null) {
-                val hours = listOf(task.startTime.take(5), task.endTime.take(5)).filter(String::isNotBlank).joinToString(" - ")
-                Text("${displayDate(scheduledDate)}${if (hours.isNotBlank()) " · $hours" else ""}", color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 10.dp))
+            val taskSchedules = task.schedules.ifEmpty {
+                task.calendarDates.map { TaskSchedule(it, task.startTime.take(5), task.endTime.take(5)) }
+            }
+            val upcoming = nextTaskSchedule(taskSchedules)
+            if (upcoming != null) {
+                val hours = listOf(upcoming.startTime, upcoming.endTime).filter(String::isNotBlank).joinToString(" - ")
+                Text(
+                    "Prossimo intervento · ${displayDate(upcoming.date)}${if (hours.isNotBlank()) " · $hours" else ""}",
+                    color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 10.dp)
+                )
+            } else if (!task.isFinished && taskSchedules.isEmpty()) {
+                Text("Prossimo intervento non programmato", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
             }
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -1050,9 +1154,10 @@ internal fun TaskCard(
 }
 
 @Composable
-internal fun MoreScreen(employee: EmployeeProfile, verificationAllowed: Boolean, onOpen: (String) -> Unit, onSignOut: () -> Unit) {
+internal fun MoreScreen(employee: EmployeeProfile, verificationAllowed: Boolean, onOpen: (String) -> Unit, onSignOut: () -> Unit, attendancePendingCount: Int = 0) {
     SectionHeading("Servizi", "Gli strumenti che ti servono, in un solo posto.")
     ServiceRow("Orari e timbrature", "Il tuo turno e lo storico mensile", Icons.Default.Schedule) { onOpen("HOURS") }
+    ServiceRow("Orari modificati${if (attendancePendingCount > 0) " ($attendancePendingCount)" else ""}", "Le variazioni alle tue timbrature", Icons.Default.Schedule) { onOpen("HOUR_CHANGES") }
     ServiceRow("Calendario", "I lavori dei prossimi giorni", Icons.Default.CalendarToday) { onOpen("CALENDAR") }
     ServiceRow("Richieste", "Ferie, permessi e materiali", Icons.Default.AddCircle) { onOpen("REQUESTS") }
     ServiceRow("Mezzi", "Prendi o restituisci un veicolo", Icons.Default.DirectionsCar) { onOpen("VEHICLES") }

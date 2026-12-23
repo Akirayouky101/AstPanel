@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
-const source = await readFile(new URL('../api/admin-app.js', import.meta.url), 'utf8');
+const source = await readFile(new URL('../Api/admin-app.js', import.meta.url), 'utf8');
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
 async function fixture() {
@@ -56,7 +56,6 @@ async function fixture() {
     const key = `__reservations${crypto.randomUUID().replaceAll('-', '')}`;
     globalThis[key] = backend;
     const executable = source.replace("import { createClient } from '@supabase/supabase-js';", '')
-        .replace("import '../attendance-utils.js';", `import '${new URL('../attendance-utils.js', import.meta.url).href}';`)
         .replace(/import \{ (\w+) \} from '\.\/admin-warehouse-[^']+\.js';/g, 'const $1 = async () => null;')
         .replace(/import \{\s*authenticate,[\s\S]*?\} from '\.\/admin-users\.js';/,
             `const { supabaseAdmin, unwrap } = globalThis.${key};`);

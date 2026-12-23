@@ -390,6 +390,18 @@ final class SupabaseService {
         }
     }
 
+    func loadTaskWorkSummary(taskID: UUID) async throws -> TaskWorkSummary {
+        let active = try await validSession()
+        var request = makeRequest(
+            url: SupabaseConfiguration.baseURL.appending(path: "rest/v1/rpc/task_work_admin_summary"),
+            method: "POST"
+        )
+        request.setValue("Bearer \(active.accessToken)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["p_task_id": taskID.uuidString])
+        let (data, _) = try await sessionData(for: request)
+        return try TaskWorkSummary.decode(data)
+    }
+
     func updateTaskStatus(_ task: AdminTask, to status: String) async throws {
         let active = try await validSession()
         let progress: Int
@@ -434,12 +446,33 @@ final class SupabaseService {
         }
     }
 
-    func saveTask(id: UUID?, values: [String: Any], assignedUserIDs: [UUID]) async throws {
+    func createTaskAtomically(id: UUID, values: [String: Any]) async throws {
         let active = try await validSession()
-        let url = restURL("tasks", query: id.map {
-            [URLQueryItem(name: "id", value: "eq.\($0.uuidString)")]
-        } ?? [])
-        var request = makeRequest(url: url, method: id == nil ? "POST" : "PATCH")
+        var request = makeRequest(url: restURL("rpc/admin_create_task"), method: "POST")
+        request.setValue("Bearer \(active.accessToken)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "p_id": id.uuidString,
+            "p_data": values
+        ])
+        let _: AdminTask = try await send(request, convertSnakeCase: true)
+    }
+
+    func createAppleTaskAtomically(id: UUID, values: [String: Any], assignedUserIDs: [UUID]) async throws {
+        let active = try await validSession()
+        var request = makeRequest(url: restURL("rpc/apple_admin_create_task"), method: "POST")
+        request.setValue("Bearer \(active.accessToken)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "p_id": id.uuidString,
+            "p_values": values,
+            "p_user_ids": assignedUserIDs.map(\.uuidString)
+        ])
+        let _: TeamIDResponse = try await send(request)
+    }
+
+    func saveTask(id: UUID, values: [String: Any], assignedUserIDs: [UUID]) async throws {
+        let active = try await validSession()
+        let url = restURL("tasks", query: [URLQueryItem(name: "id", value: "eq.\(id.uuidString)")])
+        var request = makeRequest(url: url, method: "PATCH")
         request.setValue("Bearer \(active.accessToken)", forHTTPHeaderField: "Authorization")
         request.setValue("return=representation", forHTTPHeaderField: "Prefer")
         request.httpBody = try JSONSerialization.data(withJSONObject: values)
@@ -448,7 +481,7 @@ final class SupabaseService {
             throw SupabaseServiceError.noRowsChanged
         }
 
-        let taskID = id ?? changed[0].id
+        let taskID = id
         let assignmentURL = restURL("task_assignments", query: [
             URLQueryItem(name: "task_id", value: "eq.\(taskID.uuidString)")
         ])

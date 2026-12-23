@@ -14,6 +14,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.net.HttpURLConnection
@@ -43,6 +44,8 @@ interface AdminRepository {
     suspend fun requests(action: String, fields: JsonObject): JsonObject
     suspend fun sites(): JsonObject
     suspend fun calendar(action: String, fields: JsonObject): JsonObject
+    suspend fun taskWorkSummary(taskId: String): TaskWorkSummary =
+        throw UnsupportedOperationException("Riepilogo ore effettive non disponibile.")
     suspend fun hours(action: String, fields: JsonObject): JsonObject
     suspend fun vehicles(action: String, fields: JsonObject): JsonObject
     suspend fun reports(action: String, fields: JsonObject): JsonObject
@@ -160,8 +163,12 @@ class SupabaseAdminRepository : AdminRepository {
     override suspend fun calendar(action: String, fields: JsonObject): JsonObject =
         json.decodeFromString(request(action, fields))
 
+    override suspend fun taskWorkSummary(taskId: String): TaskWorkSummary =
+        client.postgrest.rpc("task_work_admin_summary", buildJsonObject { put("p_task_id", taskId) })
+            .decodeAs<TaskWorkSummary>()
+
     override suspend fun hours(action: String, fields: JsonObject): JsonObject =
-        json.decodeFromString(request(action, fields))
+        json.decodeFromString(request(action, JsonObject(fields + ("attendance_consent_version" to JsonPrimitive(1)))))
 
     override suspend fun vehicles(action: String, fields: JsonObject): JsonObject =
         json.decodeFromString(request(action, fields))

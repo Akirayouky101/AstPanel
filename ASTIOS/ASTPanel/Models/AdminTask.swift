@@ -12,12 +12,14 @@ struct AdminTask: Decodable, Identifiable, Sendable {
     let scadenza: String?
     let oraInizio: String?
     let oraFine: String?
-    let giornateJSON: String?
+    let giornateJson: String?
     let progresso: Int?
     let noteProgresso: String?
     let oreStimate: Double?
     let costoStimato: Double?
     let indirizzoLavoro: String?
+    let parentTaskId: UUID?
+    let visitKind: String?
     let client: TaskClient?
     let assignedUser: TaskAssignee?
     let assignedTeam: TaskTeam?
@@ -61,8 +63,8 @@ struct AdminTask: Decodable, Identifiable, Sendable {
     var calendarEntries: [TaskCalendarEntry] {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        if let giornateJSON,
-           let data = giornateJSON.data(using: .utf8),
+        if let giornateJson,
+           let data = giornateJson.data(using: .utf8),
            let schedules = try? decoder.decode([TaskSchedule].self, from: data),
            !schedules.isEmpty {
             return schedules.compactMap { schedule in
@@ -104,6 +106,9 @@ struct AdminTask: Decodable, Identifiable, Sendable {
                 break
             }
             date = next
+        }
+        if entries.isEmpty && startDate == endDate {
+            entries.append(TaskCalendarEntry(taskID: id, date: startDate, startTime: oraInizio, endTime: oraFine))
         }
         return entries
     }

@@ -14,7 +14,8 @@
     <script src="data-migration.js"></script>
     <!-- Original Scripts -->
     <script src="client-modal.js"></script>
-    <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyB4ZAyqevbKvxxLUVVXGORNTDmBXc-TYEc&loading=async&libraries=places,maps,marker&language=it&region=IT" defer></script>
+    <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyB4ZAyqevbKvxxLUVVXGORNTDmBXc-TYEc&loading=async&libraries=maps,marker&language=it&region=IT" defer></script>
+    <script src="/Admin/verifiche-clienti.js"></script>
     <style>
         .gradient-bg { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); }
         .fade-in { animation: fadeIn 0.5s ease-in; }
@@ -369,6 +370,15 @@
                     </div>
                 </div>
 
+                <div id="locationLinks" class="hidden mb-6 p-4 bg-teal-50 border border-teal-200 rounded-xl space-y-3">
+                    <label class="block text-sm font-medium text-teal-900" for="locationSubject">Cliente di riferimento</label>
+                    <select id="locationSubject" class="w-full px-4 py-2 border border-gray-300 rounded-lg bg-white" onchange="updateLocationSites()"></select>
+                    <div id="locationSiteField">
+                        <label class="block text-sm font-medium text-teal-900 mb-1" for="locationSite">Sede collegata (opzionale)</label>
+                        <select id="locationSite" class="w-full px-4 py-2 border border-gray-300 rounded-lg bg-white"></select>
+                    </div>
+                </div>
+
                 <!-- Campi Comune (per scuole) -->
                 <div id="scuolaComuneFields" class="hidden space-y-3 mb-6 p-4 bg-yellow-50 rounded-lg border border-yellow-200">
                     <h4 class="font-semibold text-yellow-900 flex items-center">
@@ -502,55 +512,23 @@
                         <i class="fas fa-map-marker-alt text-blue-500"></i> Sede Operativa / Amministrativa
                     </label>
 
-                    <!-- Barra di ricerca indirizzo Google -->
-                    <div class="relative mb-3">
-                        <div class="flex gap-2 items-start">
-                            <div class="relative flex-1">
-                                <div class="absolute top-3 left-3 pointer-events-none z-10">
-                                    <i class="fas fa-search text-blue-400 text-sm"></i>
-                                </div>
-                                <div id="addrSearchContainer" class="w-full pl-8">
-                                    <!-- Google PlaceAutocompleteElement inserito da JS -->
-                                </div>
-                                <input type="hidden" id="addrSearch">
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Preview indirizzo selezionato -->
-                    <div id="addrPreview" class="hidden mb-3 bg-blue-50 border-2 border-blue-300 rounded-xl p-3">
-                        <div class="flex items-start justify-between gap-2">
-                            <div class="flex items-start gap-2 flex-1 min-w-0">
-                                <i class="fas fa-map-marker-alt text-blue-600 mt-0.5 flex-shrink-0"></i>
-                                <div class="min-w-0">
-                                    <p id="addrPreviewText" class="text-sm font-semibold text-gray-900 break-words"></p>
-                                    <p class="text-xs text-gray-500 mt-0.5">Indirizzo confermato da Google Maps</p>
-                                </div>
-                            </div>
-                            <button type="button" onclick="cancellaIndirizzo()"
-                                class="text-xs text-blue-600 hover:text-red-500 flex-shrink-0 underline">
-                                Cambia
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- Indirizzo effettivamente salvato, compilato da Google ma modificabile -->
                     <div class="mb-3">
-                        <label for="indirizzo" class="block text-xs font-semibold text-gray-600 mb-1">Indirizzo da salvare</label>
+                        <label for="indirizzo" class="block text-xs font-semibold text-gray-600 mb-1">Via e numero civico</label>
                         <input type="text" id="indirizzo"
                                class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white"
                                placeholder="Via/Piazza e numero civico">
                     </div>
-                    <!-- Campi nascosti per località e coordinate (popolati da Google) -->
-                    <input type="hidden" id="civico">
-                    <input type="hidden" id="citta">
-                    <input type="hidden" id="cap">
-                    <input type="hidden" id="provincia">
-
-                    <p class="text-xs text-gray-400 mt-1">
-                        <i class="fas fa-info-circle mr-1"></i>
-                        Cerca l'indirizzo con Google Maps — seleziona dalla lista per confermare automaticamente.
-                    </p>
+                    <div class="grid grid-cols-12 gap-3">
+                        <label class="col-span-6 text-xs font-semibold text-gray-600">Comune
+                            <input type="text" id="citta" class="w-full mt-1 px-4 py-2 border border-gray-300 rounded-lg bg-white" placeholder="Comune">
+                        </label>
+                        <label class="col-span-3 text-xs font-semibold text-gray-600">Provincia
+                            <input type="text" id="provincia" maxlength="10" class="w-full mt-1 px-4 py-2 border border-gray-300 rounded-lg bg-white" placeholder="Prov.">
+                        </label>
+                        <label class="col-span-3 text-xs font-semibold text-gray-600">CAP
+                            <input type="text" id="cap" maxlength="10" class="w-full mt-1 px-4 py-2 border border-gray-300 rounded-lg bg-white" placeholder="CAP">
+                        </label>
+                    </div>
                 </div>
 
                 <!-- Header Dati Amministrativi (solo struttura) -->
@@ -679,6 +657,36 @@
         let editingClientId = null;
         let confirmResolve = null;
         let allClientsCache = [];
+        let locationLinksAvailable = false;
+
+        function updateLocationLinks(subjectId = '', siteId = '') {
+            const type = document.querySelector('input[name="tipoCliente"]:checked').value;
+            const container = document.getElementById('locationLinks');
+            container.classList.toggle('hidden', type !== 'struttura' && type !== 'luogo');
+            if (container.classList.contains('hidden')) return;
+            const subject = document.getElementById('locationSubject');
+            subject.replaceChildren(new Option('— Nessun cliente collegato —', ''));
+            allClientsCache.filter(c => c.id !== editingClientId && ['azienda', 'privato'].includes(VerificheClienti.typeOf(c)))
+                .forEach(c => subject.add(new Option(VerificheClienti.nameOf(c, VerificheClienti.typeOf(c)), c.id)));
+            if (subjectId && ![...subject.options].some(option => option.value === subjectId)) {
+                subject.add(new Option('Cliente collegato non disponibile', subjectId));
+            }
+            subject.value = subjectId;
+            document.getElementById('locationSiteField').classList.toggle('hidden', type !== 'luogo');
+            updateLocationSites(siteId);
+        }
+
+        function updateLocationSites(siteId = '') {
+            const site = document.getElementById('locationSite');
+            const subjectId = document.getElementById('locationSubject').value;
+            site.replaceChildren(new Option('— Nessuna sede collegata —', ''));
+            VerificheClienti.sitesFor(allClientsCache, subjectId)
+                .forEach(c => site.add(new Option(c.ragione_sociale || c.nome || 'Sede', c.id)));
+            if (siteId && ![...site.options].some(option => option.value === siteId)) {
+                site.add(new Option('Sede collegata non disponibile', siteId));
+            }
+            site.value = siteId;
+        }
 
         // Confirm Modal Functions
         function showConfirmModal(title, message) {
@@ -933,6 +941,12 @@
             loadClients();
             loadAziende();
             updateStats();
+            ['indirizzo', 'citta', 'provincia', 'cap'].forEach(id => {
+                document.getElementById(id).addEventListener('input', () => {
+                    document.getElementById('latitude').value = '';
+                    document.getElementById('longitude').value = '';
+                });
+            });
 
             // Mostra rif_preventivo solo agli interni
             const internalRoles = ['admin', 'titolare', 'tecnico', 'segreteria'];
@@ -1150,12 +1164,6 @@
                 const modal = document.getElementById('clientFormModal');
                 modal.classList.remove('hidden');
                 
-                // Inizializza mappa e PlaceAutocompleteElement
-                setTimeout(() => {
-                    initMap();
-                    _initGooglePlaces();  // re-inizializza autocomplete ad ogni apertura
-                }, 150);
-                
                 if (clientId) {
                     // Edit mode - load from Supabase
                     const clients = await window.dataManager.getClienti();
@@ -1164,6 +1172,8 @@
                     if (!client) {
                         throw new Error('Cliente non trovato');
                     }
+                    allClientsCache = clients;
+                    locationLinksAvailable = Object.prototype.hasOwnProperty.call(client, 'soggetto_id');
                     
                     document.getElementById('modalTitle').textContent = 'Modifica Cliente';
                     document.getElementById('clientId').value = client.id;
@@ -1171,6 +1181,7 @@
                     // Fill form
                     document.querySelector(`input[name="tipoCliente"][value="${client.tipo_cliente}"]`).checked = true;
                     updateClientTypeFields();
+                    updateLocationLinks(client.soggetto_id || '', client.sede_id || '');
                     document.getElementById('ragioneSociale').value = client.ragione_sociale || '';
                     document.getElementById('settore').value = client.settore || '';
                     // Per privato/amm.condominio usa nome/cognome; per azienda/assoc/comune/struttura usa nome_referente/cognome_referente
@@ -1189,13 +1200,6 @@
                     document.getElementById('partitaIva').value = client.partita_iva || '';
                     document.getElementById('codiceFiscale').value = client.codice_fiscale || '';
                     document.getElementById('indirizzo').value = client.indirizzo || '';
-                    document.getElementById('civico').value = '';
-                    // Mostra preview indirizzo se già salvato
-                    if (client.indirizzo) {
-                        const prevTxt = [client.indirizzo].filter(Boolean).join(', ');
-                        document.getElementById('addrPreviewText').textContent = prevTxt;
-                        document.getElementById('addrPreview').classList.remove('hidden');
-                    }
                     if (document.getElementById('citta')) document.getElementById('citta').value = client.citta || '';
                     if (document.getElementById('provincia')) document.getElementById('provincia').value = client.provincia || '';
                     if (document.getElementById('cap')) document.getElementById('cap').value = client.cap || '';
@@ -1211,7 +1215,10 @@
                     // Auto-check "stessa sede" se i dati coincidono
                     const stessaEl = document.getElementById('sedeLegaleStessa');
                     if (stessaEl) {
-                        const sameAddr = slIndirizzo && slIndirizzo === (client.indirizzo || '');
+                        const sameAddr = slIndirizzo && slIndirizzo === (client.indirizzo || '')
+                            && (client.sede_legale_citta || '') === (client.citta || '')
+                            && (client.sede_legale_provincia || '') === (client.provincia || '')
+                            && (client.sede_legale_cap || '') === (client.cap || '');
                         stessaEl.checked = !!sameAddr;
                         toggleSedeLegaleStessa();
                     }
@@ -1260,33 +1267,24 @@
                         }
                     }
 
-                    // Set map marker
-                    if (client.latitudine && client.longitudine) {
-                        setTimeout(() => {
-                            if (map && marker) {
-                                const latLng = { lat: parseFloat(client.latitudine), lng: parseFloat(client.longitudine) };
-                                marker.position = latLng;
-                                map.setCenter(latLng);
-                                map.setZoom(15);
-                                document.getElementById('latitude').value = client.latitudine;
-                                document.getElementById('longitude').value = client.longitudine;
-                            }
-                        }, 200);
-                    }
+                    document.getElementById('latitude').value = client.latitudine ?? '';
+                    document.getElementById('longitude').value = client.longitudine ?? '';
                 } else {
                     // Create mode
                     document.getElementById('modalTitle').textContent = 'Nuovo Cliente';
                     document.getElementById('clientForm').reset();
                     document.getElementById('clientId').value = '';
+                    locationLinksAvailable = false;
+                    updateClientTypeFields();
+                    updateLocationLinks();
                     // Reset checkbox "stessa sede"
                     const stEl = document.getElementById('sedeLegaleStessa');
                     if (stEl) { stEl.checked = false; toggleSedeLegaleStessa(); }
-                    const srchEl = document.getElementById('addrSearch');
-                    if (srchEl) srchEl.value = '';
                     clearAmm();
                     clearComune();
                     clearAzienda();
                 }
+                setTimeout(initMap, 150);
             } catch (error) {
                 console.error('Errore apertura modal cliente:', error);
                 showNotification('Impossibile caricare i dati del cliente', 'error');
@@ -1304,12 +1302,6 @@
             if (map) { map = null; marker = null; }
             const mapEl = document.getElementById('mapContainer');
             if (mapEl) mapEl.innerHTML = '';
-            // Reset autocomplete e preview indirizzo per prossima apertura
-            _googleAutocomplete = null;
-            const container = document.getElementById('addrSearchContainer');
-            if (container) container.innerHTML = '';
-            document.getElementById('addrPreview')?.classList.add('hidden');
-            document.getElementById('addrPreviewText').textContent = '';
         }
 
         function initMap() {
@@ -1320,9 +1312,8 @@
             const mapEl = document.getElementById('mapContainer');
             if (!mapEl) return;
 
-            // Aspetta che Google Maps sia pronto
             if (!window.google?.maps?.Map) {
-                setTimeout(initMap, 300);
+                mapEl.textContent = 'Mappa non disponibile. L’indirizzo può essere inserito manualmente.';
                 return;
             }
 
@@ -1332,9 +1323,13 @@
                 map = null; marker = null;
             }
 
+            const lat = parseFloat(document.getElementById('latitude').value);
+            const lng = parseFloat(document.getElementById('longitude').value);
+            const hasPosition = Number.isFinite(lat) && Number.isFinite(lng);
+            const position = hasPosition ? { lat, lng } : { lat: defaultLat, lng: defaultLng };
             map = new google.maps.Map(mapEl, {
-                center: { lat: defaultLat, lng: defaultLng },
-                zoom: 6,
+                center: position,
+                zoom: hasPosition ? 15 : 6,
                 mapId: 'DEMO_MAP_ID',
                 mapTypeControl: false,
                 streetViewControl: false,
@@ -1342,7 +1337,7 @@
             });
 
             marker = new google.maps.marker.AdvancedMarkerElement({
-                position: { lat: defaultLat, lng: defaultLng },
+                position,
                 map: map,
                 gmpDraggable: true
             });
@@ -1363,138 +1358,6 @@
                 document.getElementById('longitude').value = e.latLng.lng().toFixed(6);
             });
 
-            document.getElementById('latitude').value  = defaultLat;
-            document.getElementById('longitude').value = defaultLng;
-        }
-
-        // Close suggestions when clicking outside (legacy - Google Autocomplete gestisce da solo)
-        document.addEventListener('click', function(e) {});
-
-        // ══════════════════════════════════════════════════════
-        // GOOGLE PLACES AUTOCOMPLETE — ricerca indirizzo precisa
-        // ══════════════════════════════════════════════════════
-        let _googleAutocomplete = null;
-        let _addrDebounce = null;
-
-        function _initGooglePlaces() {
-            const container = document.getElementById('addrSearchContainer');
-            if (!container) return;
-
-            // Se esiste già, rimuovi e ricrea (per riaperture del modal)
-            if (_googleAutocomplete) {
-                container.innerHTML = '';
-                _googleAutocomplete = null;
-            }
-
-            if (!window.google?.maps?.places?.PlaceAutocompleteElement) {
-                setTimeout(_initGooglePlaces, 300);
-                return;
-            }
-
-            const autocomplete = new google.maps.places.PlaceAutocompleteElement({
-                componentRestrictions: { country: 'it' },
-                types: ['address']
-            });
-            autocomplete.style.cssText = 'width:100%;display:block;';
-            container.appendChild(autocomplete);
-            _googleAutocomplete = autocomplete;
-
-            const handlePlaceSelection = async (event) => {
-                const prediction = event.placePrediction ?? event.detail?.placePrediction;
-                const place = event.place ?? event.detail?.place ?? prediction?.toPlace?.();
-                if (!place) { console.warn('[Places] Nessun place nell\'evento'); return; }
-
-                try {
-                    await place.fetchFields({
-                        fields: ['addressComponents', 'location', 'formattedAddress', 'displayName']
-                    });
-                } catch(e) { console.error('[Places] fetchFields error:', e); return; }
-
-                const comps = {};
-                (place.addressComponents || []).forEach(comp => {
-                    (comp.types || []).forEach(t => { comps[t] = comp; });
-                });
-
-                const _t  = (c) => c?.longText  || c?.long_name  || '';
-                const _ts = (c) => c?.shortText || c?.short_name || '';
-
-                const route     = _t(comps.route);
-                const streetNum = _t(comps.street_number);
-                const city      = _t(comps.locality)
-                               || _t(comps.administrative_area_level_3)
-                               || _t(comps.administrative_area_level_2);
-                const cap       = _t(comps.postal_code);
-                const provincia = _ts(comps.administrative_area_level_2);
-                const loc       = place.location;
-                const lat       = typeof loc?.lat === 'function' ? loc.lat() : (loc?.lat ?? 0);
-                const lng       = typeof loc?.lng === 'function' ? loc.lng() : (loc?.lng ?? 0);
-
-                console.log('[Places] Selezione:', { route, streetNum, city, cap, provincia, lat, lng });
-
-                // Indirizzo formattato da Google (senza ", Italia")
-                const formattedAddr = (place.formattedAddress || '')
-                    .replace(/,?\s*Italia\s*$/i, '').trim()
-                    || [route, streetNum, cap, city, provincia].filter(Boolean).join(', ');
-
-                // Popola campi nascosti per il salvataggio
-                document.getElementById('indirizzo').value  = formattedAddr;
-                document.getElementById('civico').value     = streetNum;
-                document.getElementById('citta').value      = city;
-                document.getElementById('cap').value        = cap;
-                document.getElementById('provincia').value  = provincia;
-                document.getElementById('latitude').value   = parseFloat(lat).toFixed(6);
-                document.getElementById('longitude').value  = parseFloat(lng).toFixed(6);
-
-                // Mostra preview indirizzo
-                document.getElementById('addrPreviewText').textContent = formattedAddr;
-                document.getElementById('addrPreview').classList.remove('hidden');
-
-                // Aggiorna marker e mappa
-                const _aggiornaMappa = () => {
-                    if (map && marker && lat && lng) {
-                        const latlng = new google.maps.LatLng(parseFloat(lat), parseFloat(lng));
-                        marker.position = latlng;
-                        map.panTo(latlng);
-                        map.setZoom(16);
-                    }
-                };
-                _aggiornaMappa();
-                setTimeout(_aggiornaMappa, 300); // fallback se mappa non ancora pronta
-
-                showNotification('Indirizzo selezionato!', 'success');
-            };
-
-            // Supporta sia l'evento attuale sia quello usato dalle versioni precedenti.
-            autocomplete.addEventListener('gmp-select', handlePlaceSelection);
-            autocomplete.addEventListener('gmp-placeselect', handlePlaceSelection);
-        }
-
-        // Aspetta che Google Maps sia caricato
-        function _waitGoogleAndInit() {
-            if (window.google?.maps?.places) {
-                _initGooglePlaces();
-            } else {
-                setTimeout(_waitGoogleAndInit, 200);
-            }
-        }
-        _waitGoogleAndInit();
-
-        // Stubs legacy (non più usati)
-        function onAddrSearchInput() {}
-        function onIndirizzoInput()  {}
-        function hideAddrSuggestions() {}
-
-        function cancellaIndirizzo() {
-            ['indirizzo','civico','citta','cap','provincia','latitude','longitude'].forEach(id => {
-                const el = document.getElementById(id); if(el) el.value = '';
-            });
-            document.getElementById('addrPreview').classList.add('hidden');
-            document.getElementById('addrPreviewText').textContent = '';
-            // Reset autocomplete
-            _googleAutocomplete = null;
-            const container = document.getElementById('addrSearchContainer');
-            if (container) container.innerHTML = '';
-            _initGooglePlaces();
         }
 
         function toggleSedeLegaleStessa() {
@@ -1508,9 +1371,9 @@
             }
         }
 
-        function searchAddress() { /* gestito da Google Places Autocomplete */ }
         function updateClientTypeFields() {
             const tipoCliente = document.querySelector('input[name="tipoCliente"]:checked').value;
+            updateLocationLinks();
             const referenteFields = document.getElementById('referenteFields');
             const amministratoreFields = document.getElementById('amministratoreFields');
             const scuolaComuneFields = document.getElementById('scuolaComuneFields');
@@ -1723,8 +1586,8 @@
                     citta: citta || null,
                     provincia: provincia || null,
                     cap: cap || null,
-                    latitudine: lat || null,
-                    longitudine: lng || null,
+                    latitudine: Number.isFinite(lat) ? lat : null,
+                    longitudine: Number.isFinite(lng) ? lng : null,
                     note,
                     rif_preventivo: document.getElementById('rifPreventivo')?.value || null,
                     sede_legale_indirizzo: sedeLegaleIndirizzo || null,
@@ -1732,6 +1595,18 @@
                     sede_legale_provincia: sedeLegaleProvincia || null,
                     sede_legale_cap: sedeLegaleCap || null
                 };
+                if (['struttura', 'luogo'].includes(tipoCliente)) {
+                    const soggettoId = document.getElementById('locationSubject').value;
+                    const sedeId = tipoCliente === 'luogo' ? document.getElementById('locationSite').value : '';
+                    if (sedeId && !soggettoId) {
+                        showNotification('Seleziona il cliente di riferimento della sede', 'error');
+                        return;
+                    }
+                    if (soggettoId || sedeId || locationLinksAvailable) {
+                        clientData.soggetto_id = soggettoId || null;
+                        clientData.sede_id = sedeId || null;
+                    }
+                }
                 
                 // Add referente or amministratore fields based on type
                 if (tipoCliente === 'condominio') {

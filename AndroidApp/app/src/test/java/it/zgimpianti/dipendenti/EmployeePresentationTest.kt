@@ -2,6 +2,11 @@ package it.zgimpianti.dipendenti
 
 import it.zgimpianti.dipendenti.data.AttendanceEntry
 import it.zgimpianti.dipendenti.data.EmployeeTask
+import it.zgimpianti.dipendenti.data.TaskSchedule
+import it.zgimpianti.dipendenti.data.decodeTaskSchedules
+import it.zgimpianti.dipendenti.data.isMissingVisitKindColumn
+import it.zgimpianti.dipendenti.data.nextTaskSchedule
+import it.zgimpianti.dipendenti.data.taskInterventionLabel
 import it.zgimpianti.dipendenti.data.attendanceMonth
 import it.zgimpianti.dipendenti.data.calendarAbsenceAppliesToEmployee
 import it.zgimpianti.dipendenti.data.calendarAbsenceLabel
@@ -9,15 +14,73 @@ import it.zgimpianti.attendance.AttendanceHoursRow
 import it.zgimpianti.attendance.attendanceHoursBreakdown
 import io.github.jan.supabase.postgrest.PropertyConversionMethod
 import io.github.jan.supabase.postgrest.query.filter.PostgrestFilterBuilder
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.Instant
 
 class EmployeePresentationTest {
+    @Test fun historyTimestampUsesItalianTimeAndKeepsUnparseableValues() {
+        assertEquals("03/12/2026 alle 17:03", attendanceHistoryTimestamp("2026-12-03T16:03:12.236786+00:00"))
+        assertEquals("01/07/2026 alle 12:00", attendanceHistoryTimestamp("2026-07-01T10:00:00Z"))
+        assertEquals("Data non disponibile", attendanceHistoryTimestamp(""))
+        assertEquals("non disponibile", attendanceHistoryTimestamp("non disponibile"))
+    }
+
+    @Test fun alignmentProposalDecodesMultipleShiftsAndOptionalAttendanceId() {
+        val row = Json.parseToJsonElement("""{
+            "id":"proposal","attendance_id":null,"day":"2026-11-18","status":"pending",
+            "revision":1,"kind":"alignment_day","source_name":"Lorenzo Test","reason":"Allineamento",
+            "before_values":[{"ora_ingresso":"08:00:00"}],
+            "after_values":[{"ora_ingresso":"22:00:00"},{"ora_ingresso":"09:00:00"}]
+        }""").jsonObject
+        val proposal = decodeAttendanceProposal(row)
+        assertEquals(null, proposal.attendanceId)
+        assertEquals("Lorenzo Test", proposal.source)
+        assertEquals("08:00:00", (proposal.before as JsonArray)[0].jsonObject["ora_ingresso"]?.jsonPrimitive?.content)
+        assertEquals(2, (proposal.after as JsonArray).size)
+    }
+
+    @Test fun monthlyShiftCardsPairValuesAndKeepDecisionsSeparate() {
+        val row = Json.parseToJsonElement("""{
+            "id":"proposal","attendance_id":null,"day":"2026-11-01","status":"pending",
+            "revision":2,"kind":"alignment_month","reason":"Allineamento",
+            "before_values":[{"data":"2026-11-18","ora_ingresso":"08:15"},{"missing":true,"data":"2026-11-19"}],
+            "after_values":[{"data":"2026-11-18","ora_ingresso":"08:00"},{"data":"2026-11-19","ora_ingresso":"09:00"}],
+            "alignment_payload":{"operations":[{"after":{"data":"2026-11-18","ora_ingresso":"08:00"}},
+                {"after":{"data":"2026-11-19","ora_ingresso":"09:00"}}],
+                "shift_decisions":{"0":{"status":"accepted"}}}
+        }""").jsonObject
+        val proposal = decodeAttendanceProposal(row)
+        val shifts = requireNotNull(attendanceMonthShifts(proposal))
+        assertEquals(2, shifts.size)
+        assertEquals("accepted", shifts[0].decision?.get("status")?.jsonPrimitive?.content)
+        assertEquals(null, shifts[1].decision)
+        assertEquals("true", shifts[1].before.jsonObject["missing"]?.jsonPrimitive?.content)
+        assertEquals("09:00", shifts[1].after.jsonObject["ora_ingresso"]?.jsonPrimitive?.content)
+        assertEquals(null, attendanceMonthShifts(proposal.copy(after = JsonArray(emptyList()))))
+    }
+
+    @Test fun attendanceChangesMonthUsesBothDateBoundsAndEmployee() {
+        val filter = PostgrestFilterBuilder(PropertyConversionMethod.NONE)
+        filter.attendanceChangesMonth("employee-1", YearMonth.of(2028, 2))
+        assertEquals(mapOf(
+            "employee_id" to "eq.employee-1",
+            "and" to "(day.gte.2028-02-01,day.lt.2028-03-01)"
+        ), filter.params.mapValues { it.value.first() })
+    }
+
     @Test fun attendanceMonthPreservesBothDateBoundsInTransmittedParameters() {
         for ((month, nextMonth) in listOf(
             "2026-10-01" to "2026-11-01",
@@ -206,6 +269,68 @@ class EmployeePresentationTest {
     @Test fun dateIsFormattedForItalianReaders() {
         assertEquals("25 ott 2026", displayDate("2026-10-25T09:00:00"))
         assertEquals("invalid-date", displayDate("invalid-date"))
+    }
+
+    @Test fun taskSchedulesKeepPerDateTimesAndFindOnlyTheNextUpcomingVisit() {
+        val schedules = decodeTaskSchedules(
+            Json.parseToJsonElement(
+                """[{"data":"2026-12-14","ora_inizio":"08:00","ora_fine":"09:00"},
+                    {"data":"2026-12-16","ora_inizio":"10:30","ora_fine":"12:00"},
+                    {"data":"2026-12-18","giornata_intera":true}]"""
+            ),
+            "2026-12-14",
+            "2026-12-18",
+            "",
+            ""
+        )
+        assertEquals(3, schedules.size)
+        assertEquals("09:00", schedules.first().endTime)
+        assertEquals("2026-12-16", nextTaskSchedule(schedules, LocalDateTime.parse("2026-12-16T10:00:00"))?.date)
+        assertEquals("2026-12-18", nextTaskSchedule(schedules, LocalDateTime.parse("2026-12-16T10:30:01"))?.date)
+        assertEquals("2026-12-18", nextTaskSchedule(schedules, LocalDateTime.parse("2026-12-18T16:00:00"))?.date)
+        assertEquals(null, nextTaskSchedule(schedules, LocalDateTime.parse("2026-12-19T00:00:00")))
+        val legacy = decodeTaskSchedules(null, "2026-12-21", "2026-12-21", "08:00:00", "09:00:00")
+        assertEquals(TaskSchedule("2026-12-21", "08:00", "09:00"), legacy.single())
+        assertEquals("Manutenzione", taskInterventionLabel("maintenance", "Controllo"))
+        assertEquals("Rientro", taskInterventionLabel("return", "Intervento"))
+        assertEquals("Rientro", taskInterventionLabel("", "Rientro - Impianto"))
+        assertEquals("Intervento collegato", taskInterventionLabel("", "Intervento"))
+        assertEquals("Manutenzione", taskInterventionLabel("", "Manutenzione annuale"))
+    }
+
+    @Test fun malformedTaskSchedulesAndOversizedDateRangesFailExplicitly() {
+        assertThrows(IllegalArgumentException::class.java) {
+            decodeTaskSchedules(JsonPrimitive("non-json"), null, null, "", "")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            decodeTaskSchedules(
+                Json.parseToJsonElement("""[{"data":"2026-02-30","ora_inizio":"08:00"}]"""),
+                null, null, "", ""
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            decodeTaskSchedules(
+                Json.parseToJsonElement("""[{"data":"2026-12-01","ora_inizio":"venticinque"}]"""),
+                null, null, "", ""
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            decodeTaskSchedules(null, "2024-01-01", "2026-01-01", "", "")
+        }
+        val tooManyDays = JsonArray(List(368) { Json.parseToJsonElement("""{"data":"2026-01-01"}""") })
+        assertThrows(IllegalArgumentException::class.java) {
+            decodeTaskSchedules(tooManyDays, null, null, "", "")
+        }
+    }
+
+    @Test fun visitKindFallbackRequiresAnExactMissingVisitKindColumnError() {
+        assertTrue(isMissingVisitKindColumn(
+            "PGRST204", "Could not find the 'visit_kind' column of 'tasks' in the schema cache"
+        ))
+        assertTrue(isMissingVisitKindColumn("42703", "column tasks.visit_kind does not exist"))
+        assertFalse(isMissingVisitKindColumn("PGRST204", "Could not find the 'assigned_user' column"))
+        assertFalse(isMissingVisitKindColumn("42703", "column tasks.titolo does not exist"))
+        assertFalse(isMissingVisitKindColumn("42501", "column tasks.visit_kind does not exist"))
     }
 
     private fun at(hour: Int, minute: Int = 0) = date.atTime(hour, minute).atZone(ZoneId.of("Europe/Rome")).toInstant()

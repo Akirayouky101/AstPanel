@@ -1,5 +1,14 @@
 # 🍽️ Sistema Pausa Pranzo Flessibile - AST Panel
 
+> **Documento storico.** Per i turni nuovi la pausa automatica e stata rimossa:
+> si timbrano **inizio e fine pausa sullo stesso turno**, agli orari scelti dal dipendente.
+> Una sola pausa per turno; prima dell'uscita occorre terminarla. Non e un permesso.
+> Seguire [Timbrature a intervalli](QUICK-START-TIMBRATURE.md) e applicare nell'ordine
+> [intervalli](migrations/add-attendance-intervals.sql) e
+> [pause manuali](migrations/add-manual-attendance-breaks.sql).
+> Non eseguire nuovamente le vecchie migrazioni sotto riportate sul sistema aggiornato.
+> Si sottrae solo la pausa effettivamente timbrata, mai il default del profilo.
+
 ## 📋 Panoramica
 
 Sistema che permette di configurare **pause personalizzate** per ogni dipendente, sottraendo automaticamente la pausa dalle ore lavorate.

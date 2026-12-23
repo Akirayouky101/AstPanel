@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
-import { kitAction, KIT_READ_ACTIONS, KIT_MUTATIONS } from '../api/admin-warehouse-kits.js';
+import { kitAction, KIT_READ_ACTIONS, KIT_MUTATIONS } from '../Api/admin-warehouse-kits.js';
 
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const actor = id(1), employee = id(2), supplier = id(3), productA = id(4), productB = id(5), client = id(6), blocked = id(7);
@@ -194,16 +194,16 @@ AS $function$
 BEGIN
     IF NEW.preventivo_id IS NOT NULL THEN
         UPDATE impegni_magazzino
-        SET
+        SET 
             tipo_impegno = 'lavorazione',
             lavorazione_id = NEW.id,
             note = note || ' → Trasferito a lavorazione ' || NEW.titolo
         WHERE preventivo_id = NEW.preventivo_id
         AND stato = 'attivo';
-
+        
         RAISE NOTICE 'Trasferiti impegni da preventivo a lavorazione %', NEW.titolo;
     END IF;
-
+    
     RETURN NEW;
 END;
 $function$;
@@ -260,7 +260,7 @@ AS $function$
 DECLARE
     v_user_name TEXT;
 BEGIN
-    SELECT nome || ' ' || cognome INTO v_user_name
+    SELECT nome || ' ' || cognome INTO v_user_name 
     FROM users WHERE id = NEW.created_by;
     INSERT INTO kit_audit (
         kit_id, user_id, user_name, operation, description
@@ -294,7 +294,7 @@ DECLARE
     v_user_name TEXT;
     v_kit_code TEXT;
 BEGIN
-    SELECT nome || ' ' || cognome INTO v_user_name
+    SELECT nome || ' ' || cognome INTO v_user_name 
     FROM users WHERE id = OLD.aggiunto_da;
     SELECT codice_kit INTO v_kit_code FROM kits WHERE id = OLD.kit_id;
     INSERT INTO kit_audit (
@@ -322,7 +322,7 @@ DECLARE
     v_user_name TEXT;
     v_kit_code TEXT;
 BEGIN
-    SELECT nome || ' ' || cognome INTO v_user_name
+    SELECT nome || ' ' || cognome INTO v_user_name 
     FROM users WHERE id = NEW.aggiunto_da;
     SELECT codice_kit INTO v_kit_code FROM kits WHERE id = NEW.kit_id;
     INSERT INTO kit_audit (
@@ -350,7 +350,7 @@ DECLARE
     v_user_name TEXT;
     v_changes TEXT := '';
 BEGIN
-    SELECT nome || ' ' || cognome INTO v_user_name
+    SELECT nome || ' ' || cognome INTO v_user_name 
     FROM users WHERE id = COALESCE(NEW.created_by, OLD.created_by);
     -- Rileva cambiamenti
     IF OLD.nome_kit != NEW.nome_kit THEN
@@ -419,13 +419,13 @@ CREATE OR REPLACE FUNCTION public.completa_impegni_kit()
  SECURITY DEFINER
 AS $function$
 BEGIN
-    IF NEW.stato IN ('consegnato', 'completato', 'chiuso') AND
+    IF NEW.stato IN ('consegnato', 'completato', 'chiuso') AND 
        (OLD.stato IS NULL OR OLD.stato NOT IN ('consegnato', 'completato', 'chiuso')) THEN
         UPDATE impegni_magazzino
-        SET
+        SET 
             stato = 'completato',
             completed_at = NOW()
-        WHERE kit_id = NEW.id
+        WHERE kit_id = NEW.id 
         AND stato = 'attivo';
         RAISE NOTICE 'Completati impegni per kit consegnato %', NEW.codice_kit;
     END IF;
@@ -451,7 +451,7 @@ BEGIN
     -- Verifica se esiste già un impegno attivo per questo prodotto e kit
     SELECT id, quantita_impegnata INTO v_existing_impegno, v_old_quantita
     FROM impegni_magazzino
-    WHERE kit_id = NEW.kit_id
+    WHERE kit_id = NEW.kit_id 
     AND prodotto_id = NEW.prodotto_id
     AND stato = 'attivo'
     LIMIT 1;
@@ -459,7 +459,7 @@ BEGIN
         -- Aggiorna quantità esistente invece di creare nuova riga
         UPDATE impegni_magazzino
         SET quantita_impegnata = quantita_impegnata + NEW.quantita,
-            note = 'Impegno automatico per kit ' || COALESCE(v_kit_codice, NEW.kit_id::TEXT) ||
+            note = 'Impegno automatico per kit ' || COALESCE(v_kit_codice, NEW.kit_id::TEXT) || 
                    ' (aggiornato da ' || v_old_quantita || ' a ' || (v_old_quantita + NEW.quantita) || ')'
         WHERE id = v_existing_impegno;
     ELSE
@@ -499,22 +499,22 @@ BEGIN
     -- Usa deleted_by se disponibile, altrimenti created_by del kit
     v_user_deleting := COALESCE(OLD.deleted_by, OLD.created_by);
     -- Per ogni componente con impegno attivo
-    FOR v_componente IN
-        SELECT
+    FOR v_componente IN 
+        SELECT 
             im.prodotto_id,
             im.quantita_impegnata,
             c.nome as prodotto_nome
         FROM impegni_magazzino im
         JOIN components c ON c.id = im.prodotto_id
-        WHERE im.kit_id = OLD.id
+        WHERE im.kit_id = OLD.id 
         AND im.stato = 'attivo'
     LOOP
         -- Annulla impegno
         UPDATE impegni_magazzino
-        SET
+        SET 
             stato = 'annullato',
             completed_at = NOW()
-        WHERE kit_id = OLD.id
+        WHERE kit_id = OLD.id 
         AND prodotto_id = v_componente.prodotto_id
         AND stato = 'attivo';
         -- Registra movimento singolo per ogni prodotto
@@ -529,8 +529,8 @@ BEGIN
             'reintegro',
             v_componente.quantita_impegnata,
             v_user_deleting,  -- USA deleted_by o created_by del kit
-            'Kit eliminato: ' || COALESCE(v_kit_codice, OLD.id::TEXT) ||
-            ' (' || COALESCE(v_componente.prodotto_nome, 'prodotto') || ': ' ||
+            'Kit eliminato: ' || COALESCE(v_kit_codice, OLD.id::TEXT) || 
+            ' (' || COALESCE(v_componente.prodotto_nome, 'prodotto') || ': ' || 
             v_componente.quantita_impegnata || ' unità reintegrate)'
         );
     END LOOP;
@@ -553,16 +553,16 @@ BEGIN
     -- Trova quantità che verrà liberata
     SELECT quantita_impegnata INTO v_quantita_liberata
     FROM impegni_magazzino
-    WHERE kit_id = OLD.kit_id
+    WHERE kit_id = OLD.kit_id 
     AND prodotto_id = OLD.prodotto_id
     AND stato = 'attivo'
     LIMIT 1;
     -- Annulla impegno per questo componente
     UPDATE impegni_magazzino
-    SET
+    SET 
         stato = 'annullato',
         completed_at = NOW()
-    WHERE kit_id = OLD.kit_id
+    WHERE kit_id = OLD.kit_id 
     AND prodotto_id = OLD.prodotto_id
     AND stato = 'attivo';
     -- Registra storico movimento (usa OLD.aggiunto_da come created_by)
@@ -578,7 +578,7 @@ BEGIN
             'reintegro',
             v_quantita_liberata,
             OLD.aggiunto_da,  -- USA L'UTENTE CHE HA AGGIUNTO IL COMPONENTE
-            'Componente rimosso da kit ' || COALESCE(v_kit_codice, OLD.kit_id::TEXT) ||
+            'Componente rimosso da kit ' || COALESCE(v_kit_codice, OLD.kit_id::TEXT) || 
             ' (' || COALESCE(v_prodotto_nome, 'prodotto') || ': ' || v_quantita_liberata || ' unità reintegrate)'
         );
     END IF;
@@ -610,7 +610,7 @@ BEGIN
             data_movimento,
             created_by
         )
-        SELECT
+        SELECT 
             ki.prodotto_id,
             'entrata',
             ki.quantita,
@@ -661,19 +661,19 @@ BEGIN
         -- Aggiorna impegno esistente
         UPDATE impegni_magazzino
         SET quantita_impegnata = NEW.quantita
-        WHERE kit_id = NEW.kit_id
-          AND prodotto_id = NEW.prodotto_id
+        WHERE kit_id = NEW.kit_id 
+          AND prodotto_id = NEW.prodotto_id 
           AND stato = 'attivo';
         -- Registra movimento se aumenta la quantità (maggiore impegno)
         IF v_differenza > 0 THEN
             INSERT INTO movimenti_magazzino (
                 prodotto_id, tipo_movimento, quantita, created_by, causale
             ) VALUES (
-                NEW.prodotto_id,
-                'scarico',
-                -v_differenza,
+                NEW.prodotto_id, 
+                'scarico', 
+                -v_differenza, 
                 NEW.aggiunto_da,
-                'Quantità aumentata in kit ' || COALESCE(v_kit_codice, NEW.kit_id::TEXT) ||
+                'Quantità aumentata in kit ' || COALESCE(v_kit_codice, NEW.kit_id::TEXT) || 
                 ' (' || COALESCE(v_prodotto_nome, 'prodotto') || ': +' || v_differenza || ' unità)'
             );
         -- Se diminuisce la quantità (libera impegno)
@@ -681,11 +681,11 @@ BEGIN
             INSERT INTO movimenti_magazzino (
                 prodotto_id, tipo_movimento, quantita, created_by, causale
             ) VALUES (
-                NEW.prodotto_id,
-                'reintegro',
-                ABS(v_differenza),
+                NEW.prodotto_id, 
+                'reintegro', 
+                ABS(v_differenza), 
                 NEW.aggiunto_da,
-                'Quantità ridotta in kit ' || COALESCE(v_kit_codice, NEW.kit_id::TEXT) ||
+                'Quantità ridotta in kit ' || COALESCE(v_kit_codice, NEW.kit_id::TEXT) || 
                 ' (' || COALESCE(v_prodotto_nome, 'prodotto') || ': -' || ABS(v_differenza) || ' unità reintegrate)'
             );
         END IF;

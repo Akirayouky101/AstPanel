@@ -2,6 +2,7 @@ package it.zgimpianti.amministratori
 
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import kotlinx.serialization.json.*
@@ -50,7 +51,8 @@ class KitsWarehouseExperienceTest {
         compose.setContent {
             AdminTheme {
                 Surface {
-                    WarehouseKitsScreen(screenData, busy.value) { action, fields, callback ->
+                    val calendarKit = remember { mutableStateOf<String?>(null) }
+                    val runKit: (String, JsonObject, (JsonObject) -> Unit) -> Unit = { action, fields, callback ->
                         calls.add(action to fields)
                         callback(when (action) {
                             "kits-availability" -> buildJsonObject {
@@ -79,6 +81,13 @@ class KitsWarehouseExperienceTest {
                             "kits-save" -> buildJsonObject { put("ok", true); put("kit_id", "00000000-0000-4000-8000-000000000301"); put("codice_kit", "KIT-SYN-1") }
                             else -> buildJsonObject { put("ok", true); put("lines", 1) }
                         })
+                    }
+                    if (calendarKit.value == null) {
+                        WarehouseKitsScreen(screenData, busy.value, runKit, onScheduleTask = { calendarKit.value = it })
+                    } else {
+                        AdminCalendarScreen(buildJsonObject {}, busy.value, {}, { _, _, _ -> },
+                            kitId = calendarKit.value, kitData = screenData, runKit = runKit,
+                            clearKit = { calendarKit.value = null }, kitCreated = { calendarKit.value = null })
                     }
                 }
             }
@@ -201,8 +210,10 @@ class KitsWarehouseExperienceTest {
     @Test fun createTaskFromKitValidatesAndSendsWizardFields() {
         content(); openKit()
         clickAction("Crea lavorazione")
-        assertTrue(calls.any { it.first == "kits-task-options" })
-        compose.onNodeWithText("LAV-00000001 - Gia collegata (da_fare)").assertExists()
+        compose.onNodeWithText("Giorno lavorazioni (AAAA-MM-GG)").performScrollTo().performTextReplacement("2026-12-20")
+        compose.onNodeWithText("Mostra giorno").performScrollTo().performClick()
+        compose.onNodeWithText("Nuova lavorazione").performScrollTo().performClick()
+        compose.waitUntil(5_000) { calls.any { it.first == "kits-task-options" } }
         compose.onNodeWithText("Cliente *: Cliente sintetico").assertExists()
         compose.onAllNodesWithText("Crea lavorazione").onLast().performScrollTo().performClick()
         compose.onNodeWithText("Seleziona almeno un dipendente.").assertExists()
@@ -210,6 +221,8 @@ class KitsWarehouseExperienceTest {
         compose.onNodeWithText("Ina Sospesa (tecnico)").performScrollTo().assertExists()
         compose.onNodeWithText("sospeso, nessuna notifica push", substring = true).assertExists()
         compose.onNodeWithText("Elio Tecnico (tecnico)").performScrollTo().performClick()
+        compose.onNodeWithText("Altri dettagli").performScrollTo().performClick()
+        compose.onNodeWithText("LAV-00000001 - Gia collegata (da_fare)").assertExists()
         compose.onNodeWithText("PREV-SYN - Allarme (accettato)").performScrollTo().performClick()
         compose.onNodeWithText("Alta").performScrollTo().performClick()
         compose.onAllNodesWithText("Giornata intera").onFirst().performScrollTo().performClick()
@@ -217,6 +230,9 @@ class KitsWarehouseExperienceTest {
         val sent = last("kits-create-task")
         assertEquals("Kit sintetico", sent.text("titolo"))
         assertEquals("alta", sent.text("priorita"))
+        assertEquals("2026-12-20", sent.text("data_inizio"))
+        assertEquals("00000000-0000-4000-8000-000000000301", sent.text("kit_id"))
+        assertFalse(sent.containsKey("parent_task_id"))
         assertEquals("00000000-0000-4000-8000-000000000601", sent.text("cliente_id"))
         assertEquals(listOf("00000000-0000-4000-8000-000000000401"), sent.wkStrings("dipendenti"))
         assertEquals(listOf("00000000-0000-4000-8000-000000000801"), sent.wkStrings("preventivi"))

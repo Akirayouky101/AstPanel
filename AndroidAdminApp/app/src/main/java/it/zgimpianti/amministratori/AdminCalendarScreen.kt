@@ -46,7 +46,14 @@ internal fun calendarMonthCells(month: YearMonth): List<LocalDate?> {
 
 @Composable
 internal fun AdminCalendarScreen(data: JsonObject, busy: Boolean, refresh: () -> Unit,
-                                 mutate: (String, JsonObject, () -> Unit) -> Unit, serverError: String? = null) {
+                                 mutate: (String, JsonObject, () -> Unit) -> Unit, serverError: String? = null,
+                                 taskData: JsonObject = buildJsonObject {},
+                                 loadTaskOptions: (() -> Unit) -> Unit = {},
+                                 pendingCreate: String = "", setPendingCreate: (String) -> Unit = {},
+                                 createTask: (String, JsonObject, () -> Unit) -> Unit = { _, _, _ -> },
+                                 kitId: String? = null, kitData: JsonObject = buildJsonObject {},
+                                 runKit: (String, JsonObject, (JsonObject) -> Unit) -> Unit = { _, _, _ -> },
+                                 clearKit: () -> Unit = {}, kitCreated: () -> Unit = {}) {
     val blocks = data.wkRows("blocks")
     val users = data.wkRows("users")
     val tasks = data.wkRows("tasks")
@@ -61,6 +68,10 @@ internal fun AdminCalendarScreen(data: JsonObject, busy: Boolean, refresh: () ->
     var dayError by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedTask by remember { mutableStateOf<CalendarTaskDay?>(null) }
     var editingTask by remember { mutableStateOf(false) }
+    var createWork by remember { mutableStateOf(false) }
+    var chooseReturn by remember { mutableStateOf(false) }
+    var returnRoot by remember { mutableStateOf<JsonObject?>(null) }
+    var createKitWork by remember { mutableStateOf(false) }
     val scheduled = calendarTaskDay(tasks, LocalDate.parse(selectedDay))
     val visible = blocks.filter { block ->
         val selected = (block["user_ids"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
@@ -89,6 +100,16 @@ internal fun AdminCalendarScreen(data: JsonObject, busy: Boolean, refresh: () ->
             CalendarMonthGrid(YearMonth.parse(monthInput), LocalDate.parse(selectedDay), busy,
                 onMonthChange = { monthInput = it.toString() },
                 onDaySelect = { selectedDay = it.toString(); dayInput = selectedDay; dayError = null })
+            if (kitId != null) {
+                Text("Kit selezionato: scegli il giorno e avvia la nuova lavorazione.")
+                TextButton(onClick = clearKit, enabled = !busy) { Text("Rimuovi kit") }
+            }
+            Button(onClick = {
+                if (kitId != null) createKitWork = true else loadTaskOptions { createWork = true }
+            }, enabled = !busy) { Text("Nuova lavorazione") }
+            TextButton(onClick = { loadTaskOptions { chooseReturn = true } }, enabled = !busy) {
+                Text("Rientro su lavorazione aperta")
+            }
             Text("Lavorazioni · $selectedDay", fontWeight = FontWeight.Bold)
             if (scheduled.invalid.isNotEmpty())
                 Text("${scheduled.invalid.size} lavorazioni con date o giornate non valide: verificare nel web.",
@@ -105,6 +126,7 @@ internal fun AdminCalendarScreen(data: JsonObject, busy: Boolean, refresh: () ->
             Surface(Modifier.fillMaxWidth().clickable(enabled = !busy) { selectedTask = event }, tonalElevation = 2.dp) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(task.text("titolo"), fontWeight = FontWeight.Bold)
+                    if (task.text("parent_task_id").isNotBlank()) Text(visitLabel(task.text("visit_kind")))
                     Text(if (event.start.isBlank()) "Tutto il giorno" else "${event.start.take(5)} - ${event.end.take(5).ifBlank { "--:--" }}")
                     val people = (task["assigned_ids"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
                     Text(if (people.isEmpty()) "Nessun assegnatario" else people.joinToString { names[it].orEmpty().ifBlank { "Utente non disponibile" } })
@@ -126,6 +148,32 @@ internal fun AdminCalendarScreen(data: JsonObject, busy: Boolean, refresh: () ->
                 }
             }
         }
+    }
+    if (createWork) TaskCreateDialog(taskData, busy, serverError, pendingCreate, setPendingCreate,
+        { createWork = false }, selectedDay, createTask)
+    if (createKitWork && kitId != null) WarehouseKitsScreen(kitData, busy, runKit,
+        onScheduleTask = {}, initialTaskKitId = kitId, initialTaskDate = selectedDay,
+        onTaskExit = { createKitWork = false },
+        onTaskCreated = { createKitWork = false; kitCreated() }, serverError = serverError)
+    if (chooseReturn) {
+        val roots = taskData.wkRows("tasks").filter { it.text("parent_task_id").isBlank() && taskIsOpen(it) }
+        AlertDialog(onDismissRequest = { chooseReturn = false }, title = { Text("Rientro su lavorazione aperta") },
+            text = { Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
+                if (roots.isEmpty()) Text("Nessuna lavorazione aperta disponibile.")
+                roots.forEach { root ->
+                    Text("${root.text("titolo")} · ${taskClientName(root).ifBlank { "Cliente non indicato" }}",
+                        Modifier.fillMaxWidth().clickable(enabled = !busy) { chooseReturn = false; returnRoot = root }.padding(12.dp))
+                }
+            } },
+            confirmButton = { TextButton(onClick = { chooseReturn = false }) { Text("Annulla") } })
+    }
+    returnRoot?.let { root ->
+        val previous = taskData.wkRows("tasks").filter {
+            it.text("parent_task_id") == root.text("id") && it.text("data_inizio").isNotBlank() &&
+                it.text("data_inizio") <= selectedDay
+        }.maxWithOrNull(compareBy<JsonObject> { it.text("data_inizio") }.thenBy { it.text("id") }) ?: root
+        TaskReturnDialog(root, previous, taskData.wkRows("users"), busy, serverError, pendingCreate,
+            setPendingCreate, { returnRoot = null }, createTask, selectedDay)
     }
     selectedTask?.let { event ->
         val task = event.task

@@ -52,12 +52,12 @@ test('quick period updates both labels and reloads once without resetting other 
     assert.equal(c.elements.get('filterEmployee').value, 'employee');
     assert.equal(c.elements.get('filterType').value, 'normale');
 });
-test('filter reset button is closed before summary table and dates initialize before data loads', () => {
+test('filter reset button is closed before employee cards and dates initialize before data loads', () => {
     const html = readFileSync(new URL('gestione-orari.html', root), 'utf8');
     const reset = html.indexOf('onclick="resetOrariFilters()"');
-    const table = html.indexOf('<tbody id="summaryBody"');
-    assert.ok(html.indexOf('</button>', reset) < table);
-    assert.ok(html.includes('Riepilogo del periodo selezionato'));
+    const cards = html.indexOf('<div id="summaryCards"');
+    assert.ok(html.indexOf('</button>', reset) < cards);
+    assert.ok(html.includes('Orari dipendenti'));
     assert.ok(html.includes('attendance-calendar.css'));
     assert.ok(html.includes('attendance-calendar.js'));
     const initialize = html.indexOf("const period = window.AttendanceCalendar.range('month')");

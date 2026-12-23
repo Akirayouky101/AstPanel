@@ -9,6 +9,7 @@ const pageUrl = process.env.QUICK_VERIFICATION_PAGE
     ? pathToFileURL(resolve(process.env.QUICK_VERIFICATION_PAGE))
     : new URL('../scheda-verifica-rapida.html', import.meta.url);
 const html = await readFile(pageUrl, 'utf8');
+const uppercaseHelper = await readFile(new URL('../verification-uppercase.js', import.meta.url), 'utf8');
 const mainScript = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)]
     .map(match => match[1])
     .find(script => script.includes('function toISODate'));
@@ -26,7 +27,7 @@ function makeContext() {
     let calendarOptions;
     const calendar = { selectedDate: null, setDate(date) { this.selectedDate = date; } };
     const context = vm.createContext({
-        document: { getElementById: id => elements.get(id) },
+        document: { getElementById: id => elements.get(id), addEventListener() {} },
         window: { flatpickr: true, location: { pathname: '/scheda-verifica-rapida.html' }, history: { replaceState() {} } },
         flatpickr: (_input, options) => {
             calendarOptions = options;
@@ -38,8 +39,11 @@ function makeContext() {
         aggiornaTitolo() {},
         renderRighe() {},
         mostraView() {},
-        aggiungiRiga() {}
+        aggiungiRiga() {},
+        verificationGuard: { start() {}, capture() { return ''; }, markSaved() {}, isDirty() { return false; } }
     });
+    vm.runInContext(uppercaseHelper, context);
+    context.VerificationUppercase = context.window.VerificationUppercase;
     vm.runInContext(dateHelpers, context);
     return {
         context,

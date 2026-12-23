@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
@@ -12,18 +13,26 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.unit.dp
@@ -33,6 +42,9 @@ import it.zgimpianti.dipendenti.data.AttendanceEntry
 import it.zgimpianti.dipendenti.data.CalendarAbsence
 import it.zgimpianti.dipendenti.data.EmployeeProfile
 import it.zgimpianti.dipendenti.data.EmployeeTask
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -46,6 +58,165 @@ class EmployeeExperienceTest {
     private val employee = EmployeeProfile("test-only", "Marco", "Rossi", "marco@example.invalid", "", "", 60, "Dipendente", false)
     private val entry = AttendanceEntry("test-only", LocalDate.now().toString(), "normale", "approved", "08:00", "", "", "", 0, 0.0)
     private val task = EmployeeTask("task-only", "Manutenzione impianto", "Controllare i sensori e la centrale.", "Scuola primaria", "Via Roma 12", "Torino", "Marco Rossi", "Squadra 1", emptyList(), "in_corso", "alta", LocalDate.now().toString(), null, "08:30", "12:00", listOf(LocalDate.now().toString()), 35, "", "")
+
+    @Test fun christmasThemeKeepsTreeAccessibleAndSemanticColorsDistinct() {
+        compose.setContent {
+            EmployeeTheme {
+                ChristmasTreeMark(Modifier.size(82.dp, 106.dp))
+            }
+        }
+        compose.onNodeWithContentDescription("Albero di Natale con luci calde").assertIsDisplayed()
+        assertEquals(Color(0xFF17613B), EmployeeColors.Primary)
+        assertEquals(Color(0xFFB32635), EmployeeColors.Accent)
+        assertEquals(Color(0xFFD4A83F), EmployeeColors.Detail)
+        assertEquals(Color(0xFFB32635), EmployeeColors.Error)
+    }
+
+    @Test fun proposalHistoryShowsReadableSchedulesAndShiftChanges() {
+        val proposal = decodeAttendanceProposal(Json.parseToJsonElement("""{
+            "id":"proposal","attendance_id":null,"day":"2026-11-18","status":"accepted",
+            "revision":2,"kind":"alignment_day","reason":"Allineamento",
+            "before_values":[{"ora_ingresso":"07:30"}],"after_values":[{"ora_ingresso":"08:00"}]
+        }""").jsonObject)
+        val events = Json.parseToJsonElement("""[{
+            "action":"accepted","created_at":"2026-12-03T16:03:12Z",
+            "detail":{"shift_index":1,"before":[{"data":"2026-11-18","ora_ingresso":"08:00:00"}],
+                "after":[{"data":"2026-11-18","ora_ingresso":"09:00:00"},{"missing":true,"data":"2026-11-19"}],
+                "history":[{"campo_modificato":"ora_uscita","valore_vecchio":"17:00:00",
+                    "valore_nuovo":"18:00:00","motivo":"Correzione"}]}
+        }]""").jsonArray.map { it.jsonObject }
+        compose.setContent {
+            EmployeeTheme {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    AttendanceProposalCards(proposal, events, false, { _, _ -> }, { _, _ -> }, {})
+                }
+            }
+        }
+        compose.onNodeWithText("Mostra cronologia").performScrollTo().performClick()
+        compose.onNodeWithText("03/12/2026 alle 17:03").performScrollTo().assertIsDisplayed()
+        compose.onAllNodesWithText("Turno 2").assertCountEquals(2)
+        compose.onNodeWithText("Nessuna timbratura · 19/11/2026").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Uscita: 17:00 → 18:00").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Motivo: Correzione").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun pendingDialogShowsDailySnapshotsAndActionsForTheWholeDay() {
+        val proposal = decodeAttendanceProposal(Json.parseToJsonElement("""{
+            "id":"proposal","attendance_id":null,"day":"2026-11-18","status":"pending",
+            "revision":1,"kind":"alignment_day","reason":"Cambio pausa","source_name":"Mario",
+            "before_values":[{"data":"2026-11-18","ora_ingresso":"08:00","pausa_inizio":"12:00"}],
+            "after_values":[{"data":"2026-11-18","ora_ingresso":"09:00","pausa_inizio":"13:00"},
+                {"data":"2026-11-18","ora_ingresso":"15:00"}]
+        }""").jsonObject)
+        var accepted: Pair<String, Int?>? = null
+        var rejected: Pair<String, Int?>? = null
+        compose.setContent {
+            EmployeeTheme {
+                AttendancePendingDialog(listOf(proposal), emptyList(), false, null, {}, {},
+                    onAccept = { item, index -> accepted = item.id to index },
+                    onReject = { item, index -> rejected = item.id to index },
+                    onAcknowledge = {}, onRetry = {})
+            }
+        }
+        compose.onNodeWithText("La risposta riguarda tutti i turni della giornata.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Orario precedente").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("12:00").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Nuovo orario proposto").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("13:00").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Turno 2").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Accetta").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithText("Rifiuta con motivo").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+        compose.runOnIdle {
+            assertEquals("proposal" to null, accepted)
+            assertEquals("proposal" to null, rejected)
+        }
+    }
+
+    @Test fun pendingDialogUsesOnlyUndecidedMonthlyShiftForActions() {
+        val proposal = decodeAttendanceProposal(Json.parseToJsonElement("""{
+            "id":"month","attendance_id":null,"day":"2026-11-01","status":"pending",
+            "revision":2,"kind":"alignment_month","reason":"Allineamento","source_name":"Mario",
+            "before_values":[{"ora_ingresso":"08:00"},{"ora_ingresso":"10:00"}],
+            "after_values":[{"ora_ingresso":"08:30"},{"ora_ingresso":"10:30"}],
+            "alignment_payload":{"operations":[{"after":{"ora_ingresso":"08:30"}},{"after":{"ora_ingresso":"10:30"}}],
+                "shift_decisions":{"0":{"status":"accepted"}}}
+        }""").jsonObject)
+        var selected: Int? = null
+        compose.setContent {
+            EmployeeTheme {
+                AttendancePendingDialog(listOf(proposal), emptyList(), false, null, {}, {},
+                    onAccept = { _, index -> selected = index }, onReject = { _, _ -> },
+                    onAcknowledge = {}, onRetry = {})
+            }
+        }
+        compose.onNodeWithText("Se sono previsti turni nuovi del campione, deve prima accettarli.").assertDoesNotExist()
+        compose.onNodeWithText("Approvata").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("10:30").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Accetta").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(1, selected) }
+    }
+
+    @Test fun pendingDialogShowsProgressAndKeepsStaleProposalErrorBesideAcceptance() {
+        val proposal = decodeAttendanceProposal(Json.parseToJsonElement("""{
+            "id":"proposal","attendance_id":null,"day":"2026-11-18","status":"pending",
+            "revision":1,"kind":"alignment_day","reason":"Allineamento",
+            "before_values":[{"ora_ingresso":"08:00"}],"after_values":[{"ora_ingresso":"09:00"}]
+        }""").jsonObject)
+        compose.setContent {
+            EmployeeTheme {
+                AttendancePendingDialog(
+                    listOf(proposal), emptyList(), true, null, {}, {},
+                    onAccept = { _, _ -> }, onReject = { _, _ -> },
+                    onAcknowledge = {}, onRetry = {},
+                    savingProposalId = "proposal"
+                )
+            }
+        }
+        compose.onNodeWithText("Conferma in corso…").assertIsDisplayed()
+
+        compose.setContent {
+            EmployeeTheme {
+                AttendancePendingDialog(
+                    listOf(proposal), emptyList(), false,
+                    "Questa proposta è superata perché la timbratura è stata aggiornata. Chiedi all'ufficio una nuova proposta.",
+                    {}, {}, onAccept = { _, _ -> }, onReject = { _, _ -> },
+                    onAcknowledge = {}, onRetry = {}, failedProposalId = "proposal"
+                )
+            }
+        }
+        compose.onNodeWithText(
+            "Questa proposta è superata perché la timbratura è stata aggiornata. Chiedi all'ufficio una nuova proposta."
+        ).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun staleAttendanceProposalErrorExplainsHowToGetAnUpdatedProposal() {
+        assertEquals(
+            "Questa proposta è superata perché la timbratura è stata aggiornata. Chiedi all'ufficio una nuova proposta.",
+            attendanceProposalAcceptanceMessage("40001: La timbratura è cambiata: chiedi all’ufficio una nuova proposta.")
+        )
+        assertEquals(
+            "Approvazione non riuscita: Connessione non disponibile",
+            attendanceProposalAcceptanceMessage("Connessione non disponibile")
+        )
+    }
+
+    @Test fun rejectionRequiresAMotiveBeforeSubmitting() {
+        val proposal = decodeAttendanceProposal(Json.parseToJsonElement("""{
+            "id":"proposal","attendance_id":null,"day":"2026-11-18","status":"pending",
+            "revision":1,"kind":"alignment_day","reason":"Allineamento",
+            "before_values":[{"ora_ingresso":"08:00"}],"after_values":[{"ora_ingresso":"09:00"}]
+        }""").jsonObject)
+        var saved = false
+        compose.setContent {
+            EmployeeTheme {
+                AttendanceCorrectionDialog(null, proposal, kotlinx.serialization.json.buildJsonObject {},
+                    onDismiss = {}, onSaved = { saved = true })
+            }
+        }
+        compose.onNodeWithText("Invia rifiuto").performClick()
+        compose.onNodeWithText("Inserisci il motivo del rifiuto.").assertIsDisplayed()
+        compose.runOnIdle { assertTrue(!saved) }
+    }
 
     private fun content(block: @Composable () -> Unit) {
         compose.setContent {
@@ -275,36 +446,36 @@ class EmployeeExperienceTest {
         compose.onNodeWithText(label).performScrollTo().assertIsDisplayed()
     }
 
-    @Test fun taskUpdateKeepsDetailsSecondaryAndSavesChosenStatus() {
-        var savedStatus = ""
-        var savedProgress = 0
+    @Test fun taskUpdateSavesNotesWithoutAdministrativeControls() {
+        var savedNotes = ""
         content {
-            TaskUpdateDialog(task, false, null, {}, {}) { progress, status, _, _, _ ->
-                savedStatus = status
-                savedProgress = progress
+            TaskUpdateDialog(task, false, null, {}, {}) { notes, _, _ ->
+                savedNotes = notes
             }
         }
         screenshot("task-redesign", dialog = true)
-        compose.onNodeWithText("A che punto sei?").assertIsDisplayed()
+        compose.onNodeWithText("Note lavorazione").assertIsDisplayed()
         compose.onNodeWithText("Componenti utilizzati").assertDoesNotExist()
-        compose.onNodeWithText("Completato").performClick()
+        compose.onNodeWithText("Completato").assertDoesNotExist()
+        compose.onNodeWithText("Revisione").assertDoesNotExist()
+        compose.onNodeWithText("35%").assertIsDisplayed()
+        compose.onNodeWithText("Cosa hai fatto?").performTextInput("Controllo sensori")
         compose.onNodeWithText("Salva").performClick()
         compose.runOnIdle {
-            assertEquals("completato", savedStatus)
-            assertEquals(100, savedProgress)
+            assertEquals("Controllo sensori", savedNotes)
         }
     }
 
     @Test fun taskDetailsAndComponentsRemainReachable() {
         var componentsOpened = false
-        content { TaskUpdateDialog(task, false, null, {}, { componentsOpened = true }) { _, _, _, _, _ -> } }
+        content { TaskUpdateDialog(task, false, null, {}, { componentsOpened = true }) { _, _, _ -> } }
         compose.onNodeWithText("Cliente, componenti e orari").performClick()
         compose.onNodeWithText("Gestisci componenti").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(true, componentsOpened) }
     }
 
     @Test fun failedTaskSaveIsVisibleInsideDialog() {
-        content { TaskUpdateDialog(task, false, "Connessione assente", {}, {}) { _, _, _, _, _ -> } }
+        content { TaskUpdateDialog(task, false, "Connessione assente", {}, {}) { _, _, _ -> } }
         compose.onNodeWithText("Connessione assente").performScrollTo().assertIsDisplayed()
     }
 
@@ -315,7 +486,7 @@ class EmployeeExperienceTest {
         listOf("Oggi", "Lavori", "Avvisi", "Servizi").forEach { compose.onNodeWithText(it).assertIsDisplayed() }
         screenshot("home-shell-redesign")
         compose.onNodeWithText(task.title).performScrollTo().performClick()
-        compose.onNodeWithText("A che punto sei?").assertIsDisplayed()
+        compose.onNodeWithText("Note lavorazione").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun nestedNavigationReturnsThroughProfileAndCalendar() {
@@ -339,6 +510,37 @@ class EmployeeExperienceTest {
         compose.onNodeWithContentDescription("Cancella ricerca").performClick()
         compose.onNodeWithText("Cerca lavoro o cliente").performTextInput("nessun-cliente")
         compose.onNodeWithText("Nessun lavoro in questa vista. Prova un altro filtro o una ricerca diversa.").assertIsDisplayed()
+    }
+
+    @Test fun largeTaskListKeepsSearchFilterAndScrollAfterOpeningAndClosingDetail() {
+        val tasks = (1..120).map { index ->
+            task.copy(
+                id = "task-$index",
+                title = "Lavoro $index",
+                clientName = "Cliente $index",
+                startDate = LocalDate.now().plusDays(1).toString(),
+                calendarDates = listOf(LocalDate.now().plusDays(1).toString())
+            )
+        }
+        compose.setContent {
+            EmployeeTheme {
+                EmployeeHome(
+                    employee, tasks, false, null, {}, {}, 0, {}, null, {},
+                    clockContent = {}, verificationAccessLoader = { false }
+                )
+            }
+        }
+        compose.onNodeWithText("Lavori").performClick()
+        compose.onAllNodesWithText("In corso")[0].performClick().assertIsSelected()
+        compose.onNodeWithText("Cerca lavoro o cliente").performTextInput("Cliente")
+        repeat(5) { compose.onNodeWithTag("task-list").performTouchInput { swipeUp() } }
+        compose.onNodeWithTag("task-list").performScrollToIndex(119)
+        compose.onNodeWithText("Lavoro 120").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Dettaglio lavorazione").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Chiudi").performClick()
+        compose.onAllNodesWithText("In corso")[0].assertIsSelected()
+        compose.onNodeWithText("Cliente").assertIsDisplayed()
+        compose.onNodeWithText("Lavoro 120").assertIsDisplayed()
     }
 
     @Test fun navigationSurvivesActivityStateRestoration() {
@@ -366,23 +568,25 @@ class EmployeeExperienceTest {
         compose.onNodeWithText("Timbra ingresso").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         compose.onNodeWithText("Lavori").assertIsDisplayed().performClick()
         compose.onNodeWithText(task.title).performScrollTo().performClick()
-        compose.onNodeWithText("Completato").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText("Cosa hai fatto?").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Completato").assertDoesNotExist()
         compose.onNodeWithText("Salva").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         screenshot("task-large-text", dialog = true)
     }
 
     @Test fun taskSavingDisablesSaveAndClose() {
-        content { TaskUpdateDialog(task, true, null, {}, {}) { _, _, _, _, _ -> } }
+        content { TaskUpdateDialog(task, true, null, {}, {}) { _, _, _ -> } }
         compose.onNodeWithContentDescription("Chiudi").assertIsNotEnabled()
         compose.onNodeWithText("Annulla").assertIsNotEnabled()
     }
 
-    @Test fun taskStatusRowsHaveVerticalSpacing() {
-        content { TaskUpdateDialog(task, false, null, {}, {}) { _, _, _, _, _ -> } }
-        val topRow = compose.onNodeWithText("Da fare").fetchSemanticsNode().boundsInRoot
-        val bottomRow = compose.onNodeWithText("Revisione").fetchSemanticsNode().boundsInRoot
-        val minimumGap = with(compose.density) { 10.dp.toPx() }
-        assertTrue("Le righe degli stati devono essere distanziate di almeno 10 dp", bottomRow.top - topRow.bottom >= minimumGap - 1f)
+    @Test fun taskStatusAndProgressRemainReadOnly() {
+        content { TaskUpdateDialog(task, false, null, {}, {}) { _, _, _ -> } }
+        compose.onNodeWithText("Stato: in corso").assertIsDisplayed()
+        compose.onNodeWithText("35%").assertIsDisplayed()
+        compose.onNodeWithText("Stato e avanzamento sono gestiti solo dall'amministrazione.").assertIsDisplayed()
+        compose.onNodeWithText("Da fare").assertDoesNotExist()
+        compose.onNodeWithText("Revisione").assertDoesNotExist()
         screenshot("task-redesign", dialog = true)
     }
 

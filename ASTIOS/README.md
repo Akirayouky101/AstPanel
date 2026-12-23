@@ -4,6 +4,21 @@ Il repository contiene due app SwiftUI distinte: il pannello admin per iPad (`AS
 l'app operativa per iPhone/iPad (`ZGDipendenti`). Entrambe riusano gli account e il backend
 Supabase esistenti; la sessione dipendenti è salvata in un portachiavi separato.
 
+## Ore effettive nel pannello admin
+
+Prima del primo passaggio al 100% o allo stato completato di una lavorazione
+esistente, ASTPanel presenta un riepilogo consultivo tramite
+`task_work_admin_summary(p_task_id)`. Non viene richiesto alla creazione o per
+modifiche successive a una lavorazione già al 100%. I giorni sono in
+Europe/Rome; i totali usano soltanto intervalli delimitati da timestamp
+registrati, compreso l'inizio di una pausa, senza usare l'orologio del telefono.
+Le sessioni aperte sono segnalate nominativamente e i totali sono parziali.
+Pause sovrapposte, fuori sessione o aperte in una sessione chiusa sono errori.
+La visibilità di tutti i rientri
+non è garantita dalle policy. In caso di RPC assente o errore è possibile
+continuare esplicitamente senza riepilogo: il salvataggio e le operazioni di
+chiusura/magazzino rimangono invariati. Gli orari pianificati sono separati.
+
 ## Rigenerare i progetti Xcode
 
 Dalla root del repository:
@@ -28,6 +43,14 @@ I timestamp salvati e i calcoli mantengono la precisione originale.
 L'aggiornamento nativo richiede una nuova build; il deploy web non aggiorna le app installate.
 
 ## ZG Dipendenti per iPhone e iPad
+
+**Servizi > Orari modificati** mostra le variazioni per mese. Le modifiche nuove
+richiedono conferma all'apertura; gli allineamenti mostrano il dipendente di
+riferimento e gli orari precedenti e nuovi. La conferma è condivisa con Android.
+Lo storico precedente disponibile viene importato senza avvisi retroattivi.
+Applicare, nell'ordine, `migrations/attendance-day-alignment.sql`,
+`migrations/attendance-month-alignment.sql` e `migrations/attendance-employee-changes.sql`
+prima di distribuire le nuove app e la pagina amministrativa.
 
 ### Aggiornamento 1.6.9 (build 17)
 
@@ -64,6 +87,7 @@ L'aggiornamento nativo richiede una nuova build; il deploy web non aggiorna le a
   dell'uscita riferita al turno selezionato, con promemoria dei mezzi ancora assegnati.
   Lo stesso pannello operativo è disponibile nello storico, insieme al riepilogo mensile.
 - Lavori apribili dalla home e dal calendario nello stesso editor usato dalla lista.
+- Le schede dei rientri mostrano l'identificativo della lavorazione principale e gli orari pianificati, senza caricare la lavorazione principale.
   Scorciatoie dirette per richieste, mezzi e consegne; avatar che apre il profilo;
   conferma prima di uscire dall'account.
 - Calendario con ritorno a Oggi e indicazione delle assenze; aggiornamento della home
@@ -172,6 +196,7 @@ App admin nativa SwiftUI. È separata dall’app operativa dipendenti e dal pann
 - Dashboard con conteggi live di utenti, clienti, lavorazioni e richieste.
 - Menu nativo a schede riallineato alle categorie, ai colori e alle voci del menu amministrativo web.
 - Prime schermate per lavorazioni, calendario, clienti, utenti, squadre, fornitori e richieste. Lavorazioni ora supporta creazione, modifica, assegnazione singola, stato e avanzamento, ma non copre ancora wizard, assegnazioni multiple, componenti e tutti i flussi del web.
+- La nuova lavorazione si avvia dal giorno scelto nel calendario e usa la RPC transazionale `apple_admin_create_task` in `migrations/apple-task-create.sql`, mantenendo le autorizzazioni RLS dell'utente su lavorazioni e assegnazioni. In caso di errore, il pulsante riprova invia gli stessi dati e identificativo; se si esce o l'app termina occorre controllare il calendario prima di creare di nuovo. La modifica delle lavorazioni esistenti mantiene il percorso precedente. I rientri usano `admin_create_task` e richiedono l'abilitazione dell'app amministratori. Le migrazioni e le autorizzazioni effettive vanno verificate in staging prima del rilascio; senza RPC la creazione viene rifiutata, senza ripiego non atomico.
 - Comunicazioni: elenco e filtri, indicatori, azioni rapide, dettaglio, destinatari specifici, upload allegati, anteprima, bozze, invio e programmazione.
 - Richieste: ricerca e filtri per stato, tipo e priorità, indicatori di stato, dettaglio e conferma esplicita per approvazione/rifiuto.
 - Orari: consultazione per periodo/dipendente/tipo, filtri per stato e ricerca, approvazione/rifiuto con motivazione, inserimento manuale con date distinte di ingresso/uscita e pausa effettiva ed esportazione CSV. Ore nette ripartite per giorno/mese effettivo in Europe/Rome; nessuna pausa fissa. Durata pausa visibile nel dettaglio. Storico modifiche e modifica amministrativa delle timbrature restano da completare.
@@ -186,7 +211,7 @@ salvate. Il nuovo schema e necessario sia all'app dipendenti sia al pannello iPa
 - Manutenzione Tecnoalarm: archivio ricercabile, schede native con attività, 22 controlli, misure elettriche, note e firma, modifica ed eliminazione con conferma. L’esportazione PDF presente sul web non è ancora portata nell’app.
 - Nuovi moduli nativi: riepilogo cantieri basato sulle lavorazioni, vestiario/articoli, progetti/componenti, aziende, contabilità e storico audit in consultazione; mezzi con creazione/modifica dell’anagrafica e storico assegnazioni in sola lettura; relazioni tecniche con creazione, modifica ed eliminazione. Le verifiche per settore hanno form singolo, modifica ed eliminazione; la griglia dettagliata dei quadri nel web usa colonne non garantite dallo schema base e resta da portare dopo verifica della migrazione. Analytics mostra i conteggi live; Pannello Utente mostra il profilo autenticato.
 - Impostazioni: lettura e modifica dell’indirizzo `email_approvazione`; le altre chiavi globali e credenziali restano non esposte nel client.
-- Limiti espliciti: le viste consultive non abilitano scritture finanziarie o multi-tabella non verificate; SuperUser rimane escluso dall’app; impostazioni globali, verifica rapida e richieste Google Calendar richiedono endpoint/schema effettivi prima di poter essere completati.
+- Limiti espliciti: le viste consultive non abilitano scritture finanziarie o multi-tabella non verificate; SuperUser rimane escluso dall’app; impostazioni globali e verifica rapida richiedono endpoint/schema effettivi prima di poter essere completati.
 - Le funzioni ancora non migrate sono indicate nella relativa schermata con il motivo, senza mostrare una schermata segnaposto come se fosse operativa.
 - Questi flussi sono stati compilati ma richiedono ancora collaudo con account autorizzati e dati reali. I moduli già avviati richiedono inoltre il passaggio di completamento: campi e azioni mancanti, flussi secondari, finestre e pannelli interni, gestione degli errori e verifica di parità.
 
@@ -237,7 +262,7 @@ L’obiettivo è la parità funzionale con il pannello web, non la sola presenza
 
 ### 7. Verifiche e manutenzioni
 
-- **Verifiche Comune**, **manutenzione**, **verifica rapida** e **richieste Google Calendar**.
+- **Verifiche Comune**, **manutenzione** e **verifica rapida**.
 - Coprire scadenze, esiti, assegnatari, allegati, storico, creazione/modifica e conferme.
 
 ### 8. Analisi e strumenti amministrativi

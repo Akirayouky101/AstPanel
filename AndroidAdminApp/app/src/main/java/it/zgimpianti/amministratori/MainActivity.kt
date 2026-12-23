@@ -128,6 +128,15 @@ fun AdminApp(state: AdminState, model: AdminViewModel, pushRepository: AdminRepo
     }
     var confirmSignOut by remember { mutableStateOf(false) }
     var internalBack by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var calendarKitId by remember { mutableStateOf<String?>(null) }
+    var refreshAfterKit by remember { mutableStateOf(false) }
+    LaunchedEffect(state.page, state.busy, refreshAfterKit) {
+        if (state.page != AdminPage.WAREHOUSE && state.page != AdminPage.CALENDAR) calendarKitId = null
+        if (state.page == AdminPage.CALENDAR && refreshAfterKit && !state.busy) {
+            refreshAfterKit = false
+            model.openCalendar()
+        }
+    }
     val form = state.gate == AccessGate.READY && state.page in listOf(
         AdminPage.USER_FORM, AdminPage.DIRECTORY_FORM, AdminPage.SUPPLIER_PRODUCTS, AdminPage.PASSWORD)
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
@@ -174,8 +183,12 @@ fun AdminApp(state: AdminState, model: AdminViewModel, pushRepository: AdminRepo
                             when {
                                 state.page == AdminPage.REQUESTS -> AdminRequestsScreen(state.requestsData, state.busy, { model.openRequests() }, model::decideRequest, state.requestsOpenId)
                                 state.page == AdminPage.SITES -> AdminSitesScreen(state.sitesData, state.busy, model::openSites)
-                                state.page == AdminPage.TASKS -> AdminTasksScreen(state.tasksData, state.busy, state.error, model::openTasks, model::updateTask, model::loadTaskCreateOptions, state.taskCreatePending, model::setTaskCreatePending)
-                                state.page == AdminPage.CALENDAR -> AdminCalendarScreen(state.calendarData, state.busy, model::openCalendar, model::runCalendar, state.error)
+                                state.page == AdminPage.TASKS -> AdminTasksScreen(state.tasksData, state.busy, state.error, model::openTasks, model::updateTask, model::loadTaskCreateOptions, state.taskCreatePending, model::setTaskCreatePending, model.repository::taskWorkSummary)
+                                state.page == AdminPage.CALENDAR -> AdminCalendarScreen(state.calendarData, state.busy, model::openCalendar, model::runCalendar, state.error,
+                                    state.tasksData, model::prepareCalendarTaskCreation, state.taskCreatePending,
+                                    model::setTaskCreatePending, model::createCalendarTask,
+                                    calendarKitId, state.warehouseData, model::runWarehouse,
+                                    { calendarKitId = null }, { calendarKitId = null; refreshAfterKit = true })
                                 state.page == AdminPage.HOURS -> AdminHoursScreen(state.hoursData, state.hoursStart, state.hoursEnd, state.busy, model::openHours, model::decideHours, model::createHours, model::historyHours, model::deleteHours, state.error,
                                     { start, end, search, type, status ->
                                         hoursExport = listOf(start, end, search, type, status)
@@ -219,7 +232,8 @@ fun AdminApp(state: AdminState, model: AdminViewModel, pushRepository: AdminRepo
                                 }
                                 state.warehouseModule == WarehouseModule.ORDERS -> WarehouseOrdersScreen(state.warehouseData, state.busy, model::runWarehouse)
                                 state.warehouseModule == WarehouseModule.PRODUCTS -> WarehouseProductsScreen(state.warehouseData, state.busy, model::runWarehouse)
-                                else -> WarehouseKitsScreen(state.warehouseData, state.busy, model::runWarehouse)
+                                else -> WarehouseKitsScreen(state.warehouseData, state.busy, model::runWarehouse,
+                                    onScheduleTask = { kitId -> calendarKitId = kitId; model.openCalendar() })
                             }
                         }
                     }

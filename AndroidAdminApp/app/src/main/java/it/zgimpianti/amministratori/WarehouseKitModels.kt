@@ -312,7 +312,8 @@ internal fun warehouseKitTaskError(title: String, clientId: String, start: Strin
 }
 
 internal fun warehouseKitTaskPayload(title: String, description: String, category: String, clientId: String, priority: String,
-    start: String, end: String, days: List<WarehouseKitTaskDay>, employees: List<String>, quotes: List<String>, parentId: String) = buildJsonObject {
+    start: String, end: String, days: List<WarehouseKitTaskDay>, employees: List<String>, quotes: List<String>, parentId: String,
+    visitKind: String = "initial") = buildJsonObject {
     put("titolo", title.trim()); put("descrizione", description.trim()); put("categoria", category.trim())
     put("cliente_id", clientId); put("priorita", priority); put("data_inizio", start.trim()); put("scadenza", end.trim())
     putJsonArray("giornate") { days.forEach { day -> addJsonObject {
@@ -321,5 +322,6 @@ internal fun warehouseKitTaskPayload(title: String, description: String, categor
     } } }
     putJsonArray("dipendenti") { employees.forEach { add(it) } }
     putJsonArray("preventivi") { quotes.forEach { add(it) } }
+    put("visit_kind", visitKind)
     if (parentId.isNotBlank()) put("parent_task_id", parentId)
 }

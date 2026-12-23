@@ -80,7 +80,7 @@ CREATE OR REPLACE FUNCTION prevent_superadmin_role_change()
 RETURNS TRIGGER AS $$
 BEGIN
     -- Impedisci modifica ruolo del super admin
-    IF OLD.id = '00000000-0000-0000-0000-000000000001'::UUID AND NEW.ruolo != 'admin' THEN
+    IF OLD.id = '00000000-0000-0000-0000-000000000001'::UUID AND NEW.ruolo IS DISTINCT FROM 'tecnico' THEN
         RAISE EXCEPTION '🚫 IMPOSSIBILE MODIFICARE IL RUOLO DEL SUPER ADMIN!';
     END IF;
     

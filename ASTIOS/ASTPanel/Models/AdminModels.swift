@@ -520,7 +520,6 @@ enum AdminArea: String, CaseIterable, Identifiable {
     case commercial = "Commerciale"
     case warehouse = "Magazzino"
     case compliance = "Verifiche"
-    case owner = "Titolare"
     case system = "Sistema"
     case account = "Account"
 
@@ -534,7 +533,6 @@ enum AdminArea: String, CaseIterable, Identifiable {
         case .commercial: "eurosign"
         case .warehouse: "shippingbox"
         case .compliance: "checkmark.shield"
-        case .owner: "calendar.badge.clock"
         case .system: "gearshape"
         case .account: "person.crop.circle"
         }
@@ -548,7 +546,6 @@ enum AdminArea: String, CaseIterable, Identifiable {
         case .commercial: Color(red: 0.85, green: 0.52, blue: 0.08)
         case .warehouse: Color(red: 0.06, green: 0.58, blue: 0.38)
         case .compliance: Color(red: 0.05, green: 0.56, blue: 0.50)
-        case .owner: Color(red: 0.49, green: 0.23, blue: 0.93)
         case .system: Color(red: 0.28, green: 0.33, blue: 0.40)
         case .account: Color(red: 0.86, green: 0.20, blue: 0.25)
         }
@@ -608,8 +605,6 @@ enum AdminArea: String, CaseIterable, Identifiable {
                 AdminModule(name: "Azienda", symbol: "building.2"),
                 AdminModule(name: "Privato", symbol: "person")
             ]
-        case .owner:
-            [AdminModule(name: "Richieste Google Cal", symbol: "calendar")]
         case .system:
             [
                 AdminModule(name: "Analytics", symbol: "chart.bar.xaxis"),

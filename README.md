@@ -70,10 +70,11 @@ File chiave:
 
 - ✅ Gestione Clienti (CRUD completo)
 - ✅ Gestione Squadre con membri
-- ✅ Gestione Lavorazioni con Kanban drag&drop
+- ✅ Gestione Lavorazioni in Lista, con filtro iniziale «Da fare» e filtri «In corso» e «Completate». Il dettaglio ha URL `gestione-lavorazioni.html?lavorazione=<UUID>`; tornando all'elenco si ritrovano filtri, ricerca e posizione. Dal dettaglio, la modifica usa `?lavorazione=<UUID>&modifica=1`, con giornate modificabili e avviso per le modifiche non salvate. Nelle barre inferiori di dettaglio e modifica sono disponibili i ritorni all'elenco e alla Dashboard.
 - ✅ Gestione Utenti e ruoli
 - ✅ Calendario Admin e Dipendente
 - ✅ Dashboard con statistiche real-time
+- ✅ Menu delle sezioni e impostazioni delle notifiche nella Dashboard; le pagine amministrative espongono «Torna alla Dashboard» e usano tutta la larghezza disponibile.
 - ✅ Autenticazione basata su sessione
 - ✅ Export CSV
 - ✅ Modal personalizzate

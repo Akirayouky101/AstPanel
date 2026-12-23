@@ -26,7 +26,7 @@ class AdminTaskCreateExperienceTest {
         compose.onNodeWithText("Inserisci il titolo della lavorazione.").assertExists()
         compose.onNodeWithText("Titolo *").performScrollTo().performTextInput("Intervento")
         compose.onNodeWithText("Cerca cliente").performScrollTo().performTextInput("Cliente")
-        compose.onNodeWithText("Cliente").performScrollTo().performClick()
+        compose.onNode(hasText("Cliente") and hasClickAction() and !hasSetTextAction()).performScrollTo().performClick()
         compose.onNodeWithText("Mario Rossi (attivo)").performScrollTo().performClick()
         compose.onNodeWithText("Crea lavorazione").performScrollTo().performClick()
         compose.onNodeWithText("Riprova salvataggio").performClick()

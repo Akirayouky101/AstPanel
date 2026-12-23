@@ -13,6 +13,22 @@ import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AdminTasksTest {
+    @Test fun resolvesMainTaskAndRejectsBrokenOrCyclicLinks() {
+        fun task(id: String, parent: String = "") = buildJsonObject {
+            put("id", id)
+            if (parent.isNotBlank()) put("parent_task_id", parent)
+        }
+        val main = task("main")
+        val first = task("first", "main")
+        val second = task("second", "first")
+        val tasks = listOf(main, first, second).associateBy { it.text("id") }
+        assertEquals(main, taskRoot(main, tasks))
+        assertEquals(main, taskRoot(second, tasks))
+        assertNull(taskRoot(task("missing", "unknown"), tasks))
+        val cycle = listOf(task("a", "b"), task("b", "a")).associateBy { it.text("id") }
+        assertNull(taskRoot(cycle.getValue("a"), cycle))
+    }
+
     @Test fun filtersIncludeUndatedAndStandbyAndFindAssignedPeople() {
         val active = buildJsonObject {
             put("id", "a"); put("titolo", "Impianto"); put("stato", "in_corso")

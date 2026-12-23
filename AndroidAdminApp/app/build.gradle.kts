@@ -15,8 +15,8 @@ android {
         applicationId = "it.zgimpianti.amministratori"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.3.0"
+        versionCode = 7
+        versionName = "0.3.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "SUPABASE_URL", "\"https://hrqhckksrunniqnzqogk.supabase.co\"")
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"sb_publishable_5ELJc_IthD1LTrZ9P9v1NA_CpA5G-4j\"")

@@ -29,6 +29,166 @@ struct EmployeeProfile: Decodable, Identifiable, Sendable {
     }
 }
 
+enum EmployeeTaskWorkAction: String, Codable, Sendable {
+    case start, pause, resume, finish
+
+    var title: String {
+        switch self {
+        case .start: "Inizia lavorazione"
+        case .pause: "Metti in pausa"
+        case .resume: "Riprendi lavorazione"
+        case .finish: "Termina lavorazione"
+        }
+    }
+}
+
+struct EmployeeTaskWorkPending: Codable, Equatable, Sendable {
+    let id: UUID
+    let taskID: UUID
+    let userID: UUID
+    let action: EmployeeTaskWorkAction
+}
+
+struct EmployeeTaskWorkJournal {
+    var directory: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("EmployeeTaskWork", isDirectory: true)
+
+    private func url(_ userID: UUID) -> URL {
+        directory.appendingPathComponent("\(userID.uuidString).json")
+    }
+
+    func read(userID: UUID) throws -> EmployeeTaskWorkPending? {
+        let file = url(userID)
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        let pending = try JSONDecoder().decode(EmployeeTaskWorkPending.self, from: Data(contentsOf: file))
+        guard pending.userID == userID else { throw EmployeeTaskWorkError.invalidState }
+        return pending
+    }
+
+    func save(_ pending: EmployeeTaskWorkPending) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try JSONEncoder().encode(pending).write(to: url(pending.userID), options: .atomic)
+        guard try read(userID: pending.userID) == pending else { throw EmployeeTaskWorkError.invalidState }
+    }
+
+    func remove(userID: UUID) throws {
+        try FileManager.default.removeItem(at: url(userID))
+    }
+}
+
+enum EmployeeTaskWorkError: LocalizedError {
+    case invalidState
+    var errorDescription: String? { "Dati della timbratura lavoro non validi. Controlli disabilitati." }
+}
+
+struct EmployeeTaskWorkRejection: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+
+    static func databaseResponse(status: Int, data: Data) -> Self? {
+        struct Payload: Decodable {
+            let code: String
+            let message: String
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return nil }
+        let allowed: Bool
+        switch (status, payload.code) {
+        case (403, "42501"):
+            allowed = ["Accesso non consentito.", "Lavorazione non assegnata."].contains(payload.message)
+        case (400, "22023"):
+            allowed = [
+                "Azione non valida.", "La lavorazione non è aperta.",
+                "Nessuna sessione aperta su questa lavorazione.",
+                "La sessione è già in pausa.", "La sessione non è in pausa."
+            ].contains(payload.message)
+        case (409, "23505"):
+            allowed = payload.message == "È già aperta una sessione su una lavorazione."
+        default:
+            allowed = false
+        }
+        return allowed ? Self(message: payload.message) : nil
+    }
+}
+
+struct EmployeeTaskWorkState: Decodable, Sendable {
+    struct Pause: Decodable, Sendable {
+        let started_at: Date
+        let ended_at: Date?
+    }
+    struct Session: Decodable, Sendable {
+        let id: UUID
+        let task_id: UUID
+        let started_at: Date
+        let ended_at: Date?
+        let pauses: [Pause]
+    }
+    let sessions: [Session]
+    let open_task_id: UUID?
+    let server_now: Date
+
+    var activeSession: Session? { sessions.first { $0.ended_at == nil } }
+    var isPaused: Bool { activeSession?.pauses.contains { $0.ended_at == nil } == true }
+
+    func validate(taskID: UUID) throws {
+        let open = sessions.filter { $0.ended_at == nil }
+        guard sessions.allSatisfy({ $0.task_id == taskID }),
+              Set(sessions.map(\.id)).count == sessions.count,
+              open.count <= 1,
+              (open.isEmpty ? open_task_id != taskID : open_task_id == taskID),
+              sessions.allSatisfy({ session in
+                  (session.ended_at.map { $0 >= session.started_at } ?? true)
+                  && session.pauses.filter { $0.ended_at == nil }.count <= 1
+                  && session.pauses.allSatisfy { pause in
+                      pause.started_at >= session.started_at
+                      && (pause.ended_at.map { $0 >= pause.started_at } ?? (session.ended_at == nil))
+                      && (session.ended_at.map { end in (pause.ended_at ?? end) <= end } ?? true)
+                  }
+              }) else { throw EmployeeTaskWorkError.invalidState }
+    }
+
+    func actions(taskID: UUID, finished: Bool) -> [EmployeeTaskWorkAction] {
+        if activeSession != nil { return [isPaused ? .resume : .pause, .finish] }
+        return open_task_id == nil && !finished ? [.start] : []
+    }
+
+    func netSeconds(at now: Date) -> TimeInterval {
+        sessions.reduce(0) { total, session in
+            let end = session.ended_at ?? now
+            let start = session.started_at
+            var paused: TimeInterval = 0
+            var coveredUntil = start
+            for pause in session.pauses.sorted(by: { $0.started_at < $1.started_at }) {
+                let lower = max(start, pause.started_at, coveredUntil)
+                let upper = min(end, pause.ended_at ?? end)
+                paused += max(0, upper.timeIntervalSince(lower))
+                coveredUntil = max(coveredUntil, upper)
+            }
+            return total + max(0, end.timeIntervalSince(start) - paused)
+        }
+    }
+
+    static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { value in
+            let text = try value.singleValueContainer().decode(String.self)
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let date = formatter.date(from: text) { return date }
+            formatter.formatOptions = [.withInternetDateTime]
+            guard let date = formatter.date(from: text) else { throw EmployeeTaskWorkError.invalidState }
+            return date
+        }
+        return try decoder.decode(type, from: data)
+    }
+}
+
+struct EmployeeTaskWorkReceipt: Decodable {
+    let session_id: UUID
+    let task_id: UUID
+    let action: EmployeeTaskWorkAction
+    let at: Date
+}
+
 struct EmployeeAttendance: Decodable, Identifiable, Sendable {
     let id: String
     let date: String
@@ -271,6 +431,7 @@ struct EmployeeTask: Decodable, Identifiable, Sendable {
     let pdfReportURL: String?
     let customerSignature: String?
     let client: EmployeeTaskClient?
+    let parentTaskID: String?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -288,6 +449,7 @@ struct EmployeeTask: Decodable, Identifiable, Sendable {
         case plannedDays = "giornate_json"
         case pdfReportURL = "pdf_report_url"
         case customerSignature = "firma_cliente"
+        case parentTaskID = "parent_task_id"
         case client
     }
 
@@ -308,6 +470,7 @@ struct EmployeeTask: Decodable, Identifiable, Sendable {
         pdfReportURL = try values.decodeIfPresent(String.self, forKey: .pdfReportURL)
         customerSignature = try values.decodeIfPresent(String.self, forKey: .customerSignature)
         client = try values.decodeIfPresent(EmployeeTaskClient.self, forKey: .client)
+        parentTaskID = try values.decodeIfPresent(String.self, forKey: .parentTaskID)
         if try !values.contains(.plannedDays) || values.decodeNil(forKey: .plannedDays) {
             plannedDays = nil
         } else if let text = try? values.decode(String.self, forKey: .plannedDays) {
@@ -327,6 +490,11 @@ struct EmployeeTask: Decodable, Identifiable, Sendable {
 
     var isFinished: Bool {
         ["completato", "completata", "annullato", "annullata"].contains(status?.lowercased() ?? "")
+    }
+
+    var plannedTime: String {
+        [startTime, endTime].compactMap { $0 }.filter { !$0.isEmpty }
+            .map { String($0.prefix(5)) }.joined(separator: " – ")
     }
 
     var calendarDates: Set<String> {
@@ -642,6 +810,70 @@ indirect enum EmployeeJSONValue: Codable, Equatable, Sendable {
     }
 }
 
+struct EmployeeAttendanceChange: Decodable, Identifiable {
+    let id: String
+    let attendanceID: String?
+    let day: String
+    let status: String
+    let revision: Int
+    let kind: String
+    let sourceName: String?
+    let reason: String
+    let createdAt: String?
+    let employeeNote: String?
+    let beforeValues: EmployeeJSONValue
+    let afterValues: EmployeeJSONValue?
+    let requestedValues: EmployeeJSONValue?
+    let alignmentPayload: EmployeeJSONValue?
+
+    enum CodingKeys: String, CodingKey {
+        case id, day, status, revision, reason, kind
+        case attendanceID = "attendance_id"
+        case sourceName = "source_name"
+        case createdAt = "created_at"
+        case employeeNote = "employee_note"
+        case beforeValues = "before_values"
+        case afterValues = "after_values"
+        case requestedValues = "requested_values"
+        case alignmentPayload = "alignment_payload"
+    }
+}
+
+struct EmployeeAttendanceEvent: Decodable, Identifiable {
+    let id: Int64
+    let day: String
+    let detail: [String: EmployeeJSONValue]
+    enum CodingKeys: String, CodingKey { case id = "event_id", day, detail }
+}
+
+struct EmployeeAttendanceHistoryEvent: Decodable, Identifiable {
+    let id: Int64
+    let proposalID: String
+    let action: String
+    let createdAt: String
+    let detail: [String: EmployeeJSONValue]
+    enum CodingKeys: String, CodingKey {
+        case id, action, detail
+        case proposalID = "proposal_id", createdAt = "created_at"
+    }
+}
+
+struct EmployeeLegacyAttendanceHistory: Decodable, Identifiable {
+    let id: String
+    let day: String
+    let createdAt: String?
+    let sourceName: String?
+    let reason: String?
+    let beforeValues: EmployeeJSONValue
+    let afterValues: EmployeeJSONValue
+    let history: [[String: EmployeeJSONValue]]
+    enum CodingKeys: String, CodingKey {
+        case id, day, reason, history
+        case createdAt = "created_at", sourceName = "source_name"
+        case beforeValues = "before_values", afterValues = "after_values"
+    }
+}
+
 struct EmployeeVerificationArchive: Decodable, Sendable {
     let sheets: [EmployeeVerificationSheet]
     let groups: [EmployeeVerificationGroup]
@@ -765,6 +997,26 @@ struct EmployeeSupabaseService {
     private let session = URLSession.shared
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
+
+    func taskWorkState(taskID: UUID, session active: EmployeeSession) async throws -> EmployeeTaskWorkState {
+        let data = try await rpcData("task_work_my_state", values: ["p_task_id": taskID.uuidString], session: active)
+        let state = try EmployeeTaskWorkState.decode(EmployeeTaskWorkState.self, from: data)
+        try state.validate(taskID: taskID)
+        return state
+    }
+
+    func taskWorkAction(_ pending: EmployeeTaskWorkPending, session active: EmployeeSession) async throws {
+        let data = try await rpcData("task_work_action", values: [
+            "p_request_id": pending.id.uuidString,
+            "p_task_id": pending.taskID.uuidString,
+            "p_action": pending.action.rawValue
+        ], session: active)
+        let receipt = try EmployeeTaskWorkState.decode(EmployeeTaskWorkReceipt.self, from: data)
+        guard receipt.task_id == pending.taskID, receipt.action == pending.action,
+              pending.action != .start || receipt.session_id == pending.id else {
+            throw EmployeeTaskWorkError.invalidState
+        }
+    }
 
     func signIn(email: String, password: String) async throws -> (EmployeeProfile, EmployeeSession) {
         var components = URLComponents(url: SupabaseConfiguration.baseURL.appending(path: "auth/v1/token"), resolvingAgainstBaseURL: false)!
@@ -895,19 +1147,150 @@ struct EmployeeSupabaseService {
         return EmployeeAttendance.orderedOpen(rows)
     }
 
+    func loadAttendanceChanges(employeeID: String, month: Date?, session active: EmployeeSession) async throws -> [EmployeeAttendanceChange] {
+        var query = [
+            URLQueryItem(name: "select", value: "id,attendance_id,day,status,revision,kind,source_name,reason,created_at,employee_note,before_values,after_values,requested_values,alignment_payload"),
+            URLQueryItem(name: "employee_id", value: "eq.\(employeeID)"),
+            URLQueryItem(name: "order", value: "created_at.desc,id.desc"),
+            URLQueryItem(name: "limit", value: "500")
+        ]
+        if let month {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(identifier: "Europe/Rome")!
+            let first = calendar.date(from: calendar.dateComponents([.year, .month], from: month)) ?? month
+            let next = calendar.date(byAdding: .month, value: 1, to: first) ?? first
+            query += [URLQueryItem(name: "day", value: "gte.\(DateFormatter.attendanceDay.string(from: first))"),
+                      URLQueryItem(name: "day", value: "lt.\(DateFormatter.attendanceDay.string(from: next))")]
+        } else {
+            query.append(URLQueryItem(name: "status", value: "in.(requested,pending,revision_requested)"))
+        }
+        var result: [EmployeeAttendanceChange] = []
+        while true {
+            let page: [EmployeeAttendanceChange] = try await get("attendance_proposals", query: query + [
+                URLQueryItem(name: "offset", value: "\(result.count)")
+            ], session: active)
+            result += page
+            if page.count < 500 { return result }
+        }
+    }
+
+    func acceptAttendanceChange(_ change: EmployeeAttendanceChange, session active: EmployeeSession) async throws {
+        _ = try await rpcData("accept_attendance_proposal", values: ["p_id": change.id, "p_revision": change.revision], session: active,
+                              diagnostic: ("rpc:accept_attendance_proposal", change.id, change.revision))
+    }
+
+    func decideAttendanceShift(_ change: EmployeeAttendanceChange, index: Int, accept: Bool,
+                               note: String?, session active: EmployeeSession) async throws {
+        var values: [String: Any] = ["p_id": change.id, "p_revision": change.revision,
+                                     "p_index": index, "p_accept": accept]
+        if let note { values["p_note"] = note }
+        _ = try await rpcData("decide_attendance_month_shift", values: values, session: active,
+                              diagnostic: accept ? ("rpc:decide_attendance_month_shift", change.id, change.revision) : nil)
+    }
+
+    func loadAttendanceChange(_ change: EmployeeAttendanceChange, employeeID: String, session active: EmployeeSession) async throws -> EmployeeAttendanceChange {
+        let url = restURL("attendance_proposals", query: [
+            URLQueryItem(name: "select", value: "id,attendance_id,day,status,revision,kind,source_name,reason,created_at,employee_note,before_values,after_values,requested_values,alignment_payload"),
+            URLQueryItem(name: "employee_id", value: "eq.\(employeeID)"),
+            URLQueryItem(name: "id", value: "eq.\(change.id)")
+        ])
+        let request = makeRequest(url: url, method: "GET", token: active.accessToken)
+        let data = try await sessionData(for: request, diagnostic: ("rilettura_proposta", change.id, change.revision))
+        let rows = try decoder.decode([EmployeeAttendanceChange].self, from: data)
+        guard rows.count == 1, let row = rows.first else { throw EmployeeServiceError.invalidResponse }
+        return row
+    }
+
+    func unreadAttendanceEvents(session active: EmployeeSession) async throws -> [EmployeeAttendanceEvent] {
+        let data = try await rpcData("unread_attendance_proposal_events", values: ["p_employee_only": true], session: active)
+        return try JSONDecoder().decode([EmployeeAttendanceEvent].self, from: data)
+    }
+
+    func acknowledgeAttendanceEvent(_ event: EmployeeAttendanceEvent, session active: EmployeeSession) async throws {
+        _ = try await rpcData("acknowledge_attendance_proposal_event", values: ["p_event_id": event.id], session: active)
+    }
+
+    func attendanceHistoryEvents(proposals: [EmployeeAttendanceChange], session active: EmployeeSession) async throws -> [EmployeeAttendanceHistoryEvent] {
+        let ids = proposals.map(\.id)
+        var result: [EmployeeAttendanceHistoryEvent] = []
+        for start in stride(from: 0, to: ids.count, by: 100) {
+            let batch = ids[start..<min(start + 100, ids.count)].joined(separator: ",")
+            var offset = 0
+            while true {
+                let page: [EmployeeAttendanceHistoryEvent] = try await get("attendance_proposal_events", query: [
+                    URLQueryItem(name: "select", value: "id,proposal_id,action,created_at,detail"),
+                    URLQueryItem(name: "proposal_id", value: "in.(\(batch))"),
+                    URLQueryItem(name: "action", value: "in.(requested,proposed,revision_requested,accepted,cancelled,kept,deleted_snapshot)"),
+                    URLQueryItem(name: "order", value: "id.asc"),
+                    URLQueryItem(name: "limit", value: "500"),
+                    URLQueryItem(name: "offset", value: "\(offset)")
+                ], session: active)
+                result += page
+                if page.count < 500 { break }
+                offset += page.count
+            }
+        }
+        return result
+    }
+
+    func legacyAttendanceHistory(month: Date, session active: EmployeeSession) async throws -> [EmployeeLegacyAttendanceHistory] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Rome")!
+        guard let first = calendar.date(from: calendar.dateComponents([.year, .month], from: month)),
+              let end = calendar.date(byAdding: DateComponents(month: 1, day: -1), to: first) else {
+            throw EmployeeServiceError.requestFailed("Periodo non valido.")
+        }
+        var result: [EmployeeLegacyAttendanceHistory] = []
+        while true {
+            let data = try await rpcData("attendance_legacy_history", values: [
+                "p_from": DateFormatter.attendanceDay.string(from: first),
+                "p_to": DateFormatter.attendanceDay.string(from: end),
+                "p_offset": result.count, "p_limit": 200
+            ], session: active)
+            let page = try JSONDecoder().decode([EmployeeLegacyAttendanceHistory].self, from: data)
+            result += page
+            if page.count < 200 { return result }
+        }
+    }
+
+    func requestAttendanceCorrection(attendanceID: String?, proposal: EmployeeAttendanceChange?,
+                                     values: [String: Any], note: String, session active: EmployeeSession) async throws {
+        var args: [String: Any] = ["p_values": values, "p_note": note]
+        if let proposal {
+            args["p_id"] = proposal.id
+            args["p_revision"] = proposal.revision
+        } else {
+            guard let attendanceID, !attendanceID.isEmpty else {
+                throw EmployeeServiceError.requestFailed("Timbratura non disponibile.")
+            }
+            args["p_attendance_id"] = attendanceID
+        }
+        _ = try await rpcData(proposal == nil ? "request_attendance_correction" : "review_attendance_proposal",
+                              values: args, session: active)
+    }
+
     func loadAttendance(employeeID: String, month: Date, session active: EmployeeSession) async throws -> [EmployeeAttendance] {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Europe/Rome")!
         let first = calendar.date(from: calendar.dateComponents([.year, .month], from: month)) ?? month
         let start = DateFormatter.attendanceDay.string(from: first)
         let end = DateFormatter.attendanceDay.string(from: calendar.date(byAdding: DateComponents(month: 1, day: -1), to: first) ?? first)
-        return try await get("timbrature_giornaliere", query: [
+        let query = [
             URLQueryItem(name: "select", value: "*"),
             URLQueryItem(name: "user_id", value: "eq.\(employeeID)"),
             URLQueryItem(name: "giorno", value: "gte.\(start)"),
             URLQueryItem(name: "giorno", value: "lte.\(end)"),
-            URLQueryItem(name: "order", value: "giorno.desc,ingresso_at.desc")
-        ], session: active)
+            URLQueryItem(name: "order", value: "giorno.desc,id.desc"),
+            URLQueryItem(name: "limit", value: "500")
+        ]
+        var result: [EmployeeAttendance] = []
+        while true {
+            let page: [EmployeeAttendance] = try await get("timbrature_giornaliere", query: query + [
+                URLQueryItem(name: "offset", value: "\(result.count)")
+            ], session: active)
+            result += page
+            if page.count < 500 { return result }
+        }
     }
 
     func loadCommunications(profile: EmployeeProfile, session active: EmployeeSession) async throws -> [EmployeeCommunication] {
@@ -948,17 +1331,9 @@ struct EmployeeSupabaseService {
         _ = try await sessionData(for: request)
     }
 
-    func updateTask(_ task: EmployeeTask, progress: Int, status: String, notes: String,
+    func updateTask(_ task: EmployeeTask, notes: String,
                     startTime: String, endTime: String, session active: EmployeeSession) async throws {
-        let finalProgress: Int
-        switch status {
-        case "completato": finalProgress = 100
-        case "revisione": finalProgress = max(progress, 90)
-        default: finalProgress = min(max(progress, 0), 100)
-        }
         let values: [String: Any] = [
-            "progresso": finalProgress,
-            "stato": status,
             "note_progresso": notes,
             "ora_inizio": startTime.isEmpty ? NSNull() : startTime as Any,
             "ora_fine": endTime.isEmpty ? NSNull() : endTime as Any
@@ -971,9 +1346,7 @@ struct EmployeeSupabaseService {
         let signatureURL = "data:image/png;base64,\(signaturePNG.base64EncodedString())"
         try await patch("tasks", query: [URLQueryItem(name: "id", value: "eq.\(task.id)")], values: [
             "firma_cliente": signatureURL,
-            "firma_timestamp": ISO8601DateFormatter().string(from: Date()),
-            "stato": "completato",
-            "progresso": 100
+            "firma_timestamp": ISO8601DateFormatter().string(from: Date())
         ], session: active)
 
         let pdf = makeTaskReport(task, signaturePNG: signaturePNG)
@@ -1006,12 +1379,12 @@ struct EmployeeSupabaseService {
             let headingStyle: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 17, weight: .semibold)]
             let bodyStyle: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 12, weight: .regular)]
             ("ZG IMPIANTI" as NSString).draw(at: CGPoint(x: 42, y: 42), withAttributes: titleStyle)
-            ("Report lavorazione completata" as NSString).draw(at: CGPoint(x: 42, y: 82), withAttributes: headingStyle)
+            ("Report lavorazione" as NSString).draw(at: CGPoint(x: 42, y: 82), withAttributes: headingStyle)
             let values = [
                 "Lavorazione: \(task.title)",
                 "Cliente: \(task.client?.name ?? "—")",
                 "Città: \(task.client?.city ?? "—")",
-                "Stato: completato",
+                "Stato: \((task.status ?? "da_fare").replacingOccurrences(of: "_", with: " "))",
                 "Scadenza: \(task.deadline ?? "Non specificata")",
                 "Descrizione: \(task.description ?? "—")",
                 "Note: \(task.progressNotes ?? "—")",
@@ -1357,7 +1730,7 @@ struct EmployeeSupabaseService {
 
     private func fetchTasks(filter: URLQueryItem, session active: EmployeeSession) async throws -> [EmployeeTask] {
         try await get("tasks", query: [
-            URLQueryItem(name: "select", value: "id,titolo,descrizione,stato,priorita,data_inizio,scadenza,ora_inizio,ora_fine,progresso,note_progresso,visibile,pdf_report_url,firma_cliente,giornate_json,client:clients(ragione_sociale,citta)"),
+            URLQueryItem(name: "select", value: "id,titolo,descrizione,stato,priorita,data_inizio,scadenza,ora_inizio,ora_fine,progresso,note_progresso,visibile,pdf_report_url,firma_cliente,giornate_json,parent_task_id,client:clients(ragione_sociale,citta)"),
             filter
         ], session: active)
     }
@@ -1421,10 +1794,11 @@ struct EmployeeSupabaseService {
         return try decoder.decode(T.self, from: data)
     }
 
-    private func rpcData(_ function: String, values: [String: Any], session active: EmployeeSession) async throws -> Data {
+    private func rpcData(_ function: String, values: [String: Any], session active: EmployeeSession,
+                         diagnostic: (String, String, Int)? = nil) async throws -> Data {
         var request = makeRequest(url: SupabaseConfiguration.baseURL.appending(path: "rest/v1/rpc/\(function)"), method: "POST", token: active.accessToken)
         request.httpBody = try JSONSerialization.data(withJSONObject: values)
-        return try await sessionData(for: request)
+        return try await sessionData(for: request, diagnostic: diagnostic)
     }
 
     private func makeRequest(url: URL, method: String, token: String? = nil) -> URLRequest {
@@ -1448,10 +1822,55 @@ struct EmployeeSupabaseService {
         }
     }
 
-    private func sessionData(for request: URLRequest) async throws -> Data {
-        let (data, response) = try await session.data(for: request)
+    private func sessionData(for request: URLRequest, diagnostic: (String, String, Int)? = nil) async throws -> Data {
+        let started = ProcessInfo.processInfo.systemUptime
+        #if DEBUG
+        if let diagnostic {
+            NSLog("AttendanceAccept fase=%@ id=%@ revisione=%d utc=%@ inizio", diagnostic.0, diagnostic.1, diagnostic.2, ISO8601DateFormatter().string(from: Date()))
+        }
+        #endif
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            #if DEBUG
+            if let diagnostic {
+                NSLog("AttendanceAccept fase=%@ id=%@ revisione=%d utc=%@ durata_ms=%d http=non_disponibile tipo=%@",
+                      diagnostic.0, diagnostic.1, diagnostic.2, ISO8601DateFormatter().string(from: Date()),
+                      Int((ProcessInfo.processInfo.systemUptime - started) * 1000), String(describing: type(of: error)))
+            }
+            #endif
+            throw error
+        }
         guard let http = response as? HTTPURLResponse else { throw EmployeeServiceError.invalidResponse }
+        #if DEBUG
+        if let diagnostic {
+            let body = try? JSONDecoder().decode(ServiceErrorBody.self, from: data)
+            let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-"))
+            func safe(_ value: String?) -> String {
+                guard let value, !value.isEmpty, value.count <= 128,
+                      value.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return "non_disponibile" }
+                return value
+            }
+            let knownMessages = [
+                "La proposta non è più disponibile. Aggiorna e riprova.",
+                "La timbratura è cambiata: chiedi all’ufficio una nuova proposta.",
+                "Le timbrature sono cambiate: chiedi all’ufficio una nuova proposta."
+            ]
+            let message = body?.message.flatMap { knownMessages.contains($0) ? $0 : nil } ?? "omesso_per_privacy"
+            let requestID = http.value(forHTTPHeaderField: "sb-request-id") ?? http.value(forHTTPHeaderField: "x-request-id") ?? http.value(forHTTPHeaderField: "cf-ray")
+            NSLog("AttendanceAccept fase=%@ id=%@ revisione=%d utc=%@ durata_ms=%d http=%d codice=%@ messaggio=%@ richiesta=%@",
+                  diagnostic.0, diagnostic.1, diagnostic.2, ISO8601DateFormatter().string(from: Date()),
+                  Int((ProcessInfo.processInfo.systemUptime - started) * 1000), http.statusCode,
+                  safe(body?.code), message, safe(requestID))
+        }
+        #endif
         guard (200..<300).contains(http.statusCode) else {
+            if request.httpMethod == "POST", request.url?.path == "/rest/v1/rpc/task_work_action",
+               let rejection = EmployeeTaskWorkRejection.databaseResponse(status: http.statusCode, data: data) {
+                throw rejection
+            }
             let detail = (try? JSONDecoder().decode(ServiceErrorBody.self, from: data))?.message
             throw EmployeeServiceError.requestFailed(detail ?? "Richiesta non riuscita (\(http.statusCode)).")
         }
@@ -1464,7 +1883,7 @@ struct EmployeeSupabaseService {
     }
 }
 
-private struct ServiceErrorBody: Decodable { let message: String? }
+private struct ServiceErrorBody: Decodable { let message: String?; let code: String? }
 
 func employeeResponseDecodingMessage(_ error: DecodingError, resource: String) -> String {
     let path: [CodingKey]

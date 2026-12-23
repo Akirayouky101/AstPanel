@@ -1,7 +1,7 @@
 -- =====================================================
 -- FIX TRIGGER SUPER ADMIN v2
 -- Il trigger precedente alzava l'errore su QUALSIASI update della riga del
--- super admin se ruolo/stato non erano esattamente 'titolare'/'attivo',
+-- super admin se ruolo/stato non erano esattamente 'tecnico'/'attivo',
 -- bloccando anche modifiche ad altri campi (es. pin_sezioni_attivo).
 -- Ora blocca solo i cambi effettivi, confrontando senza distinzione di maiuscole.
 -- =====================================================
@@ -13,8 +13,8 @@ AS $$
 BEGIN
     IF OLD.id = '00000000-0000-0000-0000-000000000001'::UUID THEN
         IF lower(COALESCE(NEW.ruolo, '')) <> lower(COALESCE(OLD.ruolo, ''))
-           AND lower(COALESCE(NEW.ruolo, '')) <> 'titolare' THEN
-            RAISE EXCEPTION '🚫 IMPOSSIBILE MODIFICARE IL RUOLO DEL SUPER ADMIN! Deve restare Titolare.';
+           AND lower(COALESCE(NEW.ruolo, '')) <> 'tecnico' THEN
+            RAISE EXCEPTION '🚫 IMPOSSIBILE MODIFICARE IL RUOLO DEL SUPER ADMIN! Deve restare Tecnico.';
         END IF;
         IF lower(COALESCE(NEW.stato, '')) <> lower(COALESCE(OLD.stato, ''))
            AND lower(COALESCE(NEW.stato, '')) <> 'attivo' THEN
@@ -34,8 +34,8 @@ CREATE TRIGGER protect_superadmin_role
     FOR EACH ROW EXECUTE FUNCTION public.prevent_superadmin_role_change();
 
 -- Normalizza il ruolo del super admin in minuscolo (le pagine confrontano in lowercase)
-UPDATE public.users SET ruolo = 'titolare'
-WHERE id = '00000000-0000-0000-0000-000000000001'::UUID AND ruolo <> 'titolare';
+UPDATE public.users SET ruolo = 'tecnico'
+WHERE id = '00000000-0000-0000-0000-000000000001'::UUID AND ruolo <> 'tecnico';
 
 SELECT id, nome, ruolo, stato, pin_sezioni_attivo
 FROM public.users WHERE id = '00000000-0000-0000-0000-000000000001'::UUID;

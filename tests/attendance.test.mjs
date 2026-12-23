@@ -319,6 +319,13 @@ function database(responses) {
     const calls = [];
     return {
         calls,
+        rpc(name, params) {
+            calls.push({ rpc: name, params });
+            const response = responses.shift();
+            return Promise.resolve(response).then(value =>
+                value?.error || ['propose_attendance_edit', 'propose_attendance_admin_operation'].includes(name)
+                    ? value : { data: { id: params.p_id }, error: null });
+        },
         from(table) {
             const call = { table, filters: [] };
             calls.push(call);
@@ -338,6 +345,7 @@ function database(responses) {
                 single() { return this; },
                 maybeSingle() { return this; },
                 order() { return this; },
+                limit() { return this; },
                 range() { return this; },
                 then(resolve, reject) { return Promise.resolve(responses.shift()).then(resolve, reject); }
             };
@@ -470,12 +478,29 @@ test('net timer stops during a break and subtracts only its actual duration, inc
 
 function screen(file) {
     const elements = new Map();
+    const viewButtons = ['summary', 'operations', 'register'].map(attendanceView => ({
+        dataset: { attendanceView },
+        attributes: {},
+        setAttribute(name, value) { this.attributes[name] = value; }
+    }));
     const element = id => {
         if (!elements.has(id)) elements.set(id, {
             value: '', textContent: '', innerHTML: '', disabled: false, hidden: false, style: {}, dataset: {},
             open: false, showModal() { this.open = true; }, close() { this.open = false; },
             children: [], appendChild(child) { this.children.push(child); },
-            classList: { add() {}, remove() {}, toggle() {} }, setAttribute() {}, addEventListener() {}
+            classList: {
+                names: new Set(),
+                add(name) { this.names.add(name); },
+                remove(name) { this.names.delete(name); },
+                contains(name) { return this.names.has(name); },
+                toggle(name, force) {
+                    if (force === undefined) force = !this.names.has(name);
+                    if (force) this.names.add(name);
+                    else this.names.delete(name);
+                    return force;
+                }
+            },
+            setAttribute() {}, addEventListener() {}, focus() {}, querySelector() { return null; }, querySelectorAll() { return []; }
         });
         return elements.get(id);
     };
@@ -483,11 +508,17 @@ function screen(file) {
     w.lucide = { createIcons() {} };
     const ctx = vm.createContext({
         window: w, lucide: w.lucide, console, Date, Intl,
-        setInterval() {}, clearInterval() {}, setTimeout() {},
+        setInterval() {}, clearInterval() {}, setTimeout() {}, confirm() { return true; },
         document: {
             body: { appendChild() {} },
             addEventListener() {}, getElementById: element,
-            createElement() { return { className: '', innerHTML: '' }; },
+            querySelectorAll(selector) { return selector === '[data-attendance-view]' ? viewButtons : []; },
+            createElement() {
+                return {
+                    className: '', innerHTML: '', attributes: {},
+                    setAttribute(name, value) { this.attributes[name] = value; }
+                };
+            },
             querySelector: element
         }
     });
@@ -495,7 +526,7 @@ function screen(file) {
     for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
         if (!/\bsrc\s*=/.test(match[1])) vm.runInContext(match[2], ctx);
     }
-    return { ctx, w, element, run: source => vm.runInContext(source, ctx) };
+    return { ctx, w, element, viewButtons, run: source => vm.runInContext(source, ctx) };
 }
 
 test('print report formats rounded durations without displaying 60 minutes', () => {
@@ -503,6 +534,625 @@ test('print report formats rounded durations without displaying 60 minutes', () 
     assert.equal(s.run('_fmtOre(7.999)'), '8h');
     assert.equal(s.run('_fmtOre(8.5)'), '8h 30m');
     assert.equal(s.run('_fmtOre(0)'), '—');
+});
+
+test('admin hours workspace tabs switch between summary, operations and register', () => {
+    const s = screen('gestione-orari.html');
+    s.run("setAttendanceView('operations')");
+    assert.equal(s.element('attendanceOperationsPanel').classList.names.has('hidden'), false);
+    assert.equal(s.element('attendanceSummaryPanel').classList.names.has('hidden'), true);
+    assert.equal(s.element('attendanceRegisterPanel').classList.names.has('hidden'), true);
+    assert.deepEqual(s.viewButtons.map(button => button.attributes['aria-pressed']), ['false', 'true', 'false']);
+
+    s.run("setAttendanceView('register')");
+    assert.equal(s.element('attendanceOperationsPanel').classList.names.has('hidden'), true);
+    assert.equal(s.element('attendanceSummaryPanel').classList.names.has('hidden'), true);
+    assert.equal(s.element('attendanceRegisterPanel').classList.names.has('hidden'), false);
+    assert.deepEqual(s.viewButtons.map(button => button.attributes['aria-pressed']), ['false', 'false', 'true']);
+});
+
+test('attendance proposal modal switches accessibly between pending requests and history', () => {
+    const s = screen('gestione-orari.html');
+    const pendingTab = s.element('attendanceProposalsPendingTab');
+    const historyTab = s.element('attendanceProposalsHistoryTab');
+    for (const tab of [pendingTab, historyTab]) {
+        tab.attributes = {};
+        tab.setAttribute = function (name, value) { this.attributes[name] = value; };
+    }
+
+    s.run("switchAttendanceProposalTab('history', false)");
+    assert.equal(s.element('attendanceProposalsPendingPanel').hidden, true);
+    assert.equal(s.element('attendanceProposalsHistoryPanel').hidden, false);
+    assert.equal(pendingTab.attributes['aria-selected'], 'false');
+    assert.equal(historyTab.attributes['aria-selected'], 'true');
+    assert.equal(historyTab.tabIndex, 0);
+
+    s.run("switchAttendanceProposalTab('pending', false)");
+    assert.equal(s.element('attendanceProposalsPendingPanel').hidden, false);
+    assert.equal(s.element('attendanceProposalsHistoryPanel').hidden, true);
+    assert.equal(pendingTab.attributes['aria-selected'], 'true');
+    assert.equal(historyTab.attributes['aria-selected'], 'false');
+});
+
+test('employee hour cards open a visual daily punch timeline', () => {
+    const s = screen('gestione-orari.html');
+    const employee = { id: 'employee-1', nome: 'Ada', cognome: 'Rossi', ruolo: 'dipendente' };
+    const day = '2026-11-03';
+    const row = {
+        ...s.w.AttendanceUtils.manualInterval(day, '08:00', '17:00'),
+        user_id: employee.id,
+        user: employee,
+        data: day,
+        giorno: day,
+        ore_giornaliere: 8,
+        ore_lavorate: 8,
+        pausa_inizio: '12:00',
+        pausa_fine: '12:30',
+        stato: 'approved',
+        tipo: 'normale'
+    };
+    s.run(`allEmployees = ${JSON.stringify([employee])}; summaryTimbrature = ${JSON.stringify([row])}; renderSummary();`);
+
+    const card = s.element('summaryCards').children[0];
+    assert.match(card.innerHTML, /Ada Rossi/);
+    assert.match(card.innerHTML, /Totale approvato/);
+    assert.equal(card.attributes['aria-label'], 'Apri timbrature di Ada Rossi');
+
+    s.w.supabaseClient = database([{ data: [] }, { data: [] }]);
+    card.onclick();
+    const detail = s.element('modalContent').innerHTML;
+    assert.match(detail, /Ingresso/);
+    assert.match(detail, /08:00/);
+    assert.match(detail, /Inizio pausa/);
+    assert.match(detail, /12:30/);
+    assert.match(detail, /Uscita/);
+    assert.match(detail, /17:00/);
+});
+
+test('open employee detail refreshes after an accepted change without clearing the cache', async () => {
+    const s = screen('gestione-orari.html');
+    const employee = { id: 'employee-1', nome: 'Ada', cognome: 'Rossi', ruolo: 'dipendente' };
+    const day = '2026-11-03';
+    const old = { ...s.w.AttendanceUtils.manualInterval(day, '08:00', '17:00'), user_id: employee.id,
+        giorno: day, data: day, ore_giornaliere: 8, ore_lavorate: 8, stato: 'approved', tipo: 'normale' };
+    const changed = { ...old, ...s.w.AttendanceUtils.manualInterval(day, '09:00', '18:00') };
+    s.run(`allEmployees = ${JSON.stringify([employee])}; summaryTimbrature = ${JSON.stringify([old])}; showEmployeeModal('${employee.id}');`);
+    assert.match(s.element('modalContent').innerHTML, /08:00/);
+    s.w.supabaseClient = database([{ data: [] }, { data: [changed] }]);
+    assert.equal(await s.run('loadData()'), true);
+    assert.match(s.element('modalContent').innerHTML, /09:00/);
+    assert.doesNotMatch(s.element('modalContent').innerHTML, /08:00/);
+    assert.equal(s.element('modalAttendanceFreshness').classList.contains('hidden'), true);
+    s.w.supabaseClient = database([{ error: new Error('offline') }]);
+    assert.equal(await s.run('loadData()'), false);
+    assert.match(s.element('modalAttendanceFreshness').textContent, /potrebbero non essere aggiornati/);
+});
+
+test('a slower attendance refresh cannot overwrite newer results', async () => {
+    const s = screen('gestione-orari.html');
+    let finishOld;
+    const slow = new Promise(resolve => { finishOld = resolve; });
+    const employee = { id: 'employee-1', nome: 'Ada', cognome: 'Rossi', ruolo: 'dipendente' };
+    const day = '2026-11-03';
+    const row = { ...s.w.AttendanceUtils.manualInterval(day, '09:00', '18:00'), user_id: employee.id,
+        giorno: day, ore_giornaliere: 8, stato: 'approved', tipo: 'normale' };
+    s.run(`allEmployees = ${JSON.stringify([employee])};`);
+    s.w.supabaseClient = database([slow, { data: [] }, { data: [row] }]);
+    const old = s.run('loadData()');
+    const latest = s.run('loadData()');
+    assert.equal(await latest, true);
+    finishOld({ data: [] });
+    assert.equal(await old, false);
+    assert.equal(s.run('summaryTimbrature[0].ora_ingresso'), '09:00');
+});
+
+test('overnight detail shows the full shift duration separately from the hours allocated to the day', () => {
+    const s = screen('gestione-orari.html');
+    const u = s.w.AttendanceUtils;
+    const employee = { id: 'employee-1', nome: 'Ada', cognome: 'Rossi', ruolo: 'dipendente' };
+    const overnightPause = u.manualInterval('2026-11-17', '12:29', '13:12');
+    const sameDayPause = u.manualInterval('2026-11-18', '13:04', '13:47');
+    const overnightShift = {
+        ...u.manualInterval('2026-11-17', '07:51', '07:39', '2026-11-18'),
+        user_id: employee.id, user: employee, calcolo_versione: 2,
+        pausa_inizio: '12:29', pausa_fine: '13:12',
+        pausa_inizio_at: overnightPause.ingresso_at, pausa_fine_at: overnightPause.uscita_at,
+        stato: 'approved', tipo: 'normale'
+    };
+    const overnightFirstDay = u.dailyRecord({
+        ...overnightShift, giorno: '2026-11-17', ore_giornaliere: 15 + 26 / 60
+    });
+    const overnightContinuation = u.dailyRecord({
+        ...overnightShift, giorno: '2026-11-18', ore_giornaliere: 7 + 39 / 60
+    });
+    const secondShift = u.dailyRecord({
+        ...u.manualInterval('2026-11-18', '07:40', '17:50'),
+        user_id: employee.id, user: employee, giorno: '2026-11-18',
+        ore_giornaliere: 9 + 27 / 60, calcolo_versione: 2,
+        pausa_inizio: '13:04', pausa_fine: '13:47',
+        pausa_inizio_at: sameDayPause.ingresso_at, pausa_fine_at: sameDayPause.uscita_at,
+        stato: 'approved', tipo: 'normale'
+    });
+    s.run(`allEmployees = ${JSON.stringify([employee])};
+        summaryTimbrature = ${JSON.stringify([overnightFirstDay, overnightContinuation, secondShift])};
+        showEmployeeModal('${employee.id}');`);
+
+    const detail = s.element('modalContent').innerHTML;
+    assert.match(detail, /18\/11\/26/);
+    assert.match(detail, /Totale netto del giorno[\s\S]*17h 6m/);
+    assert.match(detail, /07:51 \(17\/11\/26\)/);
+    assert.match(detail, /12:29 \(17\/11\/26\)/);
+    assert.match(detail, /13:12 \(17\/11\/26\)/);
+    assert.match(detail, /07:39 \(18\/11\/26\)/);
+    assert.match(detail, /Netto intero turno[\s\S]*23h 5m/);
+    assert.match(detail, /Quota del 18\/11\/26[\s\S]*7h 39m/);
+    assert.match(detail, /17\/11\/26[\s\S]*Quota del 17\/11\/26[\s\S]*15h 26m/);
+    assert.match(detail, /07:40/);
+    assert.match(detail, /17:50/);
+    assert.match(detail, /9h 27m/);
+});
+
+test('comparison loads an unfiltered month and highlights missing and different punches', async () => {
+    const s = screen('gestione-orari.html');
+    const u = s.w.AttendanceUtils;
+    const employees = [
+        { id: 'one', nome: 'Ada', cognome: 'Rossi', stato: 'attivo' },
+        { id: 'two', nome: 'Luca', cognome: 'Verdi', stato: 'attivo' }
+    ];
+    const shift = (id, userId, entry, exit) => ({
+        ...u.manualInterval('2026-11-18', entry, exit),
+        id, user_id: userId, giorno: '2026-11-18', ore_giornaliere: 8,
+        calcolo_versione: 2, stato: 'approved', tipo: 'normale', updated_at: '2026-11-18T18:00:00Z'
+    });
+    const db = database([{ data: [shift('a', 'one', '08:00', '17:00'), shift('b', 'one', '18:00', '19:00'),
+        shift('c', 'two', '08:15', '17:00')], error: null },
+        ...Array.from({ length: 8 }, () => ({ data: null, error: null }))]);
+    s.w.supabaseClient = db;
+    s.element('filterStartDate').value = '2026-11-01';
+    s.element('filterEmployee').value = 'one';
+    s.element('filterType').value = 'ferie';
+    s.element('comparisonEmployee').value = 'two';
+    s.run(`allEmployees = ${JSON.stringify(employees)}`);
+    await s.run("openAttendanceComparison('one', '2026-11-18')");
+    assert.equal(db.calls[0].table, 'timbrature_giornaliere');
+    assert.ok(!db.calls[0].filters.some(filter => ['user_id', 'tipo'].includes(filter[1])));
+    const html = s.element('comparisonContent').innerHTML;
+    assert.match(html, /18\/11\/26/);
+    assert.match(html, /08:15/);
+    assert.match(html, /Turno 2: nessuna timbratura/);
+    assert.match(html, /text-orange-700/);
+    assert.match(html, /openAttendanceAlignment\('2026-11-18', 'one', 'two'\)[\s\S]*?Allinea Ada Rossi → Luca Verdi[\s\S]*?Modifica: Luca Verdi/);
+    assert.match(html, /openAttendanceAlignment\('2026-11-18', 'two', 'one'\)[\s\S]*?Allinea Luca Verdi → Ada Rossi[\s\S]*?Modifica: Ada Rossi/);
+    assert.equal(s.run("comparisonDiffers(['08:00','08:00','08:15'], 0)"), false);
+    assert.equal(s.run("comparisonDiffers(['08:00','08:00','08:15'], 2)"), true);
+    assert.equal(s.run("comparisonDiffers(['08:00','08:15'], 0)"), true);
+
+    await s.run("openAttendanceAlignment('2026-11-18', 'one', 'two')");
+    assert.match(s.element('alignmentPreview').innerHTML, /CAMPIONE[\s\S]*Ada Rossi[\s\S]*DA MODIFICARE[\s\S]*Luca Verdi/);
+    assert.match(s.element('alignmentPreview').innerHTML, /Da eliminare \(1\)/);
+    assert.match(s.element('alignmentPreview').innerHTML, /Da creare \(2\)/);
+    await s.run("openAttendanceAlignment('2026-11-18', 'two', 'one')");
+    assert.match(s.element('alignmentPreview').innerHTML, /CAMPIONE[\s\S]*Luca Verdi[\s\S]*DA MODIFICARE[\s\S]*Ada Rossi/);
+    assert.match(s.element('alignmentPreview').innerHTML, /Da eliminare \(2\)/);
+    await s.run("openAttendanceAlignment('2026-11-18', 'one', 'two')");
+    let reasonFocused = false;
+    s.element('alignmentReason').focus = () => { reasonFocused = true; };
+    await s.run('confirmAttendanceAlignment()');
+    assert.match(s.element('alignmentError').textContent, /motivo/i);
+    assert.equal(reasonFocused, true);
+    assert.equal(db.calls.length, 7);
+    let payload;
+    s.w.supabaseClient = { from: db.from, rpc: async (name, data) => {
+        assert.equal(name, 'propose_attendance_day_alignment');
+        payload = data;
+        return { error: new Error('Dati cambiati') };
+    } };
+    s.element('alignmentReason').value = 'Correzione concordata';
+    await s.run('confirmAttendanceAlignment()');
+    assert.equal(payload.p_source, 'one');
+    assert.equal(payload.p_target, 'two');
+    assert.equal(payload.p_source_snapshot.length, 2);
+    assert.equal(payload.p_target_snapshot.length, 1);
+    assert.match(s.element('alignmentError').textContent, /Dati cambiati/);
+    assert.equal(s.element('attendanceAlignmentModal').classList.names.has('hidden'), false);
+    await s.run("openAttendanceAlignment('2026-11-18', 'two', 'one')");
+    s.element('alignmentReason').value = 'Correzione concordata';
+    await s.run('confirmAttendanceAlignment()');
+    assert.equal(payload.p_source, 'two');
+    assert.equal(payload.p_target, 'one');
+    assert.equal(payload.p_source_snapshot.length, 1);
+    assert.equal(payload.p_target_snapshot.length, 2);
+    s.run('closeAttendanceAlignment()');
+    s.run('showComparisonMonth()');
+    assert.match(s.element('comparisonContent').innerHTML, /18\/11\/26/);
+    assert.match(s.element('comparisonContent').innerHTML, /Totale approvato del mese/);
+    assert.match(s.element('comparisonContent').innerHTML, /Notturne/);
+    s.element('comparisonMonth').value = '';
+    await s.run('changeComparisonMonth()');
+    assert.equal(s.element('openMonthlyAlignmentButton').disabled, true);
+    assert.match(s.element('comparisonContent').textContent, /mese valido/);
+});
+
+test('day alignment warns explicitly when an empty sample would remove the target shifts', async () => {
+    const s = screen('gestione-orari.html');
+    const row = {
+        ...s.w.AttendanceUtils.manualInterval('2026-11-18', '08:00', '17:00'),
+        id: 'target-shift', user_id: 'two', giorno: '2026-11-18', stato: 'approved', tipo: 'normale', calcolo_versione: 2
+    };
+    s.w.supabaseClient = database([{ data: [row], error: null }, { data: null, error: null }, { data: null, error: null }]);
+    s.element('comparisonEmployee').value = 'two';
+    s.run(`allEmployees = ${JSON.stringify([
+        { id: 'one', nome: 'Ada', cognome: 'Rossi', stato: 'attivo' },
+        { id: 'two', nome: 'Luca', cognome: 'Verdi', stato: 'attivo' }
+    ])}`);
+    await s.run("openAttendanceComparison('one', '2026-11-18')");
+    await s.run("openAttendanceAlignment('2026-11-18', 'one', 'two')");
+    const preview = s.element('alignmentPreview').innerHTML;
+    assert.match(preview, /Luca Verdi[\s\S]*saranno eliminate senza sostituzione/);
+    assert.match(preview, /Da eliminare \(1\)/);
+    assert.match(preview, /Da creare \(0\)/);
+});
+
+test('day realignment requires confirmation and replaces a pending proposal with its revision', async () => {
+    const s = screen('gestione-orari.html');
+    const row = { ...s.w.AttendanceUtils.manualInterval('2026-11-18', '08:00', '17:00'),
+        id: 'target-shift', user_id: 'two', giorno: '2026-11-18', stato: 'approved', tipo: 'normale', calcolo_versione: 2 };
+    const db = database([{ data: [row], error: null }, { data: { id: 'audit' }, error: null },
+        { data: { id: 'old', revision: 3, source_name: 'Altro dipendente' }, error: null }]);
+    s.w.supabaseClient = db;
+    s.element('comparisonEmployee').value = 'two';
+    s.run(`allEmployees = ${JSON.stringify([
+        { id: 'one', nome: 'Ada', cognome: 'Rossi', stato: 'attivo' },
+        { id: 'two', nome: 'Luca', cognome: 'Verdi', stato: 'attivo' }
+    ])}`);
+    await s.run("openAttendanceComparison('one', '2026-11-18')");
+    await s.run("openAttendanceAlignment('2026-11-18', 'one', 'two')");
+    assert.match(s.element('alignmentContext').innerHTML, /già stato allineato[\s\S]*proposta di allineamento ancora aperta[\s\S]*annullata e sostituita/);
+    s.element('alignmentReason').value = 'Nuova verifica';
+    await s.run('confirmAttendanceAlignment()');
+    assert.match(s.element('alignmentError').textContent, /Conferma esplicitamente/);
+    let payload;
+    s.w.supabaseClient.rpc = async (name, params) => {
+        assert.equal(name, 'replace_attendance_day_alignment');
+        payload = params;
+        return { error: new Error('test arresto') };
+    };
+    s.element('alignmentRepeatConfirm').checked = true;
+    await s.run('confirmAttendanceAlignment()');
+    assert.equal(payload.p_existing, 'old');
+    assert.equal(payload.p_existing_revision, 3);
+    assert.equal(payload.p_target_snapshot[0].id, 'target-shift');
+});
+
+test('day alignment refuses submission when previous proposal verification fails', async () => {
+    const s = screen('gestione-orari.html');
+    s.w.supabaseClient = database([{ data: [], error: null }, { error: new Error('offline') }, { data: null, error: null }]);
+    s.element('comparisonEmployee').value = 'two';
+    s.run(`allEmployees = ${JSON.stringify([
+        { id: 'one', nome: 'Ada', cognome: 'Rossi' }, { id: 'two', nome: 'Luca', cognome: 'Verdi' }
+    ])}`);
+    await s.run("openAttendanceComparison('one', '2026-11-18')");
+    await s.run("openAttendanceAlignment('2026-11-18', 'one', 'two')");
+    assert.equal(s.element('alignmentConfirm').disabled, true);
+    assert.match(s.element('alignmentContext').textContent, /offline/);
+    await s.run('confirmAttendanceAlignment()');
+    assert.equal(s.w.supabaseClient.calls.some(call => call.rpc), false);
+});
+
+test('previously accepted day alignment requires confirmation even without a pending proposal', async () => {
+    const s = screen('gestione-orari.html');
+    s.w.supabaseClient = database([{ data: [], error: null }, { data: { id: 'audit' }, error: null }, { data: null, error: null }]);
+    s.element('comparisonEmployee').value = 'two';
+    s.run(`allEmployees = ${JSON.stringify([
+        { id: 'one', nome: 'Ada', cognome: 'Rossi' }, { id: 'two', nome: 'Luca', cognome: 'Verdi' }
+    ])}`);
+    await s.run("openAttendanceComparison('one', '2026-11-18')");
+    await s.run("openAttendanceAlignment('2026-11-18', 'one', 'two')");
+    assert.match(s.element('alignmentContext').innerHTML, /già stato allineato/);
+    s.element('alignmentReason').value = 'Verifica';
+    await s.run('confirmAttendanceAlignment()');
+    assert.match(s.element('alignmentError').textContent, /Conferma esplicitamente/);
+    assert.equal(s.w.supabaseClient.calls.some(call => call.rpc), false);
+});
+
+test('automatic workspace refresh preserves an open comparison and its drafts', async () => {
+    const s = screen('gestione-orari.html');
+    s.run(`attendanceComparison = { employeeId: 'one', rows: [{ id: 'draft' }] };
+        loadData = async () => true;
+        loadLiveStatus = async () => {};
+        loadAttendanceComparison = async () => { attendanceComparison.rows = []; };`);
+    await s.run('refreshAttendanceWorkspace()');
+    assert.equal(s.run('attendanceComparison.rows[0].id'), 'draft');
+});
+
+test('monthly alignment submits only selected employees and preserves other drafts', async () => {
+    const s = screen('gestione-orari.html');
+    vm.runInContext(readFileSync(new URL('attendance-month-alignment.js', root), 'utf8'), s.ctx);
+    const u = s.w.AttendanceUtils;
+    const employees = [
+        { id: 'one', nome: 'Ada', cognome: 'Rossi', stato: 'attivo' },
+        { id: 'two', nome: 'Luca', cognome: 'Verdi', stato: 'attivo' },
+        { id: 'three', nome: 'Mia', cognome: 'Bianchi', stato: 'attivo' }
+    ];
+    const shift = (id, userId, day, entry, exit, updated = '2026-11-18T18:00:00Z') => u.dailyRecord({
+        ...u.manualInterval(day, entry, exit), id, user_id: userId, giorno: day,
+        ore_giornaliere: 1, calcolo_versione: 2, stato: 'approved', tipo: 'normale', updated_at: updated
+    });
+    const rows = [
+        shift('source', 'one', '2026-11-18', '08:00', '17:00'),
+        shift('luca', 'two', '2026-11-18', '08:15', '17:15'),
+        shift('mia', 'three', '2026-11-18', '08:30', '17:30'),
+        shift('source-next', 'one', '2026-11-19', '08:00', '17:00'),
+        shift('luca-next', 'two', '2026-11-19', '08:15', '17:15')
+    ];
+    s.run(`allEmployees = ${JSON.stringify(employees)};
+        attendanceComparison = { employeeId: 'one', month: '2026-11', rows: ${JSON.stringify(rows)} };`);
+    s.w.openMonthlyAlignment();
+    s.w.monthlyAlignmentTarget('two', true);
+    s.w.monthlyAlignmentTarget('three', true);
+    s.w.openMonthlyAlignmentDay('2026-11-18');
+    assert.match(s.element('monthlyAlignmentDayContent').innerHTML, /Chi vuoi controllare\?/);
+    assert.match(s.element('monthlyAlignmentDayContent').innerHTML, /Luca Verdi[\s\S]*Da verificare/);
+    assert.match(s.element('monthlyAlignmentDayContent').innerHTML, /Mia Bianchi[\s\S]*Da verificare/);
+    s.w.monthlyAlignmentChooseTarget('two');
+    assert.match(s.element('monthlyAlignmentDayContent').innerHTML, /ATTUALE · Luca Verdi[\s\S]*08:15[\s\S]*DOPO · Luca Verdi[\s\S]*08:00/);
+    assert.doesNotMatch(s.element('monthlyAlignmentDayContent').innerHTML, /Mia Bianchi/);
+    s.w.monthlyAlignmentPrepare();
+    assert.match(s.element('monthlyAlignmentDayContent').innerHTML, /Luca Verdi[\s\S]*Proposta pronta · non salvata/);
+    assert.match(s.element('monthlyAlignmentDayContent').innerHTML, /Mia Bianchi[\s\S]*Da verificare/);
+    s.w.monthlyAlignmentChooseTarget('three');
+    s.w.monthlyAlignmentPrepare();
+    s.w.closeMonthlyAlignmentDay();
+    s.w.previewMonthlyAlignment();
+    assert.match(s.element('monthlyAlignmentPreview').innerHTML, /Ada Rossi → Luca Verdi/);
+    assert.match(s.element('monthlyAlignmentPreview').innerHTML, /Ada Rossi → Mia Bianchi/);
+    assert.doesNotMatch(s.element('monthlyAlignmentPreview').innerHTML, /Attuale:<\/strong> 19\/11\/26 08:15/);
+    s.w.monthlyAlignmentSaveTarget('three', false);
+    let calls = 0, payload;
+    s.w.supabaseClient = { rpc: async (method, body) => {
+        assert.equal(method, 'propose_attendance_month_alignment');
+        payload = body;
+        calls++;
+        return { data: { proposals: 1, source_proposal: null }, error: null };
+    } };
+    s.ctx.freshRows = rows;
+    s.run(`loadDailyRecords = async () => freshRows; loadData = async () => {}; loadLiveStatus = async () => {};
+        renderAttendanceComparison = () => {}; showNotification = () => {};`);
+    s.element('monthlyAlignmentReason').value = 'Correzione concordata';
+    await s.w.saveMonthlyAlignment();
+    assert.equal(calls, 1);
+    assert.deepEqual(Array.from(payload.p_targets), ['two']);
+    assert.deepEqual(Array.from(payload.p_assignments, item => item.target_row_id), ['luca']);
+    assert.ok(!payload.p_expected.some(item => item.user_id === 'three'));
+    s.w.openMonthlyAlignmentDay('2026-11-18');
+    assert.match(s.element('monthlyAlignmentDayContent').innerHTML, /Luca Verdi[\s\S]*Da verificare/);
+    assert.match(s.element('monthlyAlignmentDayContent').innerHTML, /Mia Bianchi[\s\S]*Proposta pronta · non salvata/);
+    s.w.closeMonthlyAlignmentDay();
+    s.w.previewMonthlyAlignment();
+    assert.match(s.element('monthlyAlignmentPreview').innerHTML, /Ada Rossi → Mia Bianchi/);
+    assert.doesNotMatch(s.element('monthlyAlignmentPreview').innerHTML, /Ada Rossi → Luca Verdi/);
+    s.w.discardMonthlyAlignment();
+    assert.equal(s.element('monthlyAlignmentDiscardDialog').open, true);
+    assert.equal(s.element('monthlyAlignmentModal').classList.names.has('hidden'), false);
+    s.element('monthlyAlignmentDiscardDialog').close();
+    s.w.confirmMonthlyAlignmentDiscard();
+    assert.equal(s.element('monthlyAlignmentModal').classList.names.has('hidden'), false);
+    s.w.previewMonthlyAlignment();
+    assert.match(s.element('monthlyAlignmentPreview').innerHTML, /Ada Rossi → Mia Bianchi/);
+    s.w.discardMonthlyAlignment();
+    s.w.confirmMonthlyAlignmentDiscard();
+    assert.equal(s.element('monthlyAlignmentDiscardDialog').open, false);
+    assert.equal(s.element('monthlyAlignmentModal').classList.names.has('hidden'), true);
+    assert.equal(calls, 1);
+});
+
+test('closing a monthly alignment without changes does not ask to discard', () => {
+    const s = screen('gestione-orari.html');
+    vm.runInContext(readFileSync(new URL('attendance-month-alignment.js', root), 'utf8'), s.ctx);
+    s.run("allEmployees = []; attendanceComparison = { employeeId: '', month: '2026-11', rows: [] }");
+    s.w.openMonthlyAlignment();
+    s.w.closeMonthlyAlignment();
+    assert.equal(s.element('monthlyAlignmentDiscardDialog').open, false);
+    assert.equal(s.element('monthlyAlignmentModal').classList.names.has('hidden'), true);
+});
+
+test('monthly day card selection is sent to the proposal endpoint', async () => {
+    const s = screen('gestione-orari.html');
+    vm.runInContext(readFileSync(new URL('attendance-month-alignment.js', root), 'utf8'), s.ctx);
+    const u = s.w.AttendanceUtils;
+    const employees = [
+        { id: 'one', nome: 'Ada', cognome: 'Rossi', stato: 'attivo' },
+        { id: 'two', nome: 'Luca', cognome: 'Verdi', stato: 'attivo' }
+    ];
+    const shift = (id, userId, entry, exit) => u.dailyRecord({
+        ...u.manualInterval('2026-11-18', entry, exit), id, user_id: userId, giorno: '2026-11-18',
+        calcolo_versione: 2, stato: 'approved', tipo: 'normale', updated_at: '2026-11-18T18:00:00Z'
+    });
+    const rows = [shift('source', 'one', '08:00', '17:00'),
+        shift('early', 'two', '06:00', '07:00'), shift('late', 'two', '20:00', '21:00')];
+    s.run(`allEmployees = ${JSON.stringify(employees)};
+        attendanceComparison = { employeeId: 'one', month: '2026-11', rows: ${JSON.stringify(rows)} };`);
+    s.w.openMonthlyAlignment();
+    s.w.monthlyAlignmentTarget('two', true);
+    s.w.openMonthlyAlignmentDay('2026-11-18');
+    s.w.monthlyAlignmentChooseTarget('two');
+    s.w.monthlyAlignmentMap('source', 'two', 'late');
+    assert.match(s.element('monthlyAlignmentDayContent').innerHTML, /value="late" checked/);
+    assert.match(s.element('monthlyAlignmentDayContent').innerHTML, /ATTUALE · Luca Verdi[\s\S]*20:00/);
+    s.w.monthlyAlignmentReview('2026-11-18', true);
+    s.w.monthlyAlignmentPrepare();
+    s.w.closeMonthlyAlignmentDay();
+    s.w.previewMonthlyAlignment();
+    assert.match(s.element('monthlyAlignmentPreview').innerHTML, /Attuale:<\/strong> 18\/11\/26 20:00/);
+    assert.match(s.element('monthlyAlignmentPreview').innerHTML, /Luca Verdi · 18\/11\/26 06:00/);
+    let payload;
+    s.w.supabaseClient = { rpc: async (method, body) => {
+        assert.equal(method, 'propose_attendance_month_alignment');
+        payload = body;
+        return { error: new Error('Dati cambiati') };
+    } };
+    s.element('monthlyAlignmentReason').value = 'Correzione concordata';
+    await s.w.saveMonthlyAlignment();
+    assert.equal(payload.p_assignments.length, 1);
+    assert.equal(payload.p_assignments[0].target_row_id, 'late');
+    assert.match(s.element('monthlyAlignmentConfirmError').textContent, /Dati cambiati/);
+});
+
+test('a missing sample shift is sent for approval with its selected recipient', async () => {
+    const s = screen('gestione-orari.html');
+    s.ctx.crypto = { randomUUID: () => 'draft-1' };
+    vm.runInContext(readFileSync(new URL('attendance-month-alignment.js', root), 'utf8'), s.ctx);
+    const u = s.w.AttendanceUtils;
+    const employees = [
+        { id: 'one', nome: 'Ada', cognome: 'Rossi', stato: 'attivo' },
+        { id: 'two', nome: 'Luca', cognome: 'Verdi', stato: 'attivo' },
+        { id: 'three', nome: 'Mia', cognome: 'Bianchi', stato: 'attivo' }
+    ];
+    const rows = ['two', 'three'].map(user => u.dailyRecord({
+        ...u.manualInterval('2026-11-19', '08:15', '17:15'), id: `row-${user}`, user_id: user,
+        giorno: '2026-11-19', calcolo_versione: 2, stato: 'approved', tipo: 'normale', updated_at: '2026-11-19T18:00:00Z'
+    }));
+    s.run(`allEmployees = ${JSON.stringify(employees)};
+        attendanceComparison = { employeeId: 'one', month: '2026-11', rows: ${JSON.stringify(rows)} };`);
+    s.w.openMonthlyAlignment();
+    s.w.monthlyAlignmentTarget('two', true);
+    s.w.monthlyAlignmentTarget('three', true);
+    s.w.openMonthlyAlignmentDay('2026-11-19');
+    s.w.monthlyAlignmentChooseTarget('two');
+    s.w.monthlyAlignmentAddDraft('2026-11-19');
+    assert.match(s.element('monthlyAlignmentDayError').textContent, /Inserisci ingresso e uscita/);
+    s.element('monthlyEntry-2026-11-19').value = '08:00';
+    s.element('monthlyExit-2026-11-19').value = '17:00';
+    s.element('monthlyExitDay-2026-11-19').value = '2026-11-19';
+    s.w.monthlyAlignmentAddDraft('2026-11-19');
+    s.w.monthlyAlignmentPrepare();
+    s.w.closeMonthlyAlignmentDay();
+    s.w.previewMonthlyAlignment();
+    let payload;
+    s.w.supabaseClient = { rpc: async (method, body) => {
+        assert.equal(method, 'propose_attendance_month_alignment');
+        payload = body;
+        return { data: { proposals: 2, source_proposal: 'source-proposal' }, error: null };
+    } };
+    s.run('showNotification = () => {}');
+    s.element('monthlyAlignmentReason').value = 'Correzione concordata';
+    await s.w.saveMonthlyAlignment();
+    assert.deepEqual(Array.from(payload.p_targets), ['two']);
+    assert.equal(payload.p_new_sources.length, 1);
+    assert.equal(payload.p_new_sources[0].id, 'draft-1');
+    assert.deepEqual(Array.from(payload.p_assignments, item => item.target_row_id), ['row-two']);
+    assert.match(s.element('monthlyAlignmentError').textContent, /accettati dal campione/);
+    s.w.previewMonthlyAlignment();
+    assert.match(s.element('monthlyAlignmentError').textContent, /chiudi e riapri/i);
+});
+
+test('already aligned requires every shift to match, including subsecond timestamps', () => {
+    const s = screen('gestione-orari.html');
+    vm.runInContext(readFileSync(new URL('attendance-month-alignment.js', root), 'utf8'), s.ctx);
+    const u = s.w.AttendanceUtils;
+    const employees = [
+        { id: 'one', nome: 'Ada', cognome: 'Rossi', stato: 'attivo' },
+        { id: 'two', nome: 'Luca', cognome: 'Verdi', stato: 'attivo' },
+        { id: 'three', nome: 'Mia', cognome: 'Bianchi', stato: 'attivo' }
+    ];
+    const shift = (id, userId, entry, exit) => u.dailyRecord({
+        ...u.manualInterval('2026-11-18', entry, exit), id, user_id: userId, giorno: '2026-11-18',
+        calcolo_versione: 2, stato: 'approved', tipo: 'normale'
+    });
+    const source = shift('source', 'one', '08:00', '17:00');
+    const luca = shift('luca', 'two', '08:00', '17:00');
+    luca.tipo = 'straordinario';
+    const mia = shift('mia', 'three', '08:00', '17:00');
+    mia.ingresso_at = mia.ingresso_at.replace('.000Z', '.000001Z');
+    const rows = [source, luca, mia];
+    s.run(`allEmployees = ${JSON.stringify(employees)};
+        attendanceComparison = { employeeId: 'one', month: '2026-11', rows: ${JSON.stringify(rows)} };`);
+    s.w.openMonthlyAlignment();
+    s.w.monthlyAlignmentTarget('two', true);
+    s.w.monthlyAlignmentTarget('three', true);
+    s.w.openMonthlyAlignmentDay('2026-11-18');
+    assert.match(s.element('monthlyAlignmentDayContent').innerHTML, /Luca Verdi[\s\S]*Già allineato/);
+    assert.match(s.element('monthlyAlignmentDayContent').innerHTML, /Mia Bianchi[\s\S]*Da verificare/);
+    s.w.monthlyAlignmentChooseTarget('two');
+    s.w.monthlyAlignmentPrepare();
+    s.w.closeMonthlyAlignmentDay();
+    s.w.previewMonthlyAlignment();
+    assert.match(s.element('monthlyAlignmentError').textContent, /Non ci sono proposte confermate/);
+});
+
+test('monthly submission blocks remaining drafts when their data changed during refresh', async () => {
+    const s = screen('gestione-orari.html');
+    vm.runInContext(readFileSync(new URL('attendance-month-alignment.js', root), 'utf8'), s.ctx);
+    const u = s.w.AttendanceUtils;
+    const employees = ['one', 'two', 'three'].map(id => ({ id, nome: id, cognome: 'Test', stato: 'attivo' }));
+    const rows = employees.map((employee, index) => u.dailyRecord({
+        ...u.manualInterval('2026-11-18', index ? '08:15' : '08:00', '17:00'),
+        id: `row-${employee.id}`, user_id: employee.id, giorno: '2026-11-18',
+        calcolo_versione: 2, stato: 'approved', tipo: 'normale', updated_at: '2026-11-18T18:00:00Z'
+    }));
+    s.run(`allEmployees = ${JSON.stringify(employees)};
+        attendanceComparison = { employeeId: 'one', month: '2026-11', rows: ${JSON.stringify(rows)} };`);
+    s.w.openMonthlyAlignment();
+    s.w.monthlyAlignmentTarget('two', true);
+    s.w.monthlyAlignmentTarget('three', true);
+    s.w.openMonthlyAlignmentDay('2026-11-18');
+    s.w.monthlyAlignmentChooseTarget('two');
+    s.w.monthlyAlignmentPrepare();
+    s.w.monthlyAlignmentChooseTarget('three');
+    s.w.monthlyAlignmentPrepare();
+    s.w.closeMonthlyAlignmentDay();
+    s.w.previewMonthlyAlignment();
+    s.w.monthlyAlignmentSaveTarget('three', false);
+    let calls = 0;
+    s.w.supabaseClient = { rpc: async method => {
+        assert.equal(method, 'propose_attendance_month_alignment');
+        calls++;
+        return { data: { proposals: 1, source_proposal: null } };
+    } };
+    s.ctx.freshRows = rows.map(row => row.user_id === 'three' ? { ...row, updated_at: '2026-11-19T10:00:00Z' } : row);
+    s.run('loadDailyRecords = async () => freshRows; showNotification = () => {};');
+    s.element('monthlyAlignmentReason').value = 'Correzione concordata';
+    await s.w.saveMonthlyAlignment();
+    assert.match(s.element('monthlyAlignmentError').textContent, /Proposte inviate[\s\S]*altri destinatari sono cambiate/);
+    s.w.previewMonthlyAlignment();
+    assert.match(s.element('monthlyAlignmentError').textContent, /chiudi e riapri/i);
+    assert.equal(calls, 1);
+});
+
+test('monthly alignment proposes an overnight shift only once and rejects excluded continuations', () => {
+    const s = screen('gestione-orari.html');
+    vm.runInContext(readFileSync(new URL('attendance-month-alignment.js', root), 'utf8'), s.ctx);
+    const u = s.w.AttendanceUtils;
+    const employees = [
+        { id: 'one', nome: 'Ada', cognome: 'Rossi', stato: 'attivo' },
+        { id: 'two', nome: 'Luca', cognome: 'Verdi', stato: 'attivo' }
+    ];
+    const rows = ['one', 'two'].flatMap((userId, index) => {
+        const row = { ...u.manualInterval('2026-11-18', index ? '22:15' : '22:00', index ? '06:15' : '06:00'),
+            id: `shift-${index}`, user_id: userId, calcolo_versione: 2, stato: 'approved', tipo: 'normale' };
+        return [
+            u.dailyRecord({ ...row, giorno: '2026-11-18', ore_giornaliere: 2 }),
+            u.dailyRecord({ ...row, giorno: '2026-11-19', ore_giornaliere: 6 })
+        ];
+    });
+    s.run(`allEmployees = ${JSON.stringify(employees)};
+        attendanceComparison = { employeeId: 'one', month: '2026-11', rows: ${JSON.stringify(rows)} };`);
+    s.w.openMonthlyAlignment();
+    s.w.monthlyAlignmentTarget('two', true);
+    s.w.openMonthlyAlignmentDay('2026-11-19');
+    s.w.monthlyAlignmentExclude('2026-11-19', true);
+    s.w.openMonthlyAlignmentDay('2026-11-18');
+    s.w.monthlyAlignmentChooseTarget('two');
+    s.w.monthlyAlignmentPrepare();
+    assert.match(s.element('monthlyAlignmentDayError').textContent, /attraversa una giornata esclusa/);
+    s.w.openMonthlyAlignmentDay('2026-11-19');
+    s.w.monthlyAlignmentExclude('2026-11-19', false);
+    s.w.openMonthlyAlignmentDay('2026-11-18');
+    s.w.monthlyAlignmentChooseTarget('two');
+    s.w.monthlyAlignmentPrepare();
+    s.w.closeMonthlyAlignmentDay();
+    s.w.previewMonthlyAlignment();
+    assert.equal((s.element('monthlyAlignmentPreview').innerHTML.match(/Attuale:<\/strong> 18\/11\/26/g) || []).length, 1);
 });
 
 test('monthly report allocates corrected overnight shifts by day without rejected duplicates', () => {
@@ -821,17 +1471,56 @@ test('admin metadata-only correction never rewrites historical times or saved ho
         editDataUscita: original.data, editNote: 'new'
     };
     for (const [id, value] of Object.entries(fields)) s.element(id).value = value;
-    const db = database([{ error: null }, { error: null }]);
+    const db = database([{ data: 'd1b3c274-2b9f-45bf-bdd5-07e945ed31f4', error: null }]);
     s.w.supabaseClient = db;
     s.run(`allTimbrature = [${JSON.stringify(original)}]; currentUser = {id:'admin'};
         showNotification = () => {}; closeEditModal = () => {}; loadData = async () => {};`);
     await s.run('saveEdit()');
-    const payload = db.calls.find(call => call.update)?.update;
+    const proposal = db.calls.find(call => call.rpc === 'propose_attendance_edit');
+    assert.equal(proposal.params.p_attendance_id, original.id);
+    assert.equal(proposal.params.p_existing_proposal, null);
+    const payload = proposal.params.p_values;
     assert.ok(payload);
     assert.equal(payload.note, 'new');
     for (const key of ['ingresso_at', 'uscita_at', 'ora_ingresso', 'ora_uscita', 'ore_lavorate', 'pausa_minuti']) {
         assert.ok(!(key in payload), `Metadata-only edit unexpectedly rewrites ${key}`);
     }
+});
+
+test('office revises the selected proposal without writing the attendance directly', async () => {
+    const s = adminBreakEdit();
+    s.run("editingAttendanceProposal = { id: 'proposal', revision: 3 }");
+    s.element('editPausaFine').value = '13:15';
+    await s.run('saveEdit()');
+    const call = s.db.calls.find(item => item.rpc === 'propose_attendance_edit');
+    assert.equal(call.params.p_attendance_id, 'break-edit');
+    assert.equal(call.params.p_existing_proposal, 'proposal');
+    assert.equal(call.params.p_expected_revision, 3);
+    assert.equal(call.params.p_values.pausa_fine, '13:15:00');
+    assert.equal(s.db.calls.some(item => item.update || item.delete || item.insert), false);
+});
+
+test('office can resubmit a refused attendance decision as a new revision', async () => {
+    const s = screen('gestione-orari.html');
+    let request;
+    s.ctx.prompt = () => 'Nuova valutazione';
+    s.w.supabaseClient = {
+        from() { return { select() { return { eq() { return {
+            maybeSingle: async () => ({ data: { updated_at: 'version' }, error: null })
+        }; } }; } }; },
+        async rpc(name, params) { request = { name, params }; return { error: null }; }
+    };
+    s.run('loadAttendanceProposals = async () => {}');
+    s.ctx.proposalForRetry = { id: 'proposal', attendance_id: 'shift', revision: 3 };
+    s.ctx.retryError = s.element('retryError');
+    s.ctx.retryButton = s.element('retryButton');
+    await s.run("resubmitAttendanceOperation(proposalForRetry, 'decision', {stato:'approved'}, retryError, retryButton)");
+    assert.equal(request.name, 'propose_attendance_admin_operation');
+    assert.equal(request.params.p_existing_proposal, 'proposal');
+    assert.equal(request.params.p_expected_revision, 3);
+    assert.equal(request.params.p_expected_updated_at, 'version');
+    assert.equal(request.params.p_values.stato, 'approved');
+    assert.equal(s.element('retryButton').disabled, false);
 });
 
 test('admin manual insert sends next-day timestamps for a night shift', async () => {
@@ -845,14 +1534,112 @@ test('admin manual insert sends next-day timestamps for a night shift', async ()
         for (const [id, value] of Object.entries(fields)) s.element(id).value = value;
         const db = database([{ error: null }]);
         s.w.supabaseClient = db;
+        s.ctx.crypto = { randomUUID: () => 'new-id' };
         s.run(`currentUser = {id:'admin'}; showNotification = () => {};
             closeNewTimbrModal = () => {}; loadData = async () => {}; loadLiveStatus = async () => {};`);
         await s.run('saveNewTimbratura()');
-        const payload = db.calls.find(call => call.insert)?.insert;
+        const call = db.calls.find(call => call.rpc === 'propose_attendance_admin_operation');
+        const payload = call?.params.p_values;
         assert.ok(payload);
+        assert.equal(call.params.p_kind, 'create');
         assert.equal(payload.data_uscita, '2026-11-01');
         assert.equal((new Date(payload.uscita_at) - new Date(payload.ingresso_at)) / 3600000, 5);
     }
+});
+
+test('office history exports filtered proposal events and protects spreadsheet cells', async () => {
+    const s = screen('gestione-orari.html');
+    s.element('attendanceHistoryMonth').value = '2026-11';
+    s.element('attendanceHistoryEmployee').value = 'employee';
+    const calls = [];
+    const rows = [{ day: '2026-11-18', employee_name: '=TEST', action: 'revision_requested',
+        revision: 2, created_at: '2026-11-19T10:00:00Z', actor_name: 'Raoul',
+        detail: { note: 'Pausa errata', before: { data: '2026-11-18', ora_ingresso: '08:00' },
+            after: { data: '2026-11-18', ora_ingresso: '09:00' } } }];
+    s.w.supabaseClient = { rpc(name, params) {
+        calls.push({ name, params });
+        return { range: async () => ({ data: rows, error: null }) };
+    } };
+    let blob, downloaded = '', pdf, pdfNode;
+    s.ctx.Blob = Blob;
+    s.ctx.URL = { createObjectURL(value) { blob = value; return 'blob:test'; }, revokeObjectURL() {} };
+    s.ctx.document.createElement = () => ({
+        style: {}, children: [], appendChild(child) { this.children.push(child); },
+        click() { downloaded = this.download; }
+    });
+    s.ctx.html2pdf = () => ({
+        set(options) { pdf = options; return this; },
+        from(node) { pdfNode = node; return this; },
+        async save() {}
+    });
+    await s.run("exportAttendanceProposalHistory('csv')");
+    assert.equal(downloaded, 'modifiche-orari-2026-11.csv');
+    const csv = await blob.text();
+    assert.match(csv, /"'=TEST"/);
+    assert.match(csv, /Pausa errata/);
+    assert.equal(calls[0].params.p_export, true);
+    assert.equal(calls[0].params.p_from, '2026-11-01');
+    assert.equal(calls[0].params.p_to, '2026-11-30');
+    assert.equal(calls[0].params.p_employee, 'employee');
+    await s.run("exportAttendanceProposalHistory('pdf')");
+    assert.equal(calls[1].params.p_export, false);
+    assert.equal(pdf.filename, 'modifiche-orari-2026-11.pdf');
+    assert.match(pdfNode.children[1].textContent, /Pausa errata/);
+});
+
+test('office history displays separate shift snapshots and keeps event details readable', () => {
+    const s = screen('gestione-orari.html');
+    s.ctx.document.createElement = tag => ({
+        tag, className: '', textContent: '', children: [],
+        appendChild(child) { this.children.push(child); }
+    });
+    s.ctx.row = {
+        day: '2026-12-01', employee_name: '<Ada>', actor_name: 'Ufficio',
+        action: 'proposed', revision: 1, created_at: '2026-12-03T20:30:00Z',
+        detail: { source: 'Mario', reason: 'Cambio pausa', before: [
+            { data: '2026-12-01', ora_ingresso: '08:00:00', pausa_inizio: '12:00:12.123456',
+                pausa_fine: '12:30:00', ora_uscita: '17:00:00', data_uscita: '2026-12-02' },
+            { missing: true, data: '2026-12-02' }
+        ], after: [{ data: '2026-12-01', ora_ingresso: '09:00:00', pausa_minuti: 30 }] }
+    };
+    const card = s.run('attendanceHistoryCard(row)');
+    const nodes = node => [node, ...node.children.flatMap(nodes)];
+    const all = nodes(card);
+    const texts = all.map(node => node.textContent);
+    assert.ok(texts.includes('<Ada>'));
+    assert.ok(texts.includes('Giornata: 01/12/2026'));
+    assert.ok(texts.includes('Proposta'));
+    assert.ok(texts.includes('Motivo: Cambio pausa'));
+    assert.ok(texts.includes('Allineamento con: Mario'));
+    assert.ok(texts.includes('Orario precedente'));
+    assert.ok(texts.includes('Orario proposto'));
+    assert.ok(texts.includes('Turno 2'));
+    assert.ok(texts.includes('Nessuna timbratura · 02/12/2026'));
+    assert.ok(texts.includes('02/12/2026'));
+    assert.ok(texts.includes('12:00:12'));
+    assert.equal(all.find(node => node.textContent === '12:00:12').title, '12:00:12.123456');
+    assert.ok(all.some(node => node.textContent.includes('03/12/26') && node.textContent.includes('21:30')));
+});
+
+test('office history does not invent a previous snapshot and shows requests and legacy changes', () => {
+    const s = screen('gestione-orari.html');
+    s.ctx.document.createElement = tag => ({
+        tag, className: '', textContent: '', children: [],
+        appendChild(child) { this.children.push(child); }
+    });
+    const texts = node => [node.textContent, ...node.children.flatMap(texts)];
+    s.ctx.row = { action: 'accepted', day: '2026-11-18', detail: {
+        after: [], values: { pausa_inizio: '13:00:00', note: '<script>test</script>' },
+        history: [{ campo_modificato: 'ora_ingresso', valore_vecchio: '08:00:00',
+            valore_nuovo: '09:00:00', motivo: 'Correzione' }]
+    } };
+    const content = texts(s.run('attendanceHistoryCard(row)'));
+    assert.ok(content.includes('Orario accettato'));
+    assert.ok(content.includes('Nessuna timbratura'));
+    assert.ok(!content.includes('Orario precedente'));
+    assert.ok(content.includes('Modifiche richieste'));
+    assert.ok(content.includes('<script>test</script>'));
+    assert.ok(content.includes('Ingresso: 08:00 → 09:00 · Correzione'));
 });
 
 function adminBreakEdit(overrides = {}) {
@@ -865,7 +1652,7 @@ function adminBreakEdit(overrides = {}) {
         pausa_inizio_at: '2026-11-06T11:45:00Z', pausa_fine_at: '2026-11-06T17:40:00Z',
         pausa_minuti: 355, calcolo_versione: 2, ...overrides
     };
-    const db = database([{ error: null }, { error: null }]);
+    const db = database([{ data: 'd1b3c274-2b9f-45bf-bdd5-07e945ed31f4', error: null }]);
     s.w.supabaseClient = db;
     s.run(`allTimbrature = [${JSON.stringify(original)}]; currentUser = {id:'admin'};
         notifications = []; showNotification = message => notifications.push(message);
@@ -893,6 +1680,7 @@ test('delete confirmation prevents duplicate requests and refreshes totals and l
     s.w.supabaseClient = db;
     s.run(`refreshes = []; loadData = async () => refreshes.push('data');
         loadLiveStatus = async () => refreshes.push('live'); deleteTimbratura();`);
+    s.element('deleteTimbraturaReason').value = 'Turno errato';
     const deletion = s.run('confirmDeleteTimbratura()');
     await s.run('confirmDeleteTimbratura()');
     s.run('closeDeleteTimbraturaModal()');
@@ -900,10 +1688,11 @@ test('delete confirmation prevents duplicate requests and refreshes totals and l
     assert.equal(s.element('deleteTimbraturaModal').open, true);
     assert.equal(s.element('deleteTimbraturaConfirm').disabled, true);
     assert.equal(s.element('deleteTimbraturaCancel').disabled, true);
-    finish({ data: [{ id: 'break-edit' }], error: null });
+    finish({ data: 'proposal-id', error: null });
     await deletion;
-    assert.deepEqual(db.calls[0].filters, [['eq', 'id', 'break-edit']]);
-    assert.equal(db.calls[0].delete, true);
+    assert.equal(db.calls[0].rpc, 'propose_attendance_admin_operation');
+    assert.equal(db.calls[0].params.p_attendance_id, 'break-edit');
+    assert.equal(db.calls[0].params.p_kind, 'delete');
     assert.equal(s.element('deleteTimbraturaModal').open, false);
     assert.equal(s.element('deleteTimbraturaConfirm').disabled, false);
     assert.equal(s.run("refreshes.join(',')"), 'data,live');
@@ -914,9 +1703,10 @@ test('failed or unauthorized deletion keeps confirmation open and reports the er
         const s = adminBreakEdit();
         s.w.supabaseClient = database([response]);
         s.run('deleteTimbratura()');
+        s.element('deleteTimbraturaReason').value = 'Turno errato';
         await s.run('confirmDeleteTimbratura()');
         assert.equal(s.element('deleteTimbraturaModal').open, true);
-        assert.match(s.element('deleteTimbraturaError').textContent, /Impossibile eliminare/);
+        assert.match(s.element('deleteTimbraturaError').textContent, /Impossibile proporre/);
         assert.equal(s.element('deleteTimbraturaConfirm').disabled, false);
         assert.equal(s.run('notifications.length'), 0);
     }
@@ -950,14 +1740,13 @@ test('admin removes closed, unfinished and duration-only breaks without residual
         s.run('removeEditBreak()');
         s.element('editUscita').value = '18:47';
         await s.run('saveEdit()');
-        const payload = s.db.calls.find(call => call.update)?.update;
+        const payload = s.db.calls.find(call => call.rpc === 'propose_attendance_edit')?.params.p_values;
         assert.ok(payload);
         for (const field of ['pausa_inizio', 'pausa_fine', 'pausa_inizio_at', 'pausa_fine_at']) {
             assert.equal(payload[field], null, field);
         }
         assert.equal(payload.pausa_minuti, 0);
-        const audit = s.db.calls.find(call => call.table === 'timbrature_modifiche').insert;
-        assert.equal(audit.find(row => row.campo_modificato === 'pausa_minuti').valore_nuovo, '0');
+        assert.equal(s.db.calls.length, 1);
     }
 });
 
@@ -965,7 +1754,7 @@ test('admin corrects an unfinished break and stores the actual duration and time
     const s = adminBreakEdit({ pausa_fine: null, pausa_fine_at: null });
     s.element('editPausaFine').value = '13:15';
     await s.run('saveEdit()');
-    const payload = s.db.calls.find(call => call.update)?.update;
+    const payload = s.db.calls.find(call => call.rpc === 'propose_attendance_edit')?.params.p_values;
     assert.ok(payload);
     assert.equal(payload.pausa_minuti, 30);
     assert.equal(payload.pausa_fine_at, '2026-11-06T12:15:00.000Z');
@@ -990,7 +1779,7 @@ test('admin clearing both break fields manually also removes their timestamps', 
     s.element('editPausaInizio').value = '';
     s.element('editPausaFine').value = '';
     await s.run('saveEdit()');
-    const payload = s.db.calls.find(call => call.update)?.update;
+    const payload = s.db.calls.find(call => call.rpc === 'propose_attendance_edit')?.params.p_values;
     assert.equal(payload.pausa_inizio_at, null);
     assert.equal(payload.pausa_fine_at, null);
     assert.equal(payload.pausa_minuti, 0);
@@ -1003,7 +1792,7 @@ test('admin time-only corrections preserve a saved duration-only historical dedu
     });
     s.element('editUscita').value = '18:50';
     await s.run('saveEdit()');
-    const payload = s.db.calls.find(call => call.update)?.update;
+    const payload = s.db.calls.find(call => call.rpc === 'propose_attendance_edit')?.params.p_values;
     assert.ok(payload);
     assert.ok(!('pausa_minuti' in payload));
 });
@@ -1029,7 +1818,7 @@ test('admin editing a same-day record to 01:00 rolls exit and audit date forward
         id: 'night', data: '2026-10-31', data_uscita: '2026-10-31', tipo: 'normale',
         ora_ingresso: '20:00:00', ora_uscita: '23:00:00', calcolo_versione: 2
     };
-    const db = database([{ error: null }, { error: null }]);
+    const db = database([{ data: 'd1b3c274-2b9f-45bf-bdd5-07e945ed31f4', error: null }]);
     s.w.supabaseClient = db;
     s.run(`allTimbrature = [${JSON.stringify(original)}]; currentUser = {id:'admin'};
         showNotification = () => {}; closeEditModal = () => {}; loadData = async () => {};
@@ -1037,13 +1826,11 @@ test('admin editing a same-day record to 01:00 rolls exit and audit date forward
     s.element('editUscita').value = '01:00';
     s.element('editMotivo').value = 'uscita del giorno dopo';
     await s.run('saveEdit()');
-    const payload = db.calls.find(call => call.update)?.update;
+    const payload = db.calls.find(call => call.rpc === 'propose_attendance_edit')?.params.p_values;
     assert.ok(payload);
     assert.equal(payload.data_uscita, '2026-11-01');
     assert.equal((new Date(payload.uscita_at) - new Date(payload.ingresso_at)) / 3600000, 5);
-    const dateLog = db.calls.find(call => call.table === 'timbrature_modifiche').insert
-        .find(row => row.campo_modificato === 'data_uscita');
-    assert.equal(dateLog.valore_nuovo, '2026-11-01');
+    assert.equal(db.calls.length, 1);
 });
 
 test('admin invalid manual dates show an error without sending a write', async () => {
@@ -1086,9 +1873,9 @@ test('admin summary, details and all printable reports expose night subsets with
     };
     s.run(`allTimbrature = [${JSON.stringify(row)}]; summaryTimbrature = allTimbrature;
         allEmployees = [{id:'employee',nome:'Test',cognome:'User'}]; renderSummary(); renderDetail();`);
-    const summary = s.element('summaryBody').children[0].innerHTML;
-    assert.match(summary, /notturne.*8h 0m/is);
-    assert.match(summary, /Ordinarie 4h 0m/);
+    const summary = s.element('summaryCards').children[0].innerHTML;
+    assert.match(summary, /Notturne[\s\S]*8h 0m/);
+    assert.match(summary, /Ordinarie[\s\S]*4h 0m/);
     assert.match(summary, /12h 0m/);
     assert.match(s.element('detailBody').children[0].innerHTML, /notturno: 8h 0m/);
     s.run("showEmployeeModal('employee')");
@@ -1108,17 +1895,63 @@ test('CSV exports night totals and classification as separate non-additive field
     const s = screen('gestione-orari.html');
     const u = s.w.AttendanceUtils;
     const row = { ...u.manualInterval('2026-11-06', '23:00', '03:00'), tipo: 'straordinario',
-        ore_lavorate: 4, stato: 'approved', user: { nome: 'Test', cognome: 'User', ruolo: 'dipendente' } };
+        giorno: '2026-11-06', ore_giornaliere: 4, stato: 'approved',
+        user: { nome: 'Test', cognome: 'User', ruolo: 'dipendente' } };
     let csv;
     s.ctx.Blob = Blob;
     s.w.URL = { createObjectURL(blob) { csv = blob; return 'blob:test'; }, revokeObjectURL() {} };
     s.ctx.document.createElement = () => ({ click() {} });
     const rejected = { ...row, stato: 'rejected', note: 'duplicato rifiutato' };
-    s.run(`summaryTimbrature = [${JSON.stringify(row)}, ${JSON.stringify(rejected)}]; showNotification = () => {}; exportToCSV();`);
+    const calls = [];
+    s.w.supabaseClient = { rpc(name, params) {
+        calls.push({ name, params });
+        return { range: async () => ({ data: [row, rejected], error: null }) };
+    } };
+    s.run('showNotification = () => {}');
+    await s.run('exportToCSV()');
+    assert.equal(calls[0].name, 'attendance_hours_export');
     const content = await csv.text();
     assert.match(content, /Ore ordinarie giorno,Ore straordinarie giorno,Ore festive giorno,Ore notturne 22-06,Notturne festive/);
     assert.match(content, /"4.00","0.0000","0.0000","0.0000","4.0000","0.0000","Calcolato"/);
     assert.doesNotMatch(content, /duplicato rifiutato/);
+});
+
+test('CSV export stops and reports server authorization failures', async () => {
+    const s = screen('gestione-orari.html');
+    s.w.supabaseClient = { rpc() { return { range: async () => ({ error: new Error('Accesso negato') }) }; } };
+    s.run('notifications = []; showNotification = message => notifications.push(message)');
+    await s.run('exportToCSV()');
+    assert.match(s.run('notifications[0]'), /Accesso negato/);
+});
+
+test('CSV export sends selected filters and neutralizes spreadsheet formulas', async () => {
+    const s = screen('gestione-orari.html');
+    s.element('filterStartDate').value = '2026-11-01';
+    s.element('filterEndDate').value = '2026-11-30';
+    s.element('filterEmployee').value = 'employee';
+    s.element('filterType').value = 'normale';
+    const row = { ...s.w.AttendanceUtils.manualInterval('2026-11-06', '08:00', '17:00'),
+        user_id: 'employee', giorno: '2026-11-06', tipo: 'normale', stato: 'approved',
+        note: '  =HYPERLINK("https://example.invalid")',
+        user: { nome: '+Test', cognome: 'User', ruolo: 'dipendente' } };
+    let csv;
+    let params;
+    s.ctx.Blob = Blob;
+    s.w.URL = { createObjectURL(blob) { csv = blob; return 'blob:test'; }, revokeObjectURL() {} };
+    s.ctx.document.createElement = () => ({ click() {} });
+    s.w.supabaseClient = { rpc(name, args) {
+        assert.equal(name, 'attendance_hours_export');
+        params = args;
+        return { range: async () => ({ data: [row], error: null }) };
+    } };
+    s.run('showNotification = () => {}');
+    await s.run('exportToCSV()');
+    assert.deepEqual({ ...params }, {
+        p_from: '2026-11-01', p_to: '2026-11-30', p_employee: 'employee', p_type: 'normale'
+    });
+    const content = await csv.text();
+    assert.match(content, /"'\+Test User"/);
+    assert.match(content, /"'  =HYPERLINK\(""https:\/\/example\.invalid""\)"/);
 });
 
 test('accountant PDF fetches calendar-day records for the selected month and shows night breakdown', async () => {

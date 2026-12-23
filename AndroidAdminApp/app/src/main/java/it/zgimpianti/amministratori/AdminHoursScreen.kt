@@ -117,7 +117,7 @@ internal fun AdminHoursScreen(data: JsonObject, loadedStart: String, loadedEnd: 
                               decide: (JsonObject, String, String, () -> Unit) -> Unit,
                               create: (JsonObject, () -> Unit) -> Unit,
                               history: (JsonObject, (JsonArray) -> Unit) -> Unit,
-                              delete: (JsonObject, () -> Unit) -> Unit, serverError: String? = null,
+                              delete: (JsonObject, String, () -> Unit) -> Unit, serverError: String? = null,
                               export: (String, String, String, String, String) -> Unit = { _, _, _, _, _ -> },
                               live: JsonObject? = null, refreshLive: () -> Unit = {},
                               stale: Boolean = false, edit: (JsonObject, () -> Unit) -> Unit = { _, _ -> },
@@ -234,15 +234,17 @@ internal fun AdminHoursScreen(data: JsonObject, loadedStart: String, loadedEnd: 
             }
         } else if (deleting) {
             AlertDialog(onDismissRequest = { if (!busy) deleting = false },
-                title = { Text("Eliminare questa timbratura?") },
+                title = { Text("Proporre l'eliminazione?") },
                 text = { Column {
                     Text("${hoursEmployeeName(record.text("user_id"), users)} · ${record.text("data")}")
-                    Text("La timbratura e il relativo storico modifiche saranno eliminati definitivamente.")
+                    Text("La timbratura resta valida fino all'accettazione del dipendente. Lo storico viene conservato.")
+                    OutlinedTextField(reason, { if (it.length <= 500) reason = it },
+                        label = { Text("Motivo obbligatorio") }, enabled = !busy)
                     serverError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 } },
-                confirmButton = { TextButton(enabled = !busy, onClick = {
-                    delete(record) { deleting = false; selected = null; changes = null }
-                }) { Text("Elimina definitivamente") } },
+                confirmButton = { TextButton(enabled = !busy && reason.isNotBlank(), onClick = {
+                    delete(record, reason.trim()) { deleting = false; selected = null; changes = null; reason = "" }
+                }) { Text("Invia proposta") } },
                 dismissButton = { TextButton(enabled = !busy, onClick = { deleting = false }) { Text("Annulla") } })
         } else if (changes != null) {
             AlertDialog(onDismissRequest = { changes = null }, title = { Text("Storico modifiche") },
@@ -270,8 +272,8 @@ internal fun AdminHoursScreen(data: JsonObject, loadedStart: String, loadedEnd: 
                         if (record.text("note").isNotBlank()) Text("Note: ${record.text("note")}")
                         if (record.text("rejection_reason").isNotBlank()) Text("Motivo rifiuto: ${record.text("rejection_reason")}")
                         TextButton(onClick = { history(record) { changes = it } }, enabled = !busy) { Text("Storico modifiche") }
-                        TextButton(onClick = { editing = true }, enabled = !busy) { Text("Modifica timbratura") }
-                        TextButton(onClick = { deleting = true }, enabled = !busy) { Text("Elimina timbratura") }
+                        TextButton(onClick = { editing = true }, enabled = !busy) { Text("Proponi modifica") }
+                        TextButton(onClick = { reason = ""; deleting = true }, enabled = !busy) { Text("Proponi eliminazione") }
                         serverError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     }
                 },
@@ -285,16 +287,16 @@ internal fun AdminHoursScreen(data: JsonObject, loadedStart: String, loadedEnd: 
         } else {
             val chosen = decision!!
             AlertDialog(onDismissRequest = { if (!busy) decision = null },
-                title = { Text(if (chosen == "approved") "Approvare la timbratura?" else "Rifiutare la timbratura?") },
+                title = { Text(if (chosen == "approved") "Proporre l'approvazione?" else "Proporre il rifiuto?") },
                 text = { Column {
-                    if (chosen == "rejected") OutlinedTextField(reason, { if (it.length <= 2000) reason = it },
+                    if (chosen == "rejected") OutlinedTextField(reason, { if (it.length <= 500) reason = it },
                         label = { Text("Motivo (facoltativo)") }, enabled = !busy)
-                    else Text("Conferma l'approvazione della timbratura.")
+                    else Text("La decisione sarà applicata dopo l'accettazione del dipendente.")
                     serverError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 } },
                 confirmButton = { TextButton(onClick = {
                     decide(record, chosen, reason) { selected = null; decision = null; reason = "" }
-                }, enabled = !busy) { Text(if (chosen == "approved") "Approva" else "Rifiuta") } },
+                }, enabled = !busy) { Text("Invia proposta") } },
                 dismissButton = { TextButton(onClick = { decision = null }, enabled = !busy) { Text("Annulla") } })
         }
     }

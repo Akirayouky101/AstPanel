@@ -9,6 +9,8 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="/verification-access.js"></script>
+    <script src="/verification-uppercase.js"></script>
+    <script src="/verification-leave-guard.js"></script>
     <script src="/verification-rounds.js"></script>
     <link rel="stylesheet" href="/verification-rounds.css">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
@@ -391,10 +393,9 @@
 <script>
     // -- Helpers ---------------------------------------------------
     function toUpper(el) {
-        const s = el.selectionStart, e = el.selectionEnd;
-        el.value = el.value.toUpperCase();
-        el.setSelectionRange(s, e);
+        VerificationUppercase.input(el);
     }
+    VerificationUppercase.bind(document, '#campoLuogo, #campoQuadro, #righeBody input[type="text"]');
 
     let calendarioDataVerificaInstance = null;
 
@@ -531,12 +532,21 @@
     let schedaId = new URLSearchParams(window.location.search).get('id') || null;
     let saveTimeout = null;
     let isSaving = false;
+    let pendingSave = null;
+    let leavingSheet = false;
     let modalCallback = null;
     let listaSchede = [];
     let listaGruppi = [];
     let currentGruppoId = null;
     let gruppoNavPath = []; // [{id, nome}, ...] per breadcrumb multilivello
     let _nuovaSchedaGruppoId = null;
+    const verificationGuard = VerificationLeaveGuard.create(() => ({
+        luogo: document.getElementById('campoLuogo').value,
+        quadro: document.getElementById('campoQuadro').value,
+        data: document.getElementById('campoDataVerifica').value,
+        dataISO: getDataVerificaISO(),
+        righe
+    }));
 
     const MARCHE = ['ABB','AVE','BTicino','Came','Chint','Eaton','Finder','Gewiss','Hager','Legrand','Merlin Gerin','MKS','Nice','SACE','Sarel','Schneider','Siemens','Urmet','Vimar'];
 
@@ -547,7 +557,14 @@
         document.getElementById(id).classList.add('active');
     }
 
-    function tornaAllaLista() {
+    async function tornaAllaLista() {
+        if (!verificationGuard.confirmLeave()) return;
+        leavingSheet = true;
+        clearTimeout(saveTimeout);
+        if (pendingSave) await pendingSave;
+        clearTimeout(saveTimeout);
+        verificationGuard.stop();
+        leavingSheet = false;
         window.history.replaceState({}, '', window.location.pathname);
         schedaId = null;
         righe = [];
@@ -792,6 +809,7 @@
         document.getElementById('saveStatus').innerHTML = '';
         mostraView('viewScheda');
         aggiungiRiga(true); aggiungiRiga(true); aggiungiRiga(true);
+        verificationGuard.start();
     }
 
     // -- Modal conferma --------------------------------------------
@@ -859,6 +877,7 @@
 
     // -- Auto-save (debounced 2s) -----------------------------------
     function autoSalva() {
+        if (leavingSheet) return;
         clearTimeout(saveTimeout);
         setSaveStatus('pending');
         saveTimeout = setTimeout(salvaScheda, 2000);
@@ -869,6 +888,10 @@
         if (!verificheAllowed) { setSaveStatus('error'); return; }
         if (isSaving) return;
         isSaving = true;
+        let finishSave;
+        pendingSave = new Promise(resolve => { finishSave = resolve; });
+        const savedForm = verificationGuard.capture();
+        let savedSuccessfully = false;
         clearTimeout(saveTimeout);
         setSaveStatus('saving');
         try {
@@ -891,17 +914,22 @@
                 .single();
 
             if (error) throw error;
+            verificationGuard.markSaved(savedForm);
+            savedSuccessfully = true;
             if (!schedaId) {
                 schedaId = data.id;
                 _nuovaSchedaGruppoId = null;
                 window.history.replaceState({}, '', `?id=${schedaId}`);
             }
-            setSaveStatus('saved');
+            setSaveStatus(verificationGuard.isDirty() ? 'pending' : 'saved');
         } catch(e) {
             console.error('Errore salvataggio:', e);
             setSaveStatus('error');
         } finally {
             isSaving = false;
+            if (savedSuccessfully && verificationGuard.isDirty() && !leavingSheet) autoSalva();
+            finishSave();
+            pendingSave = null;
         }
     }
 
@@ -922,6 +950,7 @@
             aggiornaTitolo();
             renderRighe();
             setSaveStatus('saved');
+            verificationGuard.start();
             return true;
         } catch(e) {
             console.error('Errore caricamento:', e);
@@ -951,7 +980,7 @@
     }
 
     function copiaRiga(idx) {
-        righe.splice(idx + 1, 0, { ...righe[idx] });
+        righe.splice(idx + 1, 0, VerificationUppercase.fields(righe[idx], ['testo', 'ubicazione', 'marca', 'codice']));
         renderRighe();
         autoSalva();
     }
@@ -1032,7 +1061,7 @@
                     <select oninput="righe[${i}].marca=this.value; autoSalva()"
                         class="w-full px-2 py-1.5 border border-gray-200 rounded-lg text-xs focus:ring-1 focus:ring-green-300 outline-none bg-white no-print">
                         <option value="">—</option>
-                        ${MARCHE.map(m => `<option value="${m}" ${r.marca === m ? 'selected' : ''}>${m}</option>`).join('')}
+                        ${MARCHE.map(m => `<option value="${VerificationUppercase.text(m)}" ${VerificationUppercase.text(r.marca || '') === VerificationUppercase.text(m) ? 'selected' : ''}>${VerificationUppercase.text(m)}</option>`).join('')}
                     </select>
                     <span class="hidden print-only text-xs">${esc(r.marca)}</span>
                 </td>
@@ -1115,12 +1144,12 @@
         return rows.slice(start)
             .filter(r => r.some(c => String(c).trim() !== ''))
             .map(r => {
-                if (String(r[0]).trim() === '---') return { tipo: 'divisore', testo: String(r[1]||'').trim() };
+                if (String(r[0]).trim() === '---') return { tipo: 'divisore', testo: VerificationUppercase.text(String(r[1]||'').trim()) };
                 const esito = String(r[5]||'').trim().toUpperCase();
                 if (!['', 'OK', 'NON OK'].includes(esito)) throw new Error('Esito Excel non valido: ' + esito);
                 return {
                     ubicazione: String(r[1]||'').trim().toUpperCase(),
-                    marca:      String(r[2]||'').trim(),
+                    marca:      VerificationUppercase.text(String(r[2]||'').trim()),
                     npoli:      String(r[3]||'').trim(),
                     codice:     String(r[4]||'').trim().toUpperCase(),
                     esito
@@ -1422,7 +1451,8 @@
         const scheda  = listaSchede.find(s => s.id === sid);
         if (!scheda) return;
 
-        const origRows = Array.isArray(scheda.righe) ? scheda.righe : [];
+        const origRows = Array.isArray(scheda.righe)
+            ? scheda.righe.map(row => VerificationUppercase.fields(row, ['testo', 'ubicazione', 'marca', 'codice'])) : [];
         if (!origRows.length) { alert('La scheda selezionata non ha righe.'); return; }
 
         righe = pos === 'testa' ? [...origRows, ...righe] : [...righe, ...origRows];

@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Anteprima visite · AST Panel</title>
+<script src="task-work-summary.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f4f6;color:#1f2937;font:14px system-ui,sans-serif}
+.banner{background:#713f12;color:white;padding:10px;text-align:center;font-weight:700}
+header{background:white;border-bottom:1px solid #e5e7eb;padding:18px max(16px,calc((100vw - 1100px)/2));display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+h1{font-size:21px;margin:0 auto 0 0}h2{font-size:18px;margin:0 0 12px}h3{font-size:15px;margin:0 0 10px}
+main{max-width:1100px;margin:auto;padding:20px 16px 70px;min-width:0}button{font:inherit;cursor:pointer}
+nav{display:flex;gap:6px;flex-wrap:wrap}nav button,.tabs button{border:0;border-radius:8px;padding:8px 11px;background:#eef2ff;color:#3730a3;font-weight:600}
+nav button[aria-current],.tabs button[aria-pressed=true]{background:#4f46e5;color:white}
+.panel{background:white;border:1px solid #e5e7eb;border-radius:14px;padding:18px;margin-bottom:16px;box-shadow:0 3px 12px #0001;min-width:0}
+.muted{color:#6b7280}.notice{background:#fffbeb;color:#92400e;padding:12px;border-radius:9px;margin-bottom:16px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}.gridrow{display:grid;grid-template-columns:2fr 1.2fr 1fr 1.3fr 1fr;gap:12px;align-items:start}
+.gridrow>*{min-width:0;overflow-wrap:anywhere}.head{font-size:11px;text-transform:uppercase;color:#6b7280;font-weight:700;padding-bottom:10px;border-bottom:1px solid #e5e7eb}
+.row{padding:14px 0;border-bottom:1px solid #e5e7eb}.link{border:0;background:none;color:#1d4ed8;padding:0;text-align:left;font-weight:700}
+.badge{display:inline-block;padding:3px 8px;border-radius:20px;font-size:12px;font-weight:700;background:#e0e7ff;color:#3730a3}
+.maintenance{background:#fef3c7;color:#92400e}.closed{background:#dcfce7;color:#166534}
+.visit{border:1px solid #e5e7eb;border-radius:10px;padding:12px;margin:8px 0;scroll-margin:20px;overflow-wrap:anywhere}
+.visit.selected{border:2px solid #4f46e5;background:#f5f3ff}.visit-top{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.visit p{margin:8px 0 0}.visit-details{display:flex;gap:8px 20px;flex-wrap:wrap}.primary{border:0;background:#2563eb;color:#fff;padding:10px 13px;border-radius:9px;font-weight:700}
+details{border-top:1px solid #e5e7eb;padding:10px 0}summary{cursor:pointer;font-weight:700}details p{margin:6px 0}
+dialog{border:0;border-radius:14px;max-width:460px;width:calc(100% - 24px);box-shadow:0 10px 40px #0006}dialog::backdrop{background:#0009}
+form{display:grid;gap:10px}label{display:grid;gap:4px}input,textarea,select{width:100%;padding:9px;border:1px solid #d1d5db;border-radius:8px;font:inherit}
+.actions{display:flex;gap:8px;flex-wrap:wrap}.actions button:not(.primary){border:1px solid #d1d5db;border-radius:8px;padding:9px;background:white}
+@media(max-width:700px){.gridrow{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.gridrow>:first-child{grid-column:1/-1}.head{display:none}.panel{padding:14px}header{padding:14px}main{padding:12px 10px 60px}.label{display:block;color:#6b7280;font-size:11px}.visit-details{display:grid;grid-template-columns:1fr}}
+@media(min-width:701px){.label{display:none}}
+</style>
+</head>
+<body>
+<div class="banner">PROTOTIPO LOCALE · DATI FITTIZI · NESSUN SALVATAGGIO SUL BACKEND</div>
+<header><h1>AST Panel · Lavorazioni</h1><nav aria-label="Navigazione anteprima">
+<button id="nav-list" onclick="showPage('list')">Lavorazioni</button><button id="nav-calendar" onclick="showPage('calendar')">Calendario interno</button><button id="nav-client" onclick="showPage('client')">Storico cliente</button>
+</nav></header>
+<main><div class="notice">Dimostrazione isolata: manutenzioni e ore sono fittizie. Il backend effettivo non è ancora abilitato a questo modello.</div><div id="app"></div></main>
+<dialog id="schedule"><form id="schedule-form"><h2 id="form-title"></h2>
+<label>Titolo<input name="title" maxlength="255" required></label>
+<label>Data<input name="date" type="date" required></label>
+<label>Ora inizio<input name="start" type="time" required></label>
+<label>Ora fine<input name="end" type="time" required></label>
+<label>Assegnatari<input name="assignees" value="Anna Rossi" required></label>
+<label>Nota facoltativa<textarea name="note" rows="2"></textarea></label>
+<p class="muted">Solo simulazione: non crea impegni o movimenti di magazzino.</p>
+<p id="form-error" role="alert"></p><div class="actions"><button type="button" onclick="document.getElementById('schedule').close()">Annulla</button><button class="primary" type="submit">Programma visita simulata</button></div></form></dialog>
+<script>
+const root = { id:'root', title:'Installazione impianto dimostrativo', client:'Cliente dimostrativo', status:'completato' };
+const visits = [
+ {id:'root',kind:'initial',title:'Installazione iniziale',date:'2026-12-09',start:'08:00',end:'12:00',status:'completato',assignees:'Anna Rossi'},
+ {id:'return1',kind:'return',title:'Verifica finale',date:'2026-12-10',start:'13:00',end:'14:00',status:'completato',assignees:'Anna Rossi'},
+ {id:'return2',kind:'return',title:'Collaudo impianto',date:'2026-12-11',start:'09:00',end:'10:00',status:'completato',assignees:'Anna Rossi'},
+ {id:'maintenance-done',kind:'maintenance',title:'Controllo periodico',date:'2026-12-12',start:'09:00',end:'10:00',status:'completato',assignees:'Luca Verdi'},
+ {id:'maintenance',kind:'maintenance',title:'Manutenzione programmata',date:'2026-12-18',start:'10:00',end:'11:00',status:'da_fare',assignees:'Luca Verdi'}
+];
+const sessions = [
+ {userId:'anna',userName:'Anna Rossi',taskId:'root',taskTitle:'Installazione iniziale',startedAt:'2026-12-09T07:00:00Z',endedAt:'2026-12-09T11:00:00Z',pauses:[{startedAt:'2026-12-09T08:00:00Z',endedAt:'2026-12-09T08:15:00Z'},{startedAt:'2026-12-09T09:00:00Z',endedAt:'2026-12-09T09:15:00Z'}]},
+ {userId:'anna',userName:'Anna Rossi',taskId:'return1',taskTitle:'Verifica finale',startedAt:'2026-12-10T12:00:00Z',endedAt:'2026-12-10T13:00:00Z',pauses:[]},
+ {userId:'anna',userName:'Anna Rossi',taskId:'return2',taskTitle:'Collaudo impianto',startedAt:'2026-12-11T08:00:00Z',endedAt:'2026-12-11T09:00:00Z',pauses:[]},
+ {userId:'luca',userName:'Luca Verdi',taskId:'maintenance-done',taskTitle:'Controllo periodico',startedAt:'2026-12-12T08:00:00Z',endedAt:'2026-12-12T09:00:00Z',pauses:[]}
+];
+const app = document.getElementById('app');
+const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ordered = items => [...items].sort((a,b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start));
+const dateText = value => value.split('-').reverse().join('/');
+const label = kind => kind === 'initial' ? 'Primo intervento' : kind === 'return' ? 'Rientro' : 'Manutenzione';
+const state = visit => visit.status === 'completato' ? 'Svolta' : 'Programmata';
+function sums(items) {
+ const ids = new Set(items.map(item => item.id));
+ return TaskWorkSummary.summarize(sessions.filter(s => ids.has(s.taskId)));
+}
+function duration(items) { return TaskWorkSummary.duration(sums(items).reduce((n,p) => n + p.milliseconds,0)); }
+function tab(name) { document.querySelectorAll('nav button').forEach(button => button.toggleAttribute('aria-current',button.id === 'nav-'+name)); }
+function showPage(name) {
+ tab(name);
+ if (name === 'list') return showList('all');
+ if (name === 'calendar') {
+   app.innerHTML = '<section class="panel"><h2>Calendario interno · appuntamenti dimostrativi</h2><p class="muted">Seleziona un appuntamento per aprire il punto corrispondente nella scheda.</p><div id="calendar-events"></div></section>';
+   document.getElementById('calendar-events').innerHTML = ordered(visits).map(v => `<div class="visit"><span class="badge ${v.kind==='maintenance'?'maintenance':''}">${label(v.kind)}</span> <button class="link" data-visit="${esc(v.id)}">${esc(v.title)}</button><p>${dateText(v.date)} · ${v.start}–${v.end} · ${state(v)} · ${esc(v.assignees)}</p></div>`).join('');
+   bindVisits(); return;
+ }
+ app.innerHTML = `<section class="panel"><h2>Storico manutenzioni · ${esc(root.client)}</h2><p class="muted">Origine: ${esc(root.title)}</p>${ordered(visits.filter(v => v.kind==='maintenance')).map(v => `<div class="visit"><span class="badge maintenance">Manutenzione</span> <button class="link" data-visit="${esc(v.id)}">${esc(v.title)}</button><p>${dateText(v.date)} · ${v.start}–${v.end} · ${state(v)} · ${esc(v.assignees)}</p></div>`).join('')}</section>`;
+ bindVisits();
+}
+function bindVisits(){ app.querySelectorAll('[data-visit]').forEach(button => button.addEventListener('click',()=>showDetail(button.dataset.visit))); }
+function showList(filter) {
+ const show = filter === 'all' || (filter === 'closed' && root.status === 'completato') || (filter === 'open' && root.status !== 'completato');
+ const next = ordered(visits.filter(v => v.kind === 'maintenance' && v.status === 'da_fare'))[0];
+ app.innerHTML = `<section class="panel"><h2>Elenco lavorazioni</h2><div class="tabs">${[['all','Tutte'],['open','In corso'],['closed','Chiuse']].map(([id,text])=>`<button data-filter="${id}" aria-pressed="${filter===id}">${text}</button>`).join('')}</div>
+ <div class="gridrow head"><span>Lavorazione</span><span>Cliente</span><span>Stato</span><span>Prossimo appuntamento</span><span>Visite</span></div>
+ ${show ? `<div class="gridrow row"><div><button class="link" id="open-root">${esc(root.title)}</button></div><div><span class="label">Cliente</span>${esc(root.client)}</div><div><span class="label">Stato</span><span class="badge closed">Chiusa</span></div><div><span class="label">Prossimo appuntamento</span>${next ? dateText(next.date)+' · '+next.start+'<br>Manutenzione' : '—'}</div><div><span class="label">Visite</span>${visits.length} visite</div></div>` : '<p>Nessuna lavorazione trovata.</p>'}</section>`;
+ app.querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>showList(b.dataset.filter));
+ document.getElementById('open-root')?.addEventListener('click',()=>showDetail());
+}
+function hoursPanel(title,items) {
+ const people=sums(items);
+ return `<section class="panel"><h2>${title} · ${duration(items)}</h2><p class="muted">Ore nette registrate, separate dagli orari pianificati. Le sessioni aperte sono parziali.</p>${people.length ? people.map(p=>`<details><summary>${esc(p.name)} · ${TaskWorkSummary.duration(p.milliseconds)}${p.partial?' · parziale':''}</summary>${p.days.map(day=>`<p><strong>${dateText(day.date)} · ${TaskWorkSummary.duration(day.milliseconds)}</strong></p>${[...day.work.map(x=>({...x,kind:'Lavoro'})),...day.pauses.map(x=>({...x,kind:'Pausa'}))].sort((a,b)=>a.start-b.start).map(x=>`<p>${esc(x.taskTitle)} · ${x.kind} ${TaskWorkSummary.time(x.start)}–${x.end===null?'in corso':TaskWorkSummary.time(x.end)}</p>`).join('')}`).join('')}</details>`).join('') : '<p>Nessuna ora registrata.</p>'}</section>`;
+}
+function visitSection(title,items,selected) {
+ const completed=items.filter(v=>v.status==='completato').length, planned=items.filter(v=>v.status==='da_fare').length;
+ return `<section class="panel"><h2>${title}</h2><p class="muted">${completed} svolte · ${planned} programmate</p>${ordered(items).map(v=>`<article id="visit-${esc(v.id)}" class="visit ${v.id===selected?'selected':''}"><div class="visit-top"><span class="badge ${v.kind==='maintenance'?'maintenance':''}">${label(v.kind)}</span><strong>${esc(v.title)}</strong></div><div class="visit-details"><p>${dateText(v.date)} · ${v.start}–${v.end} <span class="muted">(pianificato)</span></p><p>${state(v)} · ${esc(v.assignees)}</p><p>Ore registrate: ${duration([v])}</p></div></article>`).join('') || '<p>Nessuna visita.</p>'}</section>`;
+}
+function showDetail(selected) {
+ tab('list');
+ const work=visits.filter(v=>v.kind!=='maintenance'), maintenance=visits.filter(v=>v.kind==='maintenance');
+ app.innerHTML=`<section class="panel"><button class="link" onclick="showPage('list')">← Torna all’elenco</button><h2 style="margin-top:12px">${esc(root.title)}</h2><p>${esc(root.client)} · <span class="badge closed">Chiusa</span></p><button class="primary" onclick="openSchedule('maintenance')">Programma manutenzione</button></section>${visitSection('Interventi della lavorazione',work,selected)}${visitSection('Manutenzioni',maintenance,selected)}${hoursPanel('Ore lavorazione',work)}${hoursPanel('Ore manutenzione',maintenance)}`;
+ if(selected) document.getElementById('visit-'+selected)?.scrollIntoView({block:'center'});
+}
+function openSchedule(kind){document.getElementById('form-title').textContent=kind==='maintenance'?'Programma manutenzione':'Programma rientro'; document.getElementById('schedule').dataset.kind=kind; document.getElementById('schedule').showModal();}
+document.getElementById('schedule-form').addEventListener('submit',event=>{
+ event.preventDefault(); const f=event.currentTarget, values=new FormData(f), start=values.get('start'), end=values.get('end');
+ if(start>=end){document.getElementById('form-error').textContent='L’ora di fine deve seguire quella di inizio.';return;}
+ const id='demo-'+crypto.randomUUID(); visits.push({id,kind:document.getElementById('schedule').dataset.kind,title:values.get('title'),date:values.get('date'),start,end,status:'da_fare',assignees:values.get('assignees'),note:values.get('note')});
+ document.getElementById('schedule').close(); f.reset(); document.getElementById('form-error').textContent=''; showDetail(id);
+});
+showPage('list');
+</script>
+</body>
+</html>

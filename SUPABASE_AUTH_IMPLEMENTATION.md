@@ -7,6 +7,201 @@ Sistema: Autenticazione Email/Password con gestione primo accesso
 
 ---
 
+## Correzione ruoli Tecnico e Titolare
+
+La qualifica è salvata in `public.users.ruolo`: **Diego Marruchi è `tecnico`**,
+**Pietro Zocca è `titolare`**. Tecnico e Titolare mantengono gli stessi permessi
+amministrativi previsti da `AuthHelper.isAdmin()` e dall'API di gestione utenti.
+Essere super-admin non attribuisce la qualifica di Titolare.
+
+Per correggere i dati esistenti eseguire
+[`migrations/fix-tecnico-titolare.sql`](./migrations/fix-tecnico-titolare.sql)
+nel SQL Editor del progetto Supabase. La transazione verifica l'identità univoca
+dei due profili e interrompe tutto se trova altri titolari o dati ambigui,
+senza riassegnare automaticamente altri utenti. Aggiorna il trigger che imponeva
+a Diego il ruolo errato, preservando le protezioni su stato e collegamento Auth.
+La query finale deve restituire Diego come Tecnico e Pietro come Titolare.
+
+Web e Android leggono il ruolo dal medesimo profilo: non servono eccezioni
+grafiche per nome o ID. Dopo l'applicazione ricaricare la pagina web e riaprire
+l'app per ricaricare il profilo; se la sessione web conserva il valore precedente,
+uscire e accedere nuovamente. Non rieseguire vecchie migrazioni di conversione
+generica dei ruoli come sostituto di questa correzione.
+
+## Verifiche con abilitazione selettiva (web e Android)
+
+L'accesso alle schede e' indipendente dal ruolo: **nessuno e' abilitato automaticamente**,
+nemmeno Tecnico, Titolare e Segreteria. Questi tre ruoli, con profilo attivo, possono
+assegnare o revocare l'accesso da **Gestione utenti > Modifica > Verifiche abilitate**.
+Per un nuovo account, crearlo prima e poi aprire Modifica. La spunta salva immediatamente
+l'abilitazione, indipendentemente dal pulsante di salvataggio degli altri dati:
+chiudere/annullare il modulo non annulla un'abilitazione gia confermata.
+Gli utenti esterni non possono accedere; i profili inattivi/sospesi non possono usare le schede.
+
+### Ordine di attivazione
+
+1. Verificare che esistano `schede_verifica`, `gruppi_schede`, `gruppo_id`,
+   `parent_id` e `data_verifica`. Gli script iniziali sono
+   [add-schede-verifica.sql](./add-schede-verifica.sql),
+   [add-gruppi-schede.sql](./migrations/add-gruppi-schede.sql),
+   [add-parent-gruppi.sql](./migrations/add-parent-gruppi.sql) e
+   [add-data-verifica-to-schede-verifica.sql](./migrations/add-data-verifica-to-schede-verifica.sql).
+2. Eseguire [add-verifiche-access.sql](./migrations/add-verifiche-access.sql) nel SQL Editor
+   Supabase. E' transazionale e ripetibile; conserva le scelte in caso di riesecuzione.
+   Non cancella le schede esistenti. Subito dopo, tutti gli accessi non abilitati sono negati.
+3. Distribuire le pagine web modificate, [verification-access.js](./verification-access.js),
+   [data-migration.js](./data-migration.js)
+   e l'endpoint gia previsto [Api/admin-users.js](./Api/admin-users.js) su Vercel.
+   L'API deve avere le sue credenziali server configurate: i cambi di identita/ruolo/stato
+   passano da questo endpoint, non piu da scritture dirette del browser.
+4. Distribuire la funzione email aggiornata:
+   `supabase functions deploy dynamic-responder --project-ref hrqhckksrunniqnzqogk`.
+   La configurazione `verify_jwt = false` esistente non rende l'invio pubblico: il codice
+   valida il Bearer token con Supabase Auth e, per `tipo: verifica`, controlla l'abilitazione
+   usando il token del chiamante prima di contattare Resend. Non usare una vecchia versione
+   della funzione per la nuova sezione.
+5. Abilitare le persone scelte e aggiornare l'app da Android Studio.
+   La voce **Verifiche** appare in Servizi su Android e nel menu web del relativo pannello.
+   Non occorre reinstallare per successive variazioni della spunta.
+
+La tabella dedicata `verifiche_access` evita di aggiungere un campo auto-modificabile a
+`users`. Solo la RPC `set_verifiche_access` puo scrivere l'abilitazione, verificando ruolo
+e stato del gestore. I client possono leggere soltanto il proprio record; i tre ruoli
+gestori possono leggere anche quelli degli altri utenti. Nessuna service-role key e'
+presente nei client.
+
+Le policy **restrittive** su schede e gruppi applicano il controllo anche se rimangono
+vecchie policy permissive. Il trigger `protect_verifiche_identity` impedisce ai client
+anonimi/autenticati di crearsi account, promuoversi, riattivarsi o cambiare collegamento
+Auth sfruttando vecchie policy `users`: operazioni riservate all'API server. Aggiornamenti
+ordinari del profilo non cambiano comportamento. Le unioni tramite RPC sono atomiche e
+controllano le versioni; gli spostamenti di gruppi non possono creare cicli.
+
+Le nuove operazioni vengono negate immediatamente dopo una revoca. I menu e la pagina
+gia aperta ricontrollano al ritorno in primo piano e ogni 30 secondi; file gia scaricati
+non possono essere ritirati dal dispositivo del destinatario.
+
+### Verifica senza dati reali
+
+- Android: build, unit test, lint e `VerificationExperienceTest` su emulatore; dettagli
+  nel [README Android](./AndroidApp/README.md).
+- Web/email (Node 22.13+): `node --test tests/verifiche-web.test.mjs tests/verifiche-email.test.mjs`.
+  La funzione email viene eseguita con Auth/RPC/Resend simulati, senza inviare email.
+- Database: [verifiche-access.test.mjs](./tests/verifiche-access.test.mjs) usa PostgreSQL
+  embedded PGlite, senza collegarsi a Supabase. Richiede `@electric-sql/pglite` disponibile
+  nell'ambiente di test, oppure `PGLITE_MODULE` impostato all'URI `file:///.../dist/index.js`
+  di un'installazione separata. Copre assegnazione da ciascun ruolo autorizzato,
+  autoabilitazione/promozione vietate, accessi anonimi/non abilitati negati, revoca,
+  stato sospeso, policy legacy permissive, cicli, unioni e riesecuzione della migrazione.
+
+I test locali non applicano automaticamente la migrazione al progetto remoto e non
+sostituiscono un collaudo con un account di prova dopo il deploy.
+
+### Tornate periodiche con storico per data
+
+Eseguire una sola volta [add-verifiche-rounds.sql](./migrations/add-verifiche-rounds.sql)
+dopo la migrazione di accesso gia applicata. Pubblicare anche
+[verification-rounds.js](./verification-rounds.js),
+[verification-rounds.css](./verification-rounds.css) e la pagina verifiche aggiornata.
+Le date si scelgono da un calendario integrato, uguale su tutti i browser, con
+settimane da lunedi, scelta di mese/anno e comandi Oggi/Svuota. Le date inviate
+al server restano ISO; il riepilogo mostra giorno/mese/anno. Anche la tornata
+precedente usa lo stesso calendario e la data resta obbligatoria se si archivia.
+
+Per archivi precedenti alle tornate, vengono riconosciute anche le cartelle
+con nome data (`18/10/26` o `18/10/2026`) e `round_date` vuoto. Se aperte,
+sono l'origine e la destinazione predefinita e' il loro contenitore.
+La nuova data contiene direttamente schede e sottocartelle dell'origine,
+mai un'altra copia della cartella con la vecchia data. Scegliendo un contenitore,
+le tornate datate annidate non vengono incluse nella copia.
+Rieseguire `migrations/add-verifiche-rounds.sql` aggiornato anche se gia applicato:
+e' idempotente e aggiorna le funzioni senza spostare o cancellare dati esistenti.
+Eventuali copie gia create con una cartella data intermedia non vengono
+riorganizzate automaticamente: controllare gli ID prima di un intervento sui dati.
+
+### Cartelle visibili su Android e cartelle completate
+
+Dopo la migrazione tornate, eseguire `migrations/add-verifiche-active-round.sql`
+(idempotente), distribuire il web aggiornato e reinstallare l'app Android.
+Questa migrazione include anche `verifiche_group_round_date`, per funzionare
+su database con la prima versione della migrazione tornate. Se il salvataggio
+segnala che tale funzione non esiste, rieseguire l'intero file aggiornato
+`migrations/add-verifiche-active-round.sql`: le verifiche e la scelta attiva
+esistente rimangono invariate.
+Applicare poi `migrations/add-verifiche-visible-folders.sql`. I gestori abilitati
+accendono l'occhio direttamente sulle cartelle: piu tornate o sottocartelle
+possono essere visibili contemporaneamente. La selezione singola precedente
+viene conservata, anche rieseguendo la nuova migrazione. Nessuna nuova tornata
+viene selezionata automaticamente. Il vecchio selettore in alto viene rimosso.
+Una sottocartella con occhio ereditato e' visibile tramite il padre: per mostrare
+solo alcuni figli, spegnere il padre e accendere i figli desiderati.
+Lo storico web resta accessibile come prima; la scelta non sposta ne cancella dati.
+
+`get_active_verifiche_archive` restituisce un'unica fotografia con sole schede e
+sottocartelle selezionate, senza altre tornate datate annidate (salvo selezione
+esplicita). Padre e figlio selezionati non duplicano gruppi o schede. I contenitori
+non selezionati non vengono esposti nella navigazione mobile. Con una sola radice
+`active_round_id` permette l'apertura diretta; con piu radici e' null e Android
+mostra l'elenco delle sole radici selezionate. Accesso verifiche obbligatorio;
+solo i gestori abilitati possono cambiare la scelta. `save_active_verifiche_sheet`
+controlla ambito attivo e versione `updated_at` prima dell'UPDATE, serializzando
+il controllo con i cambi di visibilita. `set_verifiche_folder_visible` modifica
+solo una selezione per chiamata, senza sovrascrivere le altre. Nessun inserimento o cambio di cartella/data
+da questo endpoint mobile. Senza tornata attiva l'app mostra un avviso esplicito.
+
+Le spunte di completamento Android sono calcolate dagli esiti persistiti:
+ogni scheda discendente deve avere righe non separatore e tutte devono avere
+OK o NON OK. Dopo il salvataggio che completa una cartella compare un avviso
+con il suo nome; per riaprirla occorre confermare la modifica.
+
+La finestra usa due passaggi (origine e destinazione/data), un conteggio delle schede
+e un riepilogo della cartella da creare; senza schede o data la conferma e' disabilitata.
+La migrazione e' ripetibile e non azzera o sposta automaticamente dati esistenti.
+Se manca, l'archivio rimane consultabile e il comando di creazione segnala esplicitamente
+quale SQL applicare.
+
+Dal web un Tecnico, Titolare o Segreteria **abilitato alle Verifiche** usa
+**Nuova tornata senza esiti**:
+
+1. Scegliere il gruppo/tornata di origine, inclusi i sottogruppi, oppure selezionare
+   singole schede tramite le caselle sulle schede. Il comando non usa automaticamente
+   tutte le tornate storiche del contenitore.
+2. Scegliere il contenitore, ad esempio **Caluso 2026**, e la nuova data **01/06/2026**.
+3. Se le schede vecchie sono ancora direttamente dentro **Caluso 2026**, selezionare
+   **Raggruppa anche le verifiche originali sotto la loro data** e indicare **01/01/2026**.
+   L'opzione e' disponibile solo quando origine e destinazione sono lo stesso contenitore.
+   Le originali vengono spostate sotto la data mantenendo ID, dati, date ed esiti;
+   non si riscrive la loro data di verifica. Se lo storico e' gia diviso per date,
+   scegliere semplicemente la tornata precedente come origine e non usare questa opzione.
+4. Confermare. La struttura risultante e':
+
+   ```text
+   Caluso 2026
+     01/01/2026   verifiche originali con i loro risultati
+     01/06/2026   nuove copie senza esito, da compilare
+   ```
+
+La nuova tornata ha nuovi ID e la nuova data di verifica, ma mantiene luogo, quadro,
+marca, poli, codice, ordine delle righe, sezioni e altri campi JSON, cancellando
+**solo l'esito** delle righe non divisorie. Per un gruppo completo si conserva anche
+la struttura dei sottogruppi; per una selezione di schede le copie sono direttamente
+nella cartella della nuova data. I gruppi di altre tornate non vengono ricopiati.
+Una seconda creazione con la stessa data nello stesso contenitore viene rifiutata.
+Tutta la creazione, inclusa l'eventuale organizzazione dello storico, avviene in una
+transazione con lock per evitare copie parziali e modifiche concorrenti.
+
+Un esito vuoto e' **Da verificare**, non OK: resta vuoto anche in Excel e PDF.
+Sul web il pulsante esito scorre tra vuoto, OK, NON OK e di nuovo vuoto.
+Su Android il dipendente apre la tornata, corregge solo eventuali dati sbagliati,
+seleziona gli esiti e salva. I comandi di gestione/documenti rimangono solo sul web.
+Questa separazione e' di interfaccia: non introduce nuovi permessi diversi tra client
+per gli utenti gia abilitati alle schede.
+
+Test aggiuntivi con PGlite: `node --test tests/verifiche-rounds.test.mjs`
+(stessa configurazione `PGLITE_MODULE` dei test accesso). Coprono storico intatto,
+campi JSON sconosciuti, sottogruppi, selezioni, nessuna copia di altre tornate,
+date duplicate, atomicita e conservazione dell'esito vuoto in web/Excel/PDF.
+
 ## 📋 FILES CREATI
 
 ### 1. `/migrations/enable-supabase-auth.sql`
@@ -341,4 +536,3 @@ Per utenti normali, usare Anon Key.
 **Data:** 9 Dicembre 2024  
 **Versione:** 1.0 - Supabase Auth Production Ready  
 **Status:** ✅ Ready for Testing
-

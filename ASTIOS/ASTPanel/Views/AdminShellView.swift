@@ -5,7 +5,6 @@ struct AdminShellView: View {
     @State private var selectedArea: AdminArea? = .overview
     @State private var modulePath: [AdminModule] = []
     @State private var isMenuPresented = false
-    @State private var isNewTaskPresented = false
 
     let profile: AdminProfile
 
@@ -54,13 +53,6 @@ struct AdminShellView: View {
                             }
                             .font(.caption.weight(.semibold))
 
-                            Button {
-                                isNewTaskPresented = true
-                            } label: {
-                                Label("Nuova lavorazione", systemImage: "plus")
-                            }
-                            .font(.caption.weight(.semibold))
-                            .buttonStyle(.borderedProminent)
                         }
                         Menu {
                             Text(profile.displayName)
@@ -88,9 +80,6 @@ struct AdminShellView: View {
                 }
                 .navigationDestination(for: AdminModule.self) { module in
                     AdminModuleDestinationView(module: module, service: authStore.service, profile: profile)
-                }
-                .navigationDestination(isPresented: $isNewTaskPresented) {
-                    TaskManagementView(service: authStore.service, openComposerInitially: true)
                 }
             }
 

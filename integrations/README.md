@@ -1,60 +1,13 @@
 # 🔗 Integrazioni Esterne - AST Panel
 
-Guida completa per configurare le integrazioni esterne (Google Calendar, WhatsApp Business, Email)
+Guida alle integrazioni di notifica WhatsApp Business ed Email. Per lavorazioni e rientri si usa esclusivamente il calendario interno di AST Panel.
 
 ## 📋 Indice
 
-1. [Google Calendar Integration](#google-calendar)
-2. [WhatsApp Business API](#whatsapp-business)
-3. [Email Automation](#email-automation)
-4. [Database Setup](#database-setup)
-5. [Usage Examples](#usage-examples)
-
----
-
-## 🗓️ Google Calendar Integration
-
-### Prerequisites
-1. Account Google/Gmail
-2. Progetto Google Cloud Platform
-3. API Calendar abilitata
-
-### Setup Steps
-
-#### 1. Crea Progetto Google Cloud
-```
-1. Vai su https://console.cloud.google.com
-2. Crea nuovo progetto "AST Panel Calendar"
-3. Abilita "Google Calendar API"
-4. Vai a "Credentials" → "Create Credentials" → "OAuth 2.0 Client ID"
-5. Tipo: "Web application"
-6. Authorized JavaScript origins: https://ast-panel.vercel.app
-7. Copia CLIENT_ID e API_KEY
-```
-
-#### 2. Configurazione Database
-```sql
-UPDATE integration_settings
-SET 
-    is_enabled = TRUE,
-    settings = jsonb_set(settings, '{client_id}', '"YOUR_CLIENT_ID"'),
-    settings = jsonb_set(settings, '{api_key}', '"YOUR_API_KEY"')
-WHERE integration_name = 'google_calendar';
-```
-
-#### 3. Carica Script nelle Pagine
-```html
-<script src="/integrations/google-calendar-service.js"></script>
-<script src="/integrations/notification-orchestrator.js"></script>
-```
-
-#### 4. Utilizzo
-```javascript
-// Sincronizza task con calendario
-await window.NotificationOrchestrator.sendTaskConfirmation(task, client);
-
-// Il sistema crea automaticamente evento Google Calendar
-```
+1. [WhatsApp Business API](#whatsapp-business)
+2. [Email Automation](#email-automation)
+3. [Database Setup](#database-setup)
+4. [Usage Examples](#usage-examples)
 
 ---
 
@@ -247,7 +200,6 @@ async function createTask(taskData) {
     // Questo invierà:
     // ✅ Email di conferma
     // ✅ WhatsApp message (se abilitato)
-    // ✅ Google Calendar event
 }
 ```
 
@@ -384,20 +336,6 @@ await window.WhatsAppService.sendMessage(
 );
 ```
 
-### Test Google Calendar
-```javascript
-const testTask = {
-    id: 'test-id',
-    titolo: 'Test Task',
-    data_scadenza: new Date().toISOString(),
-    cliente_nome: 'Test Client'
-};
-
-await window.GoogleCalendarService.createEventFromTask(testTask);
-```
-
----
-
 ## 🆘 Troubleshooting
 
 ### Email non ricevute
@@ -412,16 +350,8 @@ await window.GoogleCalendarService.createEventFromTask(testTask);
 - Phone Number ID corretto
 - Numero cliente registrato su WhatsApp
 
-### Google Calendar non sincronizza
-- Utente deve autorizzare accesso (popup OAuth)
-- Controlla CLIENT_ID e API_KEY corretti
-- Verifica dominio autorizzato in Google Console
-
----
-
 ## 📚 Resources
 
-- [Google Calendar API Docs](https://developers.google.com/calendar/api)
 - [WhatsApp Business API Docs](https://developers.facebook.com/docs/whatsapp)
 - [SendGrid Docs](https://docs.sendgrid.com)
 - [Supabase Edge Functions](https://supabase.com/docs/guides/functions)

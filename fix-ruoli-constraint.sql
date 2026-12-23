@@ -10,9 +10,12 @@
 ALTER TABLE users DROP CONSTRAINT IF EXISTS users_ruolo_check;
 
 -- 2. Aggiorna gli utenti esistenti con i vecchi ruoli
--- Converti 'admin' → 'titolare' (per il super admin e altri admin)
+-- Il super admin Diego e' Tecnico; non convertirlo in Titolare.
 UPDATE users 
-SET ruolo = 'titolare' 
+SET ruolo = CASE
+    WHEN id = '00000000-0000-0000-0000-000000000001'::UUID THEN 'tecnico'
+    ELSE 'titolare'
+END
 WHERE ruolo = 'admin';
 
 -- 3. Il ruolo 'tecnico' rimane invariato (già corretto)

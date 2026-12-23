@@ -20,7 +20,8 @@ class AdminTasksExperienceTest {
             AdminTheme { Surface { TaskCreateDialog(data, false, null, "", {}, {}, { _, _, _ -> }) } }
         }
         compose.onNodeWithText("Cerca cliente").performTextInput("Cliente")
-        compose.onNodeWithText("Cliente", substring = false).performScrollTo().performClick()
+        compose.onNode(hasText("Cliente") and hasClickAction() and !hasSetTextAction()).performScrollTo().performClick()
+        compose.onNodeWithText("Altri dettagli").performScrollTo().performClick()
         compose.onNodeWithText("Preventivi del cliente").performScrollTo().assertExists()
         compose.onNodeWithText("P-1 · Intervento (bozza)").performScrollTo().assertExists()
     }

@@ -10,6 +10,83 @@ App Android nativa separata dalla PWA, realizzata con Kotlin e Jetpack Compose. 
 - Da terminale: `ANDROID_HOME="$HOME/Library/Android/sdk" ./gradlew :app:assembleDebug`.
 - APK debug: `../../ZG-Dipendenti-Android-build/app/outputs/apk/debug/app-debug.apk`.
 
+## Lavori
+
+L'elenco mostra cliente, stato e prossimo orario programmato; ricerca, filtro e
+posizione restano invariati quando si chiude il dettaglio. La scheda raccoglie
+giornate, assegnatari, note e interventi collegati, distinguendo rientri e
+manutenzioni quando il tipo è disponibile. Eventuali errori di caricamento dello
+storico sono mostrati con l'azione di riprova.
+
+## Ore effettive per lavorazione
+
+Nel dettaglio lavorazione, **Le mie ore effettive** usa esclusivamente le RPC
+`task_work_my_state` e `task_work_action` del contratto locale
+`migrations/task-work-clock.sql`. Non altera presenza, pianificazione,
+avanzamento o magazzino. Somma le sessioni personali sottraendo le pause;
+il contatore locale è indicativo e lo stato viene riletto all'apertura/rientro
+in primo piano e con **Aggiorna stato dal server**.
+Il timer si ancora a `server_now` e all'orologio monotono Android, non all'ora
+modificabile del dispositivo; ogni lettura server corregge la deriva.
+Il totale delle sessioni concluse è distinto dal totale non definitivo che
+include la sessione aperta. Senza `server_now` valido non si abilitano azioni.
+
+Prima dell'invio salva su disco UUID, lavorazione e azione, separati per account.
+Un errore ambiguo mantiene l'esito non confermato, blocca nuove azioni e permette una
+riprova con lo stesso UUID anche dopo riavvio (aprire un dettaglio lavorazione).
+Non cancellare i dati dell'app in presenza di richieste da confermare.
+La chiusura del dettaglio non cancella una richiesta. Terminare una sessione
+non completa la lavorazione.
+
+I pulsanti sono **Inizia lavorazione**, **Metti in pausa**, **Riprendi lavorazione**
+e **Termina lavorazione**: quest'ultimo termina solo la sessione personale.
+Un rifiuto database definitivo sulla prima chiamata rimuove la richiesta pendente
+e mostra l'azione come non eseguita, richiedendo una rilettura dello stato.
+Sono riconosciute soltanto risposte strutturate PostgREST della RPC di azione con
+SQLSTATE, messaggio esatto del contratto locale e stato HTTP coerenti
+(`42501`/403, `22023`/400, `23505`/409). Errori generici HTTP, rete, autenticazione,
+parsing, lettura stato e risposte sconosciute non dimostrano un rollback.
+Se esiste già un tentativo non confermato (anche dopo riavvio), un rifiuto della
+riprova non prova che il primo tentativo non sia stato applicato: il diario
+conserva quindi lo stesso UUID e spiega che serve una conferma o assistenza.
+Una ricevuta valida della RPC (lavorazione/azione corrispondenti, UUID sessione e
+timestamp validi; per l'inizio UUID sessione uguale alla richiesta) risolve invece
+l'incertezza: il diario viene rimosso con scrittura sincrona verificata **prima**
+di rileggere lo stato. Se l'assegnazione è stata revocata e la lettura fallisce,
+la UI segnala timbratura confermata ma mantiene i comandi disabilitati finché
+un aggiornamento dello stato non riesce. Timeout, ricevute malformate ed errori
+di scrittura non liberano il diario.
+
+La migrazione SQL è sperimentale: nessuna installazione o verifica sul backend
+reale è stata eseguita. RPC assenti, non autorizzate o risposte non valide
+lasciano i controlli disabilitati con messaggio esplicito, senza conferme simulate.
+
+Stato, avanzamento e chiusura lavorazione sono di sola lettura per il dipendente.
+Il salvataggio dettagli invia soltanto note e orari pianificati (comportamento
+preesistente degli orari preservato); firma e PDF non impostano stato o 100%.
+La firma resta disponibile solo sulle lavorazioni già completate, come prima.
+La generazione/upload PDF è ancora best-effort: una firma può essere salvata
+senza PDF se l'upload fallisce; questa gestione preesistente non è stata cambiata.
+La restrizione dei campi lato server resta da verificare separatamente.
+
+Test strumentali isolati: `TaskWorkClockExperienceTest` inietta soltanto un
+`WorkClock` simulato (nessun client Supabase, credenziale o chiamata al backend).
+Copre pausa ripristinata, doppio tocco durante invio sospeso, errore esplicito,
+riprova con UUID invariato e rifiuto definitivo con refresh obbligatorio.
+Con emulatore disponibile, dalla cartella `AndroidApp`:
+`ANDROID_SERIAL=emulator-5554 ./gradlew --offline :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=it.zgimpianti.dipendenti.TaskWorkClockExperienceTest`.
+
+## Protezione annunci
+
+Le migrazioni `communications-anonymous-access.sql`,
+`communications-recipient-access.sql` e `communications-storage-write-access.sql`
+bloccano l'accesso anonimo agli annunci, limitano la lettura ai destinatari e
+riservano la gestione agli utenti ufficio attivi. I dipendenti possono aggiornare
+solo il proprio stato di lettura, archivio, eliminazione e risposta al sondaggio.
+Gli allegati sono ancora serviti da un bucket pubblico: chi conosce il loro URL
+puo aprirli senza login. Rendere il bucket privato richiede prima aggiornamenti
+coordinati del sito e delle app che usano gli URL pubblici.
+
 ## Tema stagionale e intro
 
 Il parametro `ActiveSeasonalTheme` in `app/src/main/java/it/zgimpianti/dipendenti/EmployeeDesign.kt`
@@ -22,6 +99,35 @@ il logo ufficiale e il tocco per saltarla restano invariati. Per ripristinare l'
 originale impostare `SeasonalTheme.STANDARD`.
 
 ## Aggiornamenti obbligatori
+
+### APK di prova 1.6.15 (version code 23)
+
+- La cronologia nell'app di prova mostra ogni evento con le stesse schede degli
+  orari precedenti e nuovi, con date leggibili e dettagli delle modifiche.
+  La build debug locale non aggiorna il canale di distribuzione.
+- Build debug locale per il collaudo personale, non pubblicata e non destinata
+  al canale aggiornamenti. Usa il database reale: le azioni disponibili
+  modificano dati reali.
+- La prima build di prova conteneva classi Firebase duplicate e si chiudeva
+  all'avvio. La build corretta e' stata ricompilata in una cartella isolata,
+  verificata senza classi duplicate e avviata sul dispositivo di prova. Prima
+  di distribuire altre build, verificare gli APK effettivi oltre alla compilazione.
+- L'avviso iniziale e la pagina delle modifiche mostrano orari precedenti e
+  proposti con pulsanti di accettazione e rifiuto motivato. Per gli allineamenti
+  giornalieri la risposta riguarda ancora tutta la giornata; quelli mensili
+  supportano decisioni per singolo turno solo dopo la migrazione indicata sotto.
+- Il consenso mensile per singolo turno richiede la migrazione locale
+  `attendance-month-shift-consent.sql`, non ancora installata sul server.
+  Senza di essa le decisioni mensili mostrate dalla nuova schermata non sono
+  operative; la grafica e le altre funzioni possono essere controllate.
+- Per distribuire successivamente tramite il controllo aggiornamenti usare un
+  codice superiore a 23, altrimenti questa installazione non vedrà la release.
+
+### Versione 1.6.14 (version code 22)
+
+- APK firmato con lo stesso certificato della versione 21 e pubblicato nel canale aggiornamenti.
+- Contiene il consenso, lo storico e il report degli orari.
+- Il download pubblico e il relativo SHA-256 sono stati verificati.
 
 ### Aggiornamento 1.6.13 (version code 21)
 
@@ -152,6 +258,12 @@ aggiornamento richiede di abilitare una volta "Installa app sconosciute" per ZG 
 
 ## Funzioni dipendente
 
+- **Servizi > Orari modificati** elenca le variazioni per mese. Le nuove modifiche
+  appaiono all'accesso e richiedono una conferma condivisa tra dispositivi; gli
+  allineamenti indicano il dipendente di riferimento e gli orari prima e dopo.
+  Lo storico precedente disponibile viene importato senza avvisi retroattivi.
+  Richiede le migrazioni `attendance-day-alignment.sql`, `attendance-month-alignment.sql`
+  e `attendance-employee-changes.sql`, in quest'ordine.
 - Interfaccia ridisegnata per l'uso quotidiano: quattro sezioni fisse **Oggi**, **Lavori**, **Avvisi** e **Servizi**, con icone ed etichette, colori uniformi e azioni principali grandi.
 - Intestazione, login e ripristino sessione usano il logo ufficiale ZG Impianti trasparente, incluso come risorsa locale, su sfondo uniforme con la schermata; l'intro mantiene il logo precedente. L'intestazione è centrata rispetto all'intera schermata, senza deformazioni; indietro e profilo occupano spazi simmetrici. Icona di avvio con la grafica ufficiale ZG e fulmini, separata dal logo dell'intestazione e adattiva alle forme del launcher con margini di sicurezza.
 - All'apertura a freddo appare una breve intro nativa di 3,5 secondi, senza audio: tracciati ispirati ai circuiti con impulsi verdi, alone morbido e cerchi sottili accompagnano la comparsa del logo ufficiale, senza deformarlo. Etichetta ZG DIPENDENTI, accento luminoso centrale e dissolvenza verso l'app completano la sequenza. Un tocco permette di saltarla. L'app avvia il ripristino della sessione in parallelo; l'intro non attende la rete e non si ripete tornando da altre app, ricreando l'Activity o ripristinandone lo stato. Rispetta la scala animazioni di sistema, inclusa la disattivazione. Non usa video da scaricare o nuovi permessi.
@@ -159,6 +271,7 @@ aggiornamento richiede di abilitare una volta "Installa app sconosciute" per ZG 
 - **Lavori** ha ricerca per titolo, cliente, descrizione e città e parte dai lavori attivi. Il modulo di aggiornamento mette stato, avanzamento e note prima dei dettagli; cliente, componenti e orari sono espandibili. Firma e report restano nell'elenco dei lavori completati.
 - **Avvisi** è raggiungibile dalla barra inferiore; archiviazione, ripristino e cancellazione sono nel menu dell'avviso. La cancellazione richiede conferma.
 - **Servizi** raccoglie orari, calendario, richieste, mezzi, consegne e profilo. Il calendario ha colonne fisse, indicazione dei giorni con lavori, ritorno a oggi e apertura diretta della lavorazione.
+- Le schede dei rientri mostrano l'identificativo della lavorazione principale e gli orari pianificati, senza richiedere l'accesso alla scheda principale.
 - **Verifiche** compare in Servizi solo per gli utenti esplicitamente abilitati dal web. L'app serve esclusivamente alla compilazione: apertura di gruppi/tornate per data, ricerca delle schede, correzione di luogo/quadro e dati delle righe, scelta OK/NON OK e **Salva scheda**. Le sezioni sono intestazioni non modificabili. Nessun comando di riordino, aggiunta/eliminazione, duplicazione, spostamento, import/export, PDF o email: la gestione rimane sul web.
 - Le nuove tornate vengono preparate dal web come copie delle precedenti, con esiti vuoti. Android mostra **Da verificare**, non assume OK e permette di salvare anche una compilazione parziale. Tutti gli altri campi rimangono invariati finche il dipendente non li corregge esplicitamente. La data della tornata e' visibile ma non modificabile dall'app.
 - L'archivio Verifiche mostra sedi e tornate in un elenco compatto: nomi senza prefisso "Gruppo:", allineati a sinistra, icona cartella e freccia. Il nome della cartella aperta resta visibile con ritorno al livello precedente o all'archivio. La ricerca include tutto l'archivio e si puo svuotare con un tocco; le schede sono apribili toccando l'intera riga.

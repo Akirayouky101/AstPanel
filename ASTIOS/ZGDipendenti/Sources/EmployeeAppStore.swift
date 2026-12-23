@@ -59,6 +59,20 @@ final class EmployeeAppStore: ObservableObject {
     @Published private(set) var attendanceHistory: [EmployeeAttendance] = []
     @Published private(set) var attendanceHistoryLoading = false
     @Published private(set) var attendanceHistoryError: String?
+    @Published private(set) var attendanceChangesUnread: [EmployeeAttendanceChange] = []
+    @Published private(set) var attendanceEventsUnread: [EmployeeAttendanceEvent] = []
+    @Published private(set) var attendanceChangesHistory: [EmployeeAttendanceChange] = []
+    @Published private(set) var legacyAttendanceHistory: [EmployeeLegacyAttendanceHistory] = []
+    @Published private(set) var attendanceHistoryEvents: [String: [EmployeeAttendanceHistoryEvent]] = [:]
+    @Published private(set) var attendanceChangesError: String?
+    @Published private(set) var attendanceChangesHistoryError: String?
+    @Published private(set) var attendanceChangesLoading = false
+    @Published private(set) var attendanceChangesSaving = false
+    private var loadingAttendanceChangesUnread = false
+    private var attendanceChangesRefreshAgain = false
+    private var attendanceChangesUnreadRequest = UUID()
+    private var attendanceChangesHistoryRequest = UUID()
+    private var attendanceChangesSaveRequest = UUID()
     private var attendanceHistoryRequest = UUID()
     @Published private(set) var tasks: [EmployeeTask] = []
     @Published private(set) var communications: [EmployeeCommunication] = []
@@ -91,6 +105,291 @@ final class EmployeeAppStore: ObservableObject {
     private let pushTokenKey = "zg.employee.ios.push-token"
 
     var shiftState: EmployeeShiftState { EmployeeShiftState(attendance) }
+
+    @Published private(set) var taskWorkState: EmployeeTaskWorkState?
+    @Published private(set) var taskWorkTaskID: UUID?
+    @Published private(set) var taskWorkPending: EmployeeTaskWorkPending?
+    @Published private(set) var taskWorkBusy = false
+    @Published private(set) var taskWorkError: String?
+    private var taskWorkJournal = EmployeeTaskWorkJournal()
+    private var taskWorkGeneration = UUID()
+    private var taskWorkClockUptime: TimeInterval?
+
+    var taskWorkNow: Date? {
+        guard let state = taskWorkState, let taskWorkClockUptime else { return nil }
+        return state.server_now.addingTimeInterval(max(0, ProcessInfo.processInfo.systemUptime - taskWorkClockUptime))
+    }
+
+    private func anchorTaskWorkClock() {
+        taskWorkClockUptime = ProcessInfo.processInfo.systemUptime
+    }
+
+    func invalidateTaskWorkState() {
+        taskWorkState = nil
+    }
+
+    func loadTaskWork(taskID: UUID) async {
+        guard !taskWorkBusy, let profile, let session, let userID = UUID(uuidString: profile.id) else { return }
+        let generation = taskWorkGeneration
+        taskWorkBusy = true
+        taskWorkTaskID = taskID
+        taskWorkState = nil
+        taskWorkError = nil
+        defer { if taskWorkGeneration == generation { taskWorkBusy = false } }
+        do {
+            taskWorkPending = try taskWorkJournal.read(userID: userID)
+            let state = try await service.taskWorkState(taskID: taskID, session: session)
+            guard taskWorkGeneration == generation, self.profile?.id == profile.id else { return }
+            anchorTaskWorkClock()
+            taskWorkState = state
+        } catch {
+            guard taskWorkGeneration == generation, self.profile?.id == profile.id else { return }
+            taskWorkError = "Stato ore effettive non disponibile. Controlli disabilitati: \(error.localizedDescription)"
+        }
+    }
+
+    func performTaskWork(taskID: UUID, action: EmployeeTaskWorkAction?, finished: Bool) async {
+        guard !taskWorkBusy, let profile, let session, let userID = UUID(uuidString: profile.id) else { return }
+        let generation = taskWorkGeneration
+        taskWorkBusy = true
+        taskWorkError = nil
+        var firstAttemptAwaitingResponse = false
+        var receiptVerified = false
+        var journalCleared = false
+        defer { if taskWorkGeneration == generation { taskWorkBusy = false } }
+        do {
+            let pending: EmployeeTaskWorkPending
+            if let saved = try taskWorkJournal.read(userID: userID) {
+                // A retry never derives an action or a new UUID from the current screen.
+                pending = saved
+            } else {
+                guard let action, taskWorkTaskID == taskID, let state = taskWorkState,
+                      state.actions(taskID: taskID, finished: finished).contains(action) else {
+                    throw EmployeeTaskWorkError.invalidState
+                }
+                pending = EmployeeTaskWorkPending(id: UUID(), taskID: taskID, userID: userID, action: action)
+                try taskWorkJournal.save(pending)
+                firstAttemptAwaitingResponse = true
+            }
+            taskWorkPending = pending
+            taskWorkState = nil
+            try await service.taskWorkAction(pending, session: session)
+            receiptVerified = true
+            firstAttemptAwaitingResponse = false
+            guard taskWorkGeneration == generation, self.profile?.id == profile.id else { return }
+            // A verified receipt confirms the action even if assignment revocation prevents a state refresh.
+            try taskWorkJournal.remove(userID: userID)
+            taskWorkPending = nil
+            journalCleared = true
+            let state = try await service.taskWorkState(taskID: taskID, session: session)
+            guard taskWorkGeneration == generation, self.profile?.id == profile.id else { return }
+            taskWorkTaskID = taskID
+            anchorTaskWorkClock()
+            taskWorkState = state
+        } catch {
+            guard taskWorkGeneration == generation, self.profile?.id == profile.id else { return }
+            taskWorkState = nil
+            if receiptVerified {
+                taskWorkError = journalCleared
+                    ? "Timbratura confermata dalla ricevuta. Stato non disponibile; controlli disabilitati finché l'aggiornamento non riesce: \(error.localizedDescription)"
+                    : "Ricevuta verificata, ma diario locale non aggiornato. Richiesta conservata per riprova e controlli bloccati: \(error.localizedDescription)"
+                return
+            }
+            if let rejection = error as? EmployeeTaskWorkRejection {
+                if firstAttemptAwaitingResponse {
+                    do {
+                        try taskWorkJournal.remove(userID: userID)
+                        taskWorkPending = nil
+                        taskWorkError = "Richiesta rifiutata dal database: \(rejection.message) Nessuna timbratura registrata da questa richiesta. Aggiorna lo stato prima di proseguire."
+                    } catch {
+                        taskWorkError = "Richiesta rifiutata dal database, ma impossibile aggiornare il diario locale. Controlli bloccati: \(error.localizedDescription)"
+                    }
+                } else {
+                    // A rolled-back retry does not prove that an earlier, unanswered attempt rolled back.
+                    taskWorkError = "Il database ha rifiutato la riprova: \(rejection.message) L'esito del tentativo precedente resta non confermato; richiesta conservata per verifica e riprova."
+                }
+                return
+            }
+            taskWorkError = "Esito non confermato. Nessuna nuova azione consentita; riprova la stessa richiesta: \(error.localizedDescription)"
+        }
+    }
+
+    private func resetTaskWork() {
+        taskWorkGeneration = UUID()
+        taskWorkState = nil
+        taskWorkTaskID = nil
+        taskWorkPending = nil
+        taskWorkBusy = false
+        taskWorkError = nil
+        taskWorkClockUptime = nil
+    }
+
+    func refreshAttendanceChanges() async {
+        guard let profile, let session else { return }
+        if loadingAttendanceChangesUnread {
+            attendanceChangesRefreshAgain = true
+            return
+        }
+        let request = UUID()
+        attendanceChangesUnreadRequest = request
+        loadingAttendanceChangesUnread = true
+        defer { if attendanceChangesUnreadRequest == request { loadingAttendanceChangesUnread = false } }
+        repeat {
+            attendanceChangesRefreshAgain = false
+            do {
+                let changes = try await service.loadAttendanceChanges(employeeID: profile.id, month: nil, session: session)
+                let events = try await service.unreadAttendanceEvents(session: session)
+                guard self.profile?.id == profile.id, attendanceChangesUnreadRequest == request, !Task.isCancelled else { return }
+                attendanceChangesUnread = changes
+                attendanceEventsUnread = events
+                attendanceChangesError = nil
+            } catch {
+                guard self.profile?.id == profile.id, attendanceChangesUnreadRequest == request, !Task.isCancelled else { return }
+                attendanceChangesError = "Impossibile caricare gli avvisi orari: \(error.localizedDescription)"
+            }
+        } while attendanceChangesRefreshAgain
+    }
+
+    func acknowledgeAttendanceEvent(_ event: EmployeeAttendanceEvent) async {
+        guard let session, let profile else { return }
+        do {
+            try await service.acknowledgeAttendanceEvent(event, session: session)
+            guard self.profile?.id == profile.id, !Task.isCancelled else { return }
+            await refreshAttendanceChanges()
+        } catch {
+            guard self.profile?.id == profile.id, !Task.isCancelled else { return }
+            attendanceChangesError = "Conferma avviso non riuscita: \(error.localizedDescription)"
+        }
+    }
+
+    func acceptAttendanceChange(_ change: EmployeeAttendanceChange) async -> Bool {
+        await performAttendanceAcceptance(change, index: nil)
+    }
+
+    private func performAttendanceAcceptance(_ change: EmployeeAttendanceChange, index: Int?) async -> Bool {
+        guard let profile, let session, !attendanceChangesSaving else { return false }
+        let request = UUID()
+        attendanceChangesSaveRequest = request
+        attendanceChangesSaving = true
+        defer { if attendanceChangesSaveRequest == request { attendanceChangesSaving = false } }
+        let key = "attendance-accept-uncertain:\(profile.id):\(change.id):\(index.map(String.init) ?? "all")"
+        if !UserDefaults.standard.bool(forKey: key) {
+            UserDefaults.standard.set(true, forKey: key)
+            do {
+                if let index {
+                    try await service.decideAttendanceShift(change, index: index, accept: true, note: nil, session: session)
+                } else {
+                    try await service.acceptAttendanceChange(change, session: session)
+                }
+                guard self.profile?.id == profile.id, attendanceChangesSaveRequest == request, !Task.isCancelled else { return false }
+                UserDefaults.standard.removeObject(forKey: key)
+                await refreshAfterAttendanceAcceptance(change)
+                await refreshAttendance()
+                return true
+            } catch {
+                guard self.profile?.id == profile.id, attendanceChangesSaveRequest == request, !Task.isCancelled else { return false }
+            }
+        }
+        do {
+            let current = try await service.loadAttendanceChange(change, employeeID: profile.id, session: session)
+            guard self.profile?.id == profile.id, attendanceChangesSaveRequest == request, !Task.isCancelled else { return false }
+            let accepted: Bool
+            if let index, case .object(let payload)? = current.alignmentPayload,
+               case .object(let decisions)? = payload["shift_decisions"],
+               case .object(let decision)? = decisions[String(index)] {
+                accepted = decision["status"]?.stringValue == "accepted"
+            } else {
+                accepted = index == nil && current.status == "accepted"
+            }
+            UserDefaults.standard.removeObject(forKey: key)
+            await refreshAfterAttendanceAcceptance(change)
+            if accepted {
+                await refreshAttendance()
+                return true
+            }
+            attendanceChangesError = current.status == "pending" && current.revision == change.revision
+                ? "La proposta risulta ancora in sospeso. Attendi qualche istante e riprova."
+                : "La proposta è cambiata. Aggiorna lo storico e chiedi all’ufficio una nuova proposta."
+        } catch {
+            guard self.profile?.id == profile.id, attendanceChangesSaveRequest == request, !Task.isCancelled else { return false }
+            attendanceChangesError = "Non è stato possibile verificare la conferma. Controlla la connessione e riprova la verifica."
+        }
+        return false
+    }
+
+    private func refreshAfterAttendanceAcceptance(_ change: EmployeeAttendanceChange) async {
+        #if DEBUG
+        let started = ProcessInfo.processInfo.systemUptime
+        NSLog("AttendanceAccept fase=ricaricamento_successivo id=%@ revisione=%d utc=%@ inizio",
+              change.id, change.revision, ISO8601DateFormatter().string(from: Date()))
+        #endif
+        await refreshAttendanceChanges()
+        #if DEBUG
+        NSLog("AttendanceAccept fase=ricaricamento_successivo id=%@ revisione=%d utc=%@ durata_ms=%d esito=%@",
+              change.id, change.revision, ISO8601DateFormatter().string(from: Date()),
+              Int((ProcessInfo.processInfo.systemUptime - started) * 1000), attendanceChangesError == nil ? "completato" : "fallito")
+        #endif
+    }
+
+    func decideAttendanceShift(_ change: EmployeeAttendanceChange, index: Int, accept: Bool, note: String? = nil) async -> Bool {
+        if accept { return await performAttendanceAcceptance(change, index: index) }
+        guard let session, !attendanceChangesSaving else { return false }
+        let request = UUID()
+        attendanceChangesSaveRequest = request
+        attendanceChangesSaving = true
+        defer { if attendanceChangesSaveRequest == request { attendanceChangesSaving = false } }
+        do {
+            try await service.decideAttendanceShift(change, index: index, accept: accept, note: note, session: session)
+            guard attendanceChangesSaveRequest == request, !Task.isCancelled else { return false }
+            await refreshAttendanceChanges()
+            return true
+        } catch {
+            guard attendanceChangesSaveRequest == request, !Task.isCancelled else { return false }
+            attendanceChangesError = "Decisione non riuscita: \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    func requestAttendanceCorrection(attendanceID: String?, proposal: EmployeeAttendanceChange?,
+                                     values: [String: Any], note: String) async -> Bool {
+        guard let session, !attendanceChangesSaving else { return false }
+        let request = UUID()
+        attendanceChangesSaveRequest = request
+        attendanceChangesSaving = true
+        defer { if attendanceChangesSaveRequest == request { attendanceChangesSaving = false } }
+        do {
+            try await service.requestAttendanceCorrection(attendanceID: attendanceID, proposal: proposal,
+                                                          values: values, note: note, session: session)
+            guard attendanceChangesSaveRequest == request, !Task.isCancelled else { return false }
+            await refreshAttendanceChanges()
+            return true
+        } catch {
+            guard attendanceChangesSaveRequest == request, !Task.isCancelled else { return false }
+            attendanceChangesError = "Richiesta non riuscita: \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    func loadAttendanceChangesHistory(month: Date) async {
+        guard let profile, let session else { return }
+        let request = UUID()
+        attendanceChangesHistoryRequest = request
+        attendanceChangesLoading = true
+        defer { if attendanceChangesHistoryRequest == request { attendanceChangesLoading = false } }
+        do {
+            let changes = try await service.loadAttendanceChanges(employeeID: profile.id, month: month, session: session)
+            let events = try await service.attendanceHistoryEvents(proposals: changes, session: session)
+            let legacy = try await service.legacyAttendanceHistory(month: month, session: session)
+            guard self.profile?.id == profile.id, attendanceChangesHistoryRequest == request, !Task.isCancelled else { return }
+            attendanceChangesHistory = changes
+            legacyAttendanceHistory = legacy
+            attendanceHistoryEvents = Dictionary(grouping: events, by: \.proposalID)
+            attendanceChangesHistoryError = nil
+        } catch {
+            guard self.profile?.id == profile.id, attendanceChangesHistoryRequest == request, !Task.isCancelled else { return }
+            attendanceChangesHistoryError = "Impossibile caricare le modifiche: \(error.localizedDescription)"
+        }
+    }
 
     func restoreSession() async {
         guard profile == nil, !isLoading else { return }
@@ -583,13 +882,24 @@ final class EmployeeAppStore: ObservableObject {
         }
     }
 
-    func updateTask(_ task: EmployeeTask, progress: Int, status: String, notes: String,
+    func attendanceReport(month: Date) async throws -> (String, [EmployeeAttendance]) {
+        guard let profile, let session else {
+            throw EmployeeServiceError.requestFailed("Sessione non disponibile.")
+        }
+        let entries = try await service.loadAttendance(employeeID: profile.id, month: month, session: session)
+        guard self.profile?.id == profile.id, self.session?.accessToken == session.accessToken else {
+            throw EmployeeServiceError.requestFailed("La sessione è cambiata. Riprova.")
+        }
+        return (profile.displayName, entries)
+    }
+
+    func updateTask(_ task: EmployeeTask, notes: String,
                     startTime: String, endTime: String) async -> Bool {
         guard let session else { return false }
         isSaving = true
         defer { isSaving = false }
         do {
-            try await service.updateTask(task, progress: progress, status: status, notes: notes,
+            try await service.updateTask(task, notes: notes,
                                          startTime: startTime, endTime: endTime, session: session)
             tasks = try await service.loadTasks(employeeID: profile?.id ?? "", session: session)
             errorMessage = nil
@@ -698,6 +1008,7 @@ final class EmployeeAppStore: ObservableObject {
             }
         }
         await service.signOut(session: session)
+        resetTaskWork()
         profile = nil
         attendance = nil
         openAttendance = []
@@ -712,6 +1023,20 @@ final class EmployeeAppStore: ObservableObject {
         attendanceHistoryRequest = UUID()
         attendanceHistoryLoading = false
         attendanceHistoryError = nil
+        attendanceChangesUnread = []
+        attendanceEventsUnread = []
+        attendanceChangesUnreadRequest = UUID()
+        attendanceChangesRefreshAgain = false
+        loadingAttendanceChangesUnread = false
+        attendanceChangesHistory = []
+        legacyAttendanceHistory = []
+        attendanceHistoryEvents = [:]
+        attendanceChangesHistoryRequest = UUID()
+        attendanceChangesLoading = false
+        attendanceChangesSaveRequest = UUID()
+        attendanceChangesSaving = false
+        attendanceChangesError = nil
+        attendanceChangesHistoryError = nil
         tasks = []
         communications = []
         requests = []

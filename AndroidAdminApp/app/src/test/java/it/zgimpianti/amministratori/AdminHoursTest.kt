@@ -189,8 +189,8 @@ class AdminHoursTest {
                     }
                     assertEquals("2026-12-01T10:00:00Z", fields.text("expected_updated_at"))
                     return buildJsonObject {
-                        put("record", JsonObject(row + ("stato" to JsonPrimitive("approved"))))
-                        put("message", "Timbratura approvata.")
+                        put("proposal_id", "proposal")
+                        put("message", "Decisione proposta.")
                     }
                 }
             }
@@ -200,15 +200,15 @@ class AdminHoursTest {
             var saved = false
             model.decideHours(row, "approved", "") { saved = true }
             assertTrue(saved)
-            assertTrue(model.state.value.hoursData.wkRows("pending").isEmpty())
-            assertEquals("approved", model.state.value.hoursData.wkRows("records").single().text("stato"))
-            assertEquals("approved", model.state.value.hoursData.wkRows("daily").single().text("stato"))
-            assertEquals("Timbratura approvata.", model.state.value.notice)
+            assertEquals(row, model.state.value.hoursData.wkRows("pending").single())
+            assertEquals(row, model.state.value.hoursData.wkRows("records").single())
+            assertTrue(model.state.value.hoursDataStale)
+            assertEquals("Decisione proposta.", model.state.value.notice)
             assertNotNull(model.state.value.error)
         } finally { Dispatchers.resetMain() }
     }
 
-    @Test fun deletionRemovesAllLocalRowsWhenRefreshFails() = runTest {
+    @Test fun deletionProposalKeepsLocalRowsWhenRefreshFails() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         try {
             val fake = FakeRepository(AdminUser("u", "A", "B", "a@example.test", ruolo = "tecnico", stato = "attivo"))
@@ -225,22 +225,24 @@ class AdminHoursTest {
                     }
                     assertEquals("hours-delete", action)
                     assertEquals("2026-12-01T10:00:00Z", fields.text("expected_updated_at"))
+                    assertEquals("Turno errato", fields.text("reason"))
                     deleted = true
-                    return buildJsonObject { put("id", "r"); put("message", "Timbratura eliminata.") }
+                    return buildJsonObject { put("proposal_id", "proposal"); put("message", "Eliminazione proposta.") }
                 }
             }
             val model = AdminViewModel(repository)
             model.openHours("2026-12-01", "2026-12-31")
             var callback = false
-            model.deleteHours(row) { callback = true }
+            model.deleteHours(row, "Turno errato") { callback = true }
             assertTrue(callback)
-            listOf("records", "pending", "daily").forEach { assertTrue(model.state.value.hoursData.wkRows(it).isEmpty()) }
-            assertEquals("Timbratura eliminata.", model.state.value.notice)
+            assertEquals(row, model.state.value.hoursData.wkRows("records").single())
+            assertTrue(model.state.value.hoursDataStale)
+            assertEquals("Eliminazione proposta.", model.state.value.notice)
             assertNotNull(model.state.value.error)
         } finally { Dispatchers.resetMain() }
     }
 
-    @Test fun editRetainsSavedRecordAndHidesStaleTotalsWhenRefreshFails() = runTest {
+    @Test fun proposalKeepsOriginalRecordWhenRefreshFails() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         try {
             val fake = FakeRepository(AdminUser("u", "A", "B", "a@example.test", ruolo = "tecnico", stato = "attivo"))
@@ -257,7 +259,7 @@ class AdminHoursTest {
                     }
                     "hours-edit" -> {
                         edited = true
-                        buildJsonObject { put("record", JsonObject(row + ("note" to JsonPrimitive("Corretto")))); put("message", "Timbratura modificata.") }
+                        buildJsonObject { put("proposal_id", "proposal"); put("message", "Proposta inviata.") }
                     }
                     else -> error("Operazione inattesa")
                 }
@@ -267,10 +269,10 @@ class AdminHoursTest {
             var callback = false
             model.editHours(buildJsonObject { put("id", "r") }) { callback = true }
             assertTrue(callback)
-            assertEquals("Corretto", model.state.value.hoursData.wkRows("records").single().text("note"))
+            assertEquals(row, model.state.value.hoursData.wkRows("records").single())
             assertTrue(model.state.value.hoursDataStale)
             assertNotNull(model.state.value.error)
-            assertEquals("Timbratura modificata.", model.state.value.notice)
+            assertEquals("Proposta inviata.", model.state.value.notice)
         } finally { Dispatchers.resetMain() }
     }
 }

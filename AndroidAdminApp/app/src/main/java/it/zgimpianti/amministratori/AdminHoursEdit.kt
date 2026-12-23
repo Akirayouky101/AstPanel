@@ -27,7 +27,7 @@ internal fun EditHoursDialog(record: JsonObject, busy: Boolean, serverError: Str
     var error by rememberSaveable(id) { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text("Modifica timbratura") },
+        title = { Text("Proponi modifica timbratura") },
         text = {
             Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(day, { day = it }, label = { Text("Data ingresso (AAAA-MM-GG)") }, enabled = !busy)
@@ -42,7 +42,7 @@ internal fun EditHoursDialog(record: JsonObject, busy: Boolean, serverError: Str
                 ChoiceField("Tipo", type, listOf("normale", "straordinario", "permesso", "ferie", "malattia", "trasferta"), !busy) { type = it }
                 OutlinedTextField(note, { if (it.length <= 2000) note = it }, label = { Text("Note") }, enabled = !busy)
                 OutlinedTextField(reason, { if (it.length <= 500) reason = it }, label = { Text("Motivo modifica") }, enabled = !busy)
-                Text("Le modifiche sono registrate nello storico. Se la risposta si interrompe, aggiorna prima di riprovare.")
+                Text("Gli orari originali restano validi fino all'accettazione del dipendente. Se la risposta si interrompe, verifica prima di riprovare.")
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 serverError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
@@ -63,7 +63,7 @@ internal fun EditHoursDialog(record: JsonObject, busy: Boolean, serverError: Str
                 put("pausa_inizio", breakStart); put("pausa_fine", breakEnd); put("remove_break", removeBreak)
                 put("tipo", type); put("note", note); put("motivo", reason)
             })
-        }) { Text("Salva") } },
+        }) { Text("Invia proposta") } },
         dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Annulla") } }
     )
 }

@@ -13,6 +13,11 @@
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="../supabase-client.js"></script>
     <script src="auth-helper.js"></script>
+    <script src="/verification-access.js"></script>
+    <script src="../verification-uppercase.js"></script>
+    <script src="../verification-leave-guard.js"></script>
+    <script src="verifiche-clienti.js"></script>
+    <script src="verifiche-lampade.js"></script>
     <style>
         body { font-family: 'Inter', 'Helvetica Neue', Arial, sans-serif; }
         .badge-conforme     { background:#d1fae5;color:#065f46;border:1px solid #a7f3d0; }
@@ -30,11 +35,17 @@
 
         /* ── Flatpickr green theme ── */
         .flatpickr-calendar {
+            box-sizing:content-box !important;
             border-radius:16px !important;
             border:2px solid #bbf7d0 !important;
             box-shadow:0 12px 40px rgba(22,163,74,.18) !important;
             font-family:inherit !important;
             padding:6px !important;
+        }
+        @media (max-width:340px) {
+            .sheet-page #tipoVerificaOptions { flex-wrap:wrap; }
+            .flatpickr-calendar { padding:0 !important; }
+            .flatpickr-calendar.open { left:4px !important; right:auto !important; }
         }
         .flatpickr-day.selected, .flatpickr-day.selected:hover {
             background:#16a34a !important;
@@ -49,8 +60,8 @@
             background:#16a34a !important;
             color:#fff !important;
             fill:#fff !important;
-            border-radius:12px 12px 0 0 !important;
         }
+        .flatpickr-months .flatpickr-month { border-radius:12px 12px 0 0 !important; }
         .flatpickr-current-month .flatpickr-monthDropdown-months,
         .flatpickr-current-month input.cur-year {
             color:#fff !important;
@@ -64,9 +75,35 @@
         .flatpickr-input { cursor:pointer !important; }
         .form-label { display:block; font-size:12px; font-weight:700; color:#6b7280;
                       text-transform:uppercase; letter-spacing:.4px; margin-bottom:6px; }
+        body.sheet-page > :not(#verificaModal):not(#marcaModal):not(#_copiaMenu):not(#toast):not(.flatpickr-calendar):not(script) { display:none !important; }
+        .sheet-page #verificaModal:not(.hidden) { position:static; display:block; padding:16px; background:transparent; backdrop-filter:none; }
+        .sheet-page #verificaModal > div { max-width:72rem; max-height:none; overflow:visible; margin:auto; }
+        .sheet-page #verificaModal .sheet-header { position:static; }
+        .sheet-page #subjectInputs, .sheet-page #datiCliente, .sheet-page .modal-only { display:none !important; }
+        .sheet-page #sheetSubject, .sheet-page .sheet-only { display:block !important; }
+        .sheet-page #sheetActions { justify-content:space-between; flex-wrap:wrap; }
+        .lampade-head, .lampade-row { display:grid; grid-template-columns:0.65fr 1.15fr 1.15fr 1.25fr 0.75fr 0.9fr 1.25fr 0.75fr 0.9fr 48px; gap:4px; align-items:center; padding:4px; }
+        .lampade-head { background:#f0fdf4; color:#166534; font-size:10px; font-weight:700; }
+        .lampade-head span, .lampade-row > div { min-width:0; }
+        .lampade-row { border-top:1px solid #f3f4f6; }
+        .lampade-row input, .lampade-row select, .lampade-row .lampade-choice { width:100%; min-width:0; height:28px; padding:3px 4px; border:1px solid #e5e7eb; border-radius:4px; background:white; color:#1f2937; font-size:11px; }
+        .lampade-row .lampade-choice { overflow:hidden; text-align:left; text-overflow:ellipsis; white-space:nowrap; }
+        .lampade-row input:focus, .lampade-row select:focus, .lampade-row button:focus-visible { outline:2px solid #86efac; }
+        .lampade-mobile-label { display:none; }
+        @media (max-width:850px) {
+            .lampade-head { display:none; }
+            .lampade-row { grid-template-columns:repeat(2,minmax(0,1fr)); padding:8px; gap:6px; }
+            .lampade-mobile-label { display:block; font-size:10px; color:#166534; font-weight:700; }
+            .lampade-row .lampade-wide { grid-column:1 / -1; }
+            .lampade-row .lampade-remove { grid-column:1 / -1; text-align:right; }
+        }
     </style>
 </head>
 <body class="bg-gray-50 min-h-screen">
+<script>
+    const sheetParams = new URLSearchParams(location.search);
+    if (sheetParams.get('vista') === 'scheda' && ['azienda', 'privato'].includes(sheetParams.get('settore'))) document.body.classList.add('sheet-page');
+</script>
     <nav class="panel-topbar" aria-label="Navigazione principale"><a href="/admin-functional.html"><span aria-hidden="true">←</span> Torna alla Dashboard</a></nav>
 
 <!-- ── Header ── -->
@@ -80,9 +117,9 @@
             <div>
                 <h1 class="text-xl font-bold flex items-center gap-2">
                     <i class="fas fa-clipboard-check"></i>
-                    Verifiche Semestrali — Comuni
+                    <span id="titoloSettore">Verifiche Semestrali — Comuni</span>
                 </h1>
-                <p class="text-green-100 text-sm mt-0.5">Registro delle verifiche periodiche presso enti comunali</p>
+                <p id="descrizioneSettore" class="text-green-100 text-sm mt-0.5">Registro delle verifiche periodiche presso enti comunali</p>
             </div>
         </div>
         <div class="flex items-center gap-3">
@@ -114,7 +151,7 @@
 <div id="navBreadcrumb" class="hidden max-w-7xl mx-auto px-4 pt-3">
     <div class="flex items-center gap-2 text-sm">
         <button onclick="setNavView('comuni')" class="text-green-700 hover:text-green-900 font-semibold flex items-center gap-1">
-            <i class="fas fa-landmark text-xs"></i> Comuni
+            <i class="fas fa-landmark text-xs"></i> <span id="breadSettore">Comuni</span>
         </button>
         <span id="breadComune" class="hidden items-center gap-2 text-gray-400">
             <i class="fas fa-chevron-right text-xs"></i>
@@ -138,7 +175,7 @@
 <div id="luoghiView" class="hidden max-w-7xl mx-auto px-4 py-4">
     <div class="flex items-center justify-between mb-4">
         <h3 class="font-bold text-gray-800 text-lg" id="luoghiTitle">Luoghi</h3>
-        <button onclick="apriAggiungiLuogo()" class="flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-xl font-bold text-sm hover:bg-green-700 transition">
+        <button id="aggiungiLuogoBtn" onclick="apriAggiungiLuogo()" class="flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-xl font-bold text-sm hover:bg-green-700 transition">
             <i class="fas fa-plus"></i> Aggiungi Luogo
         </button>
     </div>
@@ -358,12 +395,12 @@
 <div id="verificaModal" class="hidden fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4 backdrop-blur-sm">
     <div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto fade-in" style="scrollbar-width:none">
         <!-- Header modal -->
-        <div class="bg-gradient-to-r from-green-700 to-emerald-600 text-white px-6 py-5 rounded-t-2xl flex items-center justify-between sticky top-0 z-10">
+        <div class="sheet-header bg-gradient-to-r from-green-700 to-emerald-600 text-white px-6 py-5 rounded-t-2xl flex items-center justify-between sticky top-0 z-10">
             <div>
                 <h2 class="text-lg font-bold" id="modalTitle">Nuova Verifica</h2>
-                <p class="text-green-100 text-xs mt-0.5">Verifiche Semestrali – Comune</p>
+                <p id="modalSettore" class="text-green-100 text-xs mt-0.5">Verifiche Semestrali – Comune</p>
             </div>
-            <button onclick="closeModal()" class="hover:bg-white/20 p-2 rounded-full transition">
+            <button onclick="closeModal()" class="modal-only hover:bg-white/20 p-2 rounded-full transition">
                 <i class="fas fa-times text-lg"></i>
             </button>
         </div>
@@ -372,11 +409,15 @@
         <div class="px-6 py-6 space-y-5">
             <input type="hidden" id="verificaId">
             <input type="hidden" id="tipoVerifica" value="semestrale">
+            <div id="sheetSubject" class="hidden rounded-2xl border border-gray-200 bg-gray-50 p-4">
+                <p class="form-label">Soggetto e sede</p>
+                <p id="sheetSubjectText" class="font-bold text-gray-800"></p>
+            </div>
 
             <!-- Tipo -->
             <div>
                 <label class="form-label">Tipo Verifica</label>
-                <div class="flex gap-3">
+                <div id="tipoVerificaOptions" class="flex gap-3">
                     <label class="flex items-center gap-2 cursor-pointer px-4 py-2.5 rounded-xl border-2 border-green-200 bg-green-50 flex-1 justify-center font-semibold text-green-800">
                         <input type="radio" name="tipoVer" value="semestrale" checked
                                onchange="document.getElementById('tipoVerifica').value='semestrale';ricalcolaProssima()">
@@ -399,24 +440,34 @@
             </div>
 
             <!-- Riga: Comune + Luogo collegato -->
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div id="subjectInputs" class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                     <label class="form-label" for="f_comune">
-                        <i class="fas fa-landmark mr-1 text-green-600"></i>Comune *
+                        <i class="fas fa-landmark mr-1 text-green-600"></i><span id="labelCliente">Comune</span> *
                     </label>
+                    <input id="cercaCliente" type="search" class="form-input hidden mb-2" placeholder="Cerca cliente..." oninput="filtraClienti()">
                     <select id="f_comune" class="form-input" required onchange="onComuneChange(this.value)">
                         <option value="">— Seleziona Comune —</option>
                     </select>
                 </div>
                 <div>
                     <label class="form-label" for="f_luogo">
-                        <i class="fas fa-school mr-1 text-green-600"></i>Struttura / Scuola collegata
+                        <i class="fas fa-school mr-1 text-green-600"></i><span id="labelLuogo">Struttura / Scuola collegata</span>
                     </label>
                     <select id="f_luogo" class="form-input" onchange="onLuogoChange(this.value)">
                         <option value="">— Prima seleziona un Comune —</option>
                     </select>
-                    <p class="text-xs text-gray-400 mt-1">Seleziona dal comune scelto, oppure lascia vuoto per compilare manualmente l'ubicazione</p>
+                    <p id="aiutoLuogo" class="text-xs text-gray-400 mt-1">Seleziona dal comune scelto, oppure lascia vuoto per compilare manualmente l'ubicazione</p>
                 </div>
+            </div>
+
+            <div id="datiCliente" class="hidden grid grid-cols-1 md:grid-cols-2 gap-4">
+                <label id="campoRagione"><span class="form-label">Ragione sociale</span><input id="f_ragione" class="form-input"></label>
+                <label id="campoPartita"><span class="form-label">Partita IVA</span><input id="f_partita" class="form-input"></label>
+                <label id="campoReferente"><span class="form-label">Referente</span><input id="f_referente" class="form-input"></label>
+                <label id="campoSedeLegale"><span class="form-label">Sede legale</span><input id="f_sede_legale" class="form-input"></label>
+                <label id="campoNome"><span class="form-label">Nome</span><input id="f_nome" class="form-input"></label>
+                <label id="campoCognome"><span class="form-label">Cognome</span><input id="f_cognome" class="form-input"></label>
             </div>
 
             <!-- Riga: Data verifica + Prossima verifica -->
@@ -500,6 +551,8 @@
                 <p class="text-xs text-gray-400 mt-2">Clicca sull'esito per alternare OK / NON OK</p>
             </div>
 
+            <div id="lampadeModule" class="hidden rounded-xl border border-green-200 bg-white p-3 sm:p-4"></div>
+
             <!-- Note full width -->
             <div>
                 <label class="form-label" for="f_note">
@@ -510,9 +563,10 @@
         </div>
 
         <!-- Footer -->
-        <div class="px-6 pb-6 flex justify-end gap-3">
-            <button onclick="closeModal()"
-                    class="px-5 py-2.5 border-2 border-gray-200 rounded-xl text-gray-600 font-semibold hover:bg-gray-50 transition">
+        <div id="sheetActions" class="px-6 pb-6 flex justify-end gap-3">
+            <a id="sheetBack" class="sheet-only hidden px-5 py-2.5 border-2 border-gray-200 rounded-xl text-gray-600 font-semibold" href="#">Torna al soggetto</a>
+            <button type="button" class="sheet-only hidden px-5 py-2.5 border-2 border-blue-200 rounded-xl text-blue-700 font-semibold" onclick="stampaSchedaSalvata()">Stampa scheda salvata</button>
+            <button onclick="closeModal()" class="modal-only px-5 py-2.5 border-2 border-gray-200 rounded-xl text-gray-600 font-semibold hover:bg-gray-50 transition">
                 Annulla
             </button>
             <button onclick="salvaVerifica()"
@@ -533,15 +587,66 @@
 
 <script>
     const db = window.supabase;
+    const requestedSector = new URLSearchParams(window.location.search).get('settore');
+    const settore = ['azienda', 'privato'].includes(requestedSector) ? requestedSector : 'comune';
+    const settoreLabel = settore === 'azienda' ? 'Azienda' : settore === 'privato' ? 'Privato' : 'Comune';
+    const sheetMode = settore !== 'comune' && sheetParams.get('vista') === 'scheda';
+    let editorSnapshot = null;
+    let sheetSaving = false;
+    let sheetPrintReady = false;
     let currentUser = null;
     let verifiche = [];
     let comuni = [];
     let currentTipo = 'semestrale';
     let fpData, fpProssima;
+    const lampadeModule = sheetMode ? VerificheLampade.create(document.getElementById('lampadeModule')) : null;
+    if (lampadeModule) document.getElementById('lampadeModule').classList.remove('hidden');
+    const verificationGuard = VerificationLeaveGuard.create(() => ({
+        fields: ['tipoVerifica', 'f_lotto', 'f_comune', 'f_luogo', 'f_ragione', 'f_partita', 'f_referente',
+            'f_sede_legale', 'f_nome', 'f_cognome', 'f_indirizzo', 'f_quadro', 'f_note', 'quadroNuovaVoce']
+            .map(id => document.getElementById(id).value),
+        dates: [fpData, fpProssima].map(fp => [fp.element.value, fp.altInput.value]),
+        rows: _righe,
+        lampade: lampadeModule?.snapshot() ?? null,
+        lampadePendingModel: lampadeModule?.pendingModel() ?? '',
+        codes: [...document.querySelectorAll('#righeContainer input[id^="codiceInput-"]')].map(input => input.value),
+        brand: document.getElementById('marcaModal').classList.contains('hidden')
+            ? '' : document.getElementById('marcaModalNuova').value
+    }));
+    const noteGuard = VerificationLeaveGuard.create(() => document.getElementById('noteText').value);
 
     // ── Init ──
     document.addEventListener('DOMContentLoaded', async () => {
+        VerificationUppercase.bind(document, '#f_lotto, #f_ragione, #f_partita, #f_referente, #f_sede_legale, #f_nome, #f_cognome, #f_indirizzo, #f_note, #noteText, #quadroNuovaVoce, #marcaModalNuova, #righeContainer input[type="text"]');
         if (!await window.AuthHelper.requireLogin()) return;
+        if (settore !== 'comune') {
+            try {
+                if (!await window.VerificationAccess.allowed(db)) {
+                    document.body.textContent = 'Accesso alle Verifiche non abilitato.';
+                    return;
+                }
+            } catch (error) {
+                document.body.textContent = 'Impossibile verificare l’abilitazione Verifiche. Ricaricare la pagina.';
+                console.error('Verifica abilitazione fallita:', error);
+                return;
+            }
+            document.title = `Verifiche Semestrali – ${settoreLabel} · AST Panel`;
+            document.getElementById('titoloSettore').textContent = `Verifiche Semestrali — ${settoreLabel}`;
+            document.getElementById('descrizioneSettore').textContent = 'Registro delle verifiche periodiche';
+            document.getElementById('modalSettore').textContent = `Verifiche periodiche – ${settoreLabel}`;
+            document.getElementById('searchQuery').placeholder = 'Cerca per cliente, ubicazione, codice…';
+            document.getElementById('breadSettore').textContent = settore === 'azienda' ? 'Aziende' : 'Privati';
+            document.getElementById('labelCliente').textContent = settoreLabel;
+            document.getElementById('labelLuogo').textContent = 'Sede / luogo della verifica';
+            document.getElementById('aiutoLuogo').textContent = 'Scegli una sede registrata oppure modifica l’indirizzo sulla scheda.';
+            document.getElementById('cercaCliente').classList.remove('hidden');
+            document.getElementById('datiCliente').classList.remove('hidden');
+            document.getElementById('aggiungiLuogoBtn').classList.add('hidden');
+            ['campoRagione', 'campoPartita', 'campoReferente', 'campoSedeLegale'].forEach(id =>
+                document.getElementById(id).classList.toggle('hidden', settore !== 'azienda'));
+            ['campoNome', 'campoCognome'].forEach(id =>
+                document.getElementById(id).classList.toggle('hidden', settore !== 'privato'));
+        }
         currentUser = window.AuthHelper.getCurrentUser();
         document.getElementById('userName').textContent = `${currentUser.nome} ${currentUser.cognome}`;
 
@@ -574,13 +679,95 @@
         initQuadroPicker();
         initMarche();
 
-        await Promise.all([loadComuni(), loadVerifiche()]);
+        const [, sheetsLoaded] = await Promise.all([loadComuni(), loadVerifiche(), sheetMode ? checkLampadeSchema() : Promise.resolve()]);
         populateAnnoFilter();
-        setNavView('comuni'); // parte dalla vista comuni
+        if (sheetMode) {
+            document.getElementById('sheetBack').href = `verifiche-soggetto.html?settore=${settore}`;
+            const id = sheetParams.get('id');
+            if (!sheetsLoaded) { showSheetError('Impossibile caricare le verifiche. Riprova dalla pagina del soggetto.'); return; }
+            if (id) {
+                if (!verifiche.some(v => v.id === id)) { showSheetError('Verifica non trovata o non accessibile.'); return; }
+                modificaVerifica(id);
+            } else {
+                let draft;
+                try { draft = JSON.parse(sessionStorage.getItem(`verifiche-soggetto-${settore}`) || 'null'); }
+                catch (error) { console.error('Dati soggetto non validi:', error); }
+                if (!draft?.client_id || !comuni.some(c => c.id === draft.client_id)) {
+                    showSheetError('Seleziona prima un cliente dalla pagina del soggetto.');
+                    return;
+                }
+                openModal();
+                document.getElementById('f_comune').value = draft.client_id;
+                setEditorSubject(draft);
+                verificationGuard.start();
+            }
+        } else {
+            setNavView('comuni');
+        }
     });
+
+    async function checkLampadeSchema() {
+        try {
+            const { error } = await db.from('verifiche').select('lampade_emergenza').limit(1);
+            if (error) throw error;
+            lampadeModule.setAvailability(true);
+        } catch (error) {
+            console.error('Registro lampade non disponibile:', error);
+            const missing = ['42703', 'PGRST204'].includes(error.code);
+            lampadeModule.setAvailability(false, missing
+                ? 'Per aggiungere il registro è necessaria la migrazione add-lampade-emergenza-verifiche.sql.'
+                : `Impossibile verificare il registro lampade: ${error.message}`);
+        }
+    }
+
+    function showSheetError(message) {
+        const modal = document.getElementById('verificaModal');
+        modal.classList.remove('hidden');
+        modal.replaceChildren();
+        const box = document.createElement('div');
+        box.className = 'bg-white rounded-2xl p-6';
+        const text = document.createElement('p');
+        text.textContent = message;
+        const back = document.createElement('a');
+        back.href = `verifiche-soggetto.html?settore=${settore}`;
+        back.className = 'block mt-4 text-green-700 underline';
+        back.textContent = 'Torna al soggetto';
+        box.append(text, back);
+        modal.appendChild(box);
+    }
+
+    function setEditorSubject(snapshot) {
+        editorSnapshot = { ...snapshot };
+        setClienteSnapshot(editorSnapshot);
+        const name = editorSnapshot.ragione_sociale || [editorSnapshot.nome, editorSnapshot.cognome].filter(Boolean).join(' ');
+        document.getElementById('sheetSubjectText').textContent =
+            [name, editorSnapshot.sede_nome, editorSnapshot.luogo_nome].filter(Boolean).join(' · ');
+    }
+
+    function stampaSchedaSalvata() {
+        const id = document.getElementById('verificaId').value;
+        if (!id) { showToast('⚠️ Salva la verifica prima di stamparla.', 'warning'); return; }
+        if (!sheetPrintReady) { showToast('❌ Impossibile stampare: ricarica la verifica salvata.', 'error'); return; }
+        stampaVerifica(id);
+    }
 
     // ── Carica comuni ──
     async function loadComuni() {
+        if (settore !== 'comune') {
+            const clients = [];
+            for (let start = 0; ; start += 1000) {
+                const { data, error } = await db.from('clients').select('*').order('id').range(start, start + 999);
+                if (error) { showToast('❌ Errore caricamento clienti: ' + error.message, 'error'); return; }
+                clients.push(...data);
+                if (data.length < 1000) break;
+            }
+            comuni = clients.filter(c => VerificheClienti.typeOf(c) === settore);
+            filtraClienti();
+            const fc = document.getElementById('filterComune');
+            fc.replaceChildren(new Option('Tutti i clienti', ''));
+            comuni.forEach(c => fc.add(new Option(VerificheClienti.nameOf(c, settore), c.id)));
+            return;
+        }
         const { data } = await db.from('clients')
             .select('id, nome, cognome, ragione_sociale, tipo_cliente')
             .eq('tipo_cliente', 'comune')
@@ -607,6 +794,112 @@
     // ── Carica strutture/scuole collegate al comune selezionato ──
     let _comuneCorrente = null;
     let _struttureMap = {};
+    let clientSelectionVersion = 0;
+    let clientLocationsLoading = false;
+    let clientLocationsError = false;
+
+    function sheetClientName(sheet) {
+        if (settore !== 'comune' && sheet.cliente_snapshot) {
+            const s = sheet.cliente_snapshot;
+            return s.ragione_sociale || [s.nome, s.cognome].filter(Boolean).join(' ') || 'Cliente';
+        }
+        return sheet.cliente?.ragione_sociale || sheet.luogo_nome || '—';
+    }
+
+    function escapeClientHtml(value) {
+        return String(value || '').replace(/[&<>"']/g, c =>
+            ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]);
+    }
+
+    function filtraClienti() {
+        const select = document.getElementById('f_comune');
+        const selected = select.value;
+        const search = document.getElementById('cercaCliente').value;
+        select.replaceChildren(new Option(`— Seleziona ${settoreLabel} —`, ''));
+        comuni.filter(c => VerificheClienti.match(c, settore, search) || c.id === selected).forEach(c => {
+            const name = VerificheClienti.nameOf(c, settore);
+            const option = new Option(name, c.id);
+            option.dataset.nome = name;
+            select.add(option);
+        });
+        select.value = selected;
+    }
+
+    function setClienteSnapshot(snapshot) {
+        const fields = { nome:'f_nome', cognome:'f_cognome', ragione_sociale:'f_ragione',
+            partita_iva:'f_partita', referente:'f_referente', sede_legale:'f_sede_legale', indirizzo:'f_indirizzo' };
+        Object.entries(fields).forEach(([key, id]) => { document.getElementById(id).value = snapshot?.[key] || ''; });
+    }
+
+    function collectClienteSnapshot() {
+        const field = id => document.getElementById(id).value.trim();
+        const location = document.getElementById('f_luogo');
+        return {
+            nome: field('f_nome'), cognome: field('f_cognome'), ragione_sociale: field('f_ragione'),
+            partita_iva: field('f_partita'), referente: field('f_referente'), sede_legale: field('f_sede_legale'),
+            indirizzo: field('f_indirizzo'), luogo_nome: location.selectedOptions[0]?.dataset.nome || '',
+            luogo_id: location.selectedOptions[0]?.dataset.luogoId || null
+        };
+    }
+
+    async function selectCliente(id, savedSnapshot = null) {
+        const version = ++clientSelectionVersion;
+        clientLocationsLoading = false;
+        clientLocationsError = false;
+        const select = document.getElementById('f_luogo');
+        select.replaceChildren(new Option('— Seleziona una sede —', ''));
+        _struttureMap = {};
+        const client = comuni.find(c => c.id === id);
+        if (!client && !savedSnapshot) { setClienteSnapshot(null); return; }
+        const snapshot = savedSnapshot || VerificheClienti.snapshot(client, settore);
+        setClienteSnapshot(snapshot);
+        const addLocation = (value, label, address, locationId = '') => {
+            const option = new Option(label, value);
+            option.dataset.nome = label;
+            option.dataset.luogoId = locationId;
+            select.add(option);
+            _struttureMap[value] = { indirizzo_completo: address };
+        };
+        if (client) {
+            const address = VerificheClienti.addressOf(client);
+            if (address) addLocation('__primary__', 'Indirizzo principale', address);
+            const legal = VerificheClienti.addressOf(client, 'sede_legale_');
+            if (legal && legal !== address) addLocation('__legal__', 'Sede legale', legal);
+        }
+        if (settore === 'azienda' && id) {
+            clientLocationsLoading = true;
+            try {
+                for (let start = 0; ; start += 1000) {
+                    const { data, error } = await db.from('clients').select('*')
+                        .eq('azienda_id', id).order('id').range(start, start + 999);
+                    if (version !== clientSelectionVersion) return;
+                    if (error) throw error;
+                    data.forEach(site => addLocation(site.id, site.ragione_sociale || 'Struttura',
+                        VerificheClienti.addressOf(site), site.id));
+                    if (data.length < 1000) break;
+                }
+            } catch (error) {
+                if (version !== clientSelectionVersion) return;
+                clientLocationsError = true;
+                showToast('❌ Errore caricamento sedi: ' + error.message, 'error');
+            } finally {
+                if (version === clientSelectionVersion) clientLocationsLoading = false;
+            }
+        }
+        if (version !== clientSelectionVersion) return;
+        const unchanged = savedSnapshot && !verificationGuard.isDirty();
+        if (savedSnapshot && snapshot.luogo_nome) {
+            const saved = new Option(snapshot.luogo_nome + ' (salvata)', '__saved__');
+            saved.dataset.nome = snapshot.luogo_nome;
+            saved.dataset.luogoId = snapshot.luogo_id || '';
+            select.add(saved);
+            select.value = '__saved__';
+        } else if (!savedSnapshot && select.options.length > 1) {
+            select.selectedIndex = 1;
+            onLuogoChange(select.value);
+        }
+        if (unchanged) verificationGuard.start();
+    }
 
     // ── Quadro Picker ─────────────────────────────────────────────────────────
     const QUADRO_DEFAULT = [
@@ -630,10 +923,10 @@
         const filtrate = _quadroOpzioni.filter(o => !filter || o.toLowerCase().includes(filter.toLowerCase()));
         list.innerHTML = filtrate.map(o => `
             <label class="flex items-center gap-2 px-3 py-2 hover:bg-green-50 cursor-pointer text-sm">
-                <input type="checkbox" ${_quadroSelezionate.has(o) ? 'checked' : ''}
+                <input type="checkbox" ${[..._quadroSelezionate].some(v => VerificationUppercase.text(v) === VerificationUppercase.text(o)) ? 'checked' : ''}
                     onchange="toggleQuadroOpzione('${o.replace(/'/g, "\\'")}', this.checked)"
                     class="accent-green-600 w-4 h-4">
-                <span class="text-gray-800">${o}</span>
+                <span class="text-gray-800">${VerificationUppercase.text(o)}</span>
             </label>`).join('') || '<p class="text-center text-gray-400 text-xs py-4">Nessun risultato</p>';
     }
 
@@ -642,12 +935,17 @@
     }
 
     function toggleQuadroOpzione(voce, checked) {
+        const selected = [..._quadroSelezionate].find(v => VerificationUppercase.text(v) === VerificationUppercase.text(voce));
         if (checked) {
-            _quadroSelezionate.add(voce);
-            if (!_pianoOrdine.includes(voce)) _pianoOrdine.push(voce);
-        } else {
-            _quadroSelezionate.delete(voce);
-            _pianoOrdine = _pianoOrdine.filter(p => p !== voce);
+            if (!selected) {
+                voce = _righe.find(r => VerificationUppercase.text(r.piano || '') === VerificationUppercase.text(voce))?.piano
+                    || VerificationUppercase.text(voce);
+                _quadroSelezionate.add(voce);
+                _pianoOrdine.push(voce);
+            }
+        } else if (selected) {
+            _quadroSelezionate.delete(selected);
+            _pianoOrdine = _pianoOrdine.filter(p => p !== selected);
         }
         aggiornaQuadroUI();
     }
@@ -714,16 +1012,15 @@
 
     function aggiungiVoceQuadro() {
         const input = document.getElementById('quadroNuovaVoce');
-        const voce = input.value.trim();
-        if (!voce || _quadroOpzioni.includes(voce)) { input.value = ''; return; }
+        const voce = VerificationUppercase.text(input.value.trim());
+        if (!voce || _quadroOpzioni.some(o => VerificationUppercase.text(o) === voce)) { input.value = ''; return; }
         _quadroOpzioni.push(voce);
         // Salva custom in localStorage
         const custom = _quadroOpzioni.filter(o => !QUADRO_DEFAULT.includes(o));
         localStorage.setItem('quadro_opzioni_custom', JSON.stringify(custom));
-        _quadroSelezionate.add(voce);
         input.value = '';
+        toggleQuadroOpzione(voce, true);
         renderQuadroOpzioni(document.getElementById('quadroSearch').value);
-        aggiornaQuadroUI();
     }
 
     function ricalcolaProssima() {
@@ -748,7 +1045,8 @@
         renderQuadroOpzioni();
     }
 
-    async function onComuneChange(comuneId) {
+    async function onComuneChange(comuneId, prefillAddress = true) {
+        if (settore !== 'comune') return selectCliente(comuneId);
         const luogoSel = document.getElementById('f_luogo');
         luogoSel.innerHTML = '<option value="">— Nessuna (inserimento libero) —</option>';
         _comuneCorrente = null;
@@ -766,9 +1064,9 @@
         _comuneCorrente = comuneData;
 
         // Auto-fill indirizzo con quello del comune
-        if (comuneData) {
+        if (comuneData && prefillAddress) {
             const addr = [comuneData.indirizzo, comuneData.citta ? comuneData.cap + ' ' + comuneData.citta + (comuneData.provincia ? ' (' + comuneData.provincia + ')' : '') : ''].filter(Boolean).join(', ');
-            document.getElementById('f_indirizzo').value = addr;
+            document.getElementById('f_indirizzo').value = VerificationUppercase.text(addr);
         }
 
         // Carica strutture collegate
@@ -792,31 +1090,41 @@
     }
 
     function onLuogoChange(strutturaId) {
+        if (settore !== 'comune') {
+            const location = _struttureMap[strutturaId];
+            if (location) document.getElementById('f_indirizzo').value = VerificationUppercase.text(location.indirizzo_completo);
+            return;
+        }
         if (!strutturaId) {
             // Nessuna struttura: ripristina indirizzo del comune
             if (_comuneCorrente) {
                 const addr = [_comuneCorrente.indirizzo, _comuneCorrente.citta ? _comuneCorrente.cap + ' ' + _comuneCorrente.citta + (_comuneCorrente.provincia ? ' (' + _comuneCorrente.provincia + ')' : '') : ''].filter(Boolean).join(', ');
-                document.getElementById('f_indirizzo').value = addr;
+                document.getElementById('f_indirizzo').value = VerificationUppercase.text(addr);
             }
             return;
         }
         const s = _struttureMap[strutturaId];
         if (s) {
             const addr = [s.indirizzo, s.citta ? (s.cap ? s.cap + ' ' : '') + s.citta + (s.provincia ? ' (' + s.provincia + ')' : '') : ''].filter(Boolean).join(', ');
-            document.getElementById('f_indirizzo').value = addr || document.getElementById('f_indirizzo').value;
+            document.getElementById('f_indirizzo').value = VerificationUppercase.text(addr) || document.getElementById('f_indirizzo').value;
         }
     }
 
     // ── Carica verifiche ──
     async function loadVerifiche() {
-        const { data, error } = await db.from('verifiche')
+        let query = db.from('verifiche')
             .select('*, cliente:clients(ragione_sociale, nome, cognome)')
-            .eq('settore', 'comune')
+            .eq('settore', settore)
             .order('data_verifica', { ascending: false });
-        if (error) { showToast('❌ Errore caricamento: ' + error.message, 'error'); return; }
+        const sheetId = sheetMode && (document.getElementById('verificaId').value || sheetParams.get('id'));
+        if (sheetId) query = query.eq('id', sheetId);
+        const { data, error } = await query;
+        if (error) { showToast('❌ Errore caricamento: ' + error.message, 'error'); return false; }
         verifiche = data || [];
+        if (sheetMode) sheetPrintReady = !!sheetId && verifiche.some(v => v.id === sheetId);
         applyFilters();
         updateStats();
+        return true;
     }
 
     // ── Filtri ──
@@ -833,10 +1141,10 @@
         if (anno)   list = list.filter(v => v.data_verifica?.startsWith(anno));
         // Filtro per luogo specifico quando siamo nella vista verifiche
         if (navView === 'verifiche' && navLuogoNome) {
-            if (navLuogoNome === '(Verifiche generali comune)') {
+            if (navLuogoNome === '(Verifiche generali comune)' || navLuogoNome === '(Verifiche senza sede specifica)') {
                 list = list.filter(v => !v.luogo_nome);
             } else {
-                list = list.filter(v => v.luogo_nome === navLuogoNome);
+                list = list.filter(v => VerificationUppercase.text(v.luogo_nome) === VerificationUppercase.text(navLuogoNome));
             }
         }
         if (q) list = list.filter(v =>
@@ -862,7 +1170,7 @@
             return;
         }
         tbody.innerHTML = list.map(v => {
-            const nomeComune = v.cliente?.ragione_sociale || v.luogo_nome || '—';
+            const nomeComune = settore === 'comune' ? (v.cliente?.ragione_sociale || v.luogo_nome || '—') : escapeClientHtml(sheetClientName(v));
             const data = v.data_verifica ? new Date(v.data_verifica).toLocaleDateString('it-IT') : '—';
             const prossima = v.data_prossima ? new Date(v.data_prossima).toLocaleDateString('it-IT') : '';
             const esitoBadge = {
@@ -910,7 +1218,7 @@
     function apriDettaglioVerifica(id) {
         const v = verifiche.find(x => x.id === id);
         if (!v) return;
-        const nomeComune = v.cliente?.ragione_sociale || v.luogo_nome || '—';
+        const nomeComune = settore === 'comune' ? (v.cliente?.ragione_sociale || v.luogo_nome || '—') : sheetClientName(v);
         const fmt = d => d ? new Date(d).toLocaleDateString('it-IT') : '—';
         const esitoColor = { conforme:'#16a34a', non_conforme:'#dc2626', condizionato:'#d97706' }[v.esito] || '#374151';
         const esitoLabel = { conforme:'✓ Conforme', non_conforme:'✗ Non Conforme', condizionato:'⚠ Condizionato' }[v.esito] || v.esito;
@@ -1022,17 +1330,21 @@
         if (!v) return;
         document.getElementById('noteVerificaId').value = id;
         document.getElementById('noteText').value = v.note || '';
+        noteGuard.start();
         document.getElementById('noteModal').classList.remove('hidden');
         setTimeout(() => document.getElementById('noteText').focus(), 100);
     }
 
     function chiudiNoteModal() {
+        if (!noteGuard.confirmLeave()) return;
+        noteGuard.stop();
         document.getElementById('noteModal').classList.add('hidden');
     }
 
     async function salvaNoteModal() {
         const id   = document.getElementById('noteVerificaId').value;
         const note = document.getElementById('noteText').value.trim() || null;
+        const savedNote = noteGuard.capture();
         const { error } = await db.from('verifiche')
             .update({ note, updated_at: new Date().toISOString() })
             .eq('id', id);
@@ -1040,9 +1352,14 @@
         // Aggiorna localmente senza ricaricare tutto
         const v = verifiche.find(x => x.id === id);
         if (v) v.note = note;
+        noteGuard.markSaved(savedNote);
         applyFilters();
-        chiudiNoteModal();
-        showToast(note ? '✅ Nota salvata' : '✅ Nota rimossa', 'success');
+        if (!noteGuard.isDirty()) {
+            chiudiNoteModal();
+            showToast(note ? '✅ Nota salvata' : '✅ Nota rimossa', 'success');
+        } else {
+            showToast('⚠️ Nota salvata; ci sono altre modifiche da salvare.', 'warning');
+        }
     }
 
     // ── Stats ──
@@ -1103,8 +1420,8 @@
 
     function _buildRigaHtml(r, globalIdx, piani = []) {
         // Zone options 1-10
-        const zoneOpts = ['', ...Array.from({length:10}, (_,i) => `Zona ${i+1}`)]
-            .map(z => `<option value="${z}" ${r.zona===z?'selected':''}>${z||'—'}</option>`).join('');
+        const zoneOpts = ['', ...Array.from({length:10}, (_,i) => `ZONA ${i+1}`)]
+            .map(z => `<option value="${z}" ${VerificationUppercase.text(r.zona || '') === z?'selected':''}>${z||'—'}</option>`).join('');
         return `<tr class="border-t border-gray-100" id="riga-${globalIdx}">
             <td class="px-1 py-1"><input type="text" value="${r.ubicazione||''}" oninput="_righe[${globalIdx}].ubicazione=this.value"
                 class="w-full px-2 py-1 border border-gray-200 rounded text-xs focus:ring-1 focus:ring-green-300 outline-none" placeholder="es: Generale F.M."></td>
@@ -1183,7 +1500,7 @@
         const hasPiani = piani.length > 0;
 
         // Se non ci sono piani → una sola sezione senza header
-        if (!hasPiani) {
+        if (sheetMode || !hasPiani) {
             if (_righe.length === 0) _righe.push({ piano:'', ubicazione:'', marca:'', n_poli:'', codice:'', esito:'OK' });
             container.innerHTML = `
             <div class="overflow-x-auto rounded-xl border border-gray-200">
@@ -1317,13 +1634,14 @@
         const filtrate = _marche.filter(m => !q || m.toLowerCase().includes(q));
         el.innerHTML = filtrate.map(m => `
             <button type="button" onclick="selezionaMarcaModal('${m.replace(/'/g,"\\'")}')"
-                class="w-full text-left px-3 py-2 text-sm rounded-lg hover:bg-green-50 hover:text-green-700 transition font-medium ${m === attuale ? 'bg-green-50 text-green-700' : 'text-gray-700'}">
-                ${m === attuale ? '<i class="fas fa-check text-green-500 mr-2 text-xs"></i>' : '<span class="inline-block w-5 mr-1"></span>'}${m}
+                class="w-full text-left px-3 py-2 text-sm rounded-lg hover:bg-green-50 hover:text-green-700 transition font-medium ${VerificationUppercase.text(m) === VerificationUppercase.text(attuale) ? 'bg-green-50 text-green-700' : 'text-gray-700'}">
+                ${VerificationUppercase.text(m) === VerificationUppercase.text(attuale) ? '<i class="fas fa-check text-green-500 mr-2 text-xs"></i>' : '<span class="inline-block w-5 mr-1"></span>'}${VerificationUppercase.text(m)}
             </button>`).join('') || '<p class="text-center text-gray-400 text-sm py-4">Nessun risultato</p>';
     }
 
     function selezionaMarcaModal(marca) {
         if (_marcaRigaIdx === null) return;
+        marca = VerificationUppercase.text(marca);
         _righe[_marcaRigaIdx].marca = marca;
         // Aggiorna il bottone nella tabella
         const btn = document.getElementById('marcaBtn-' + _marcaRigaIdx);
@@ -1334,7 +1652,7 @@
     function aggiungiMarcaModal() {
         const val = document.getElementById('marcaModalNuova').value.trim();
         if (!val) return;
-        if (!_marche.includes(val)) {
+        if (!_marche.some(m => VerificationUppercase.text(m) === VerificationUppercase.text(val))) {
             _marche.push(val);
             _marche.sort();
             const custom = _marche.filter(m => !MARCHE_DEFAULT.includes(m));
@@ -1400,7 +1718,7 @@
     }
 
     function rimuoviRiga(idx) {
-        if (_righe.length <= 1 && [..._quadroSelezionate].length === 0) return;
+        if (_righe.length <= 1 && (sheetMode || _quadroSelezionate.size === 0)) return;
         _righe.splice(idx, 1);
         renderRighe();
     }
@@ -1464,32 +1782,71 @@
     function openModal() {
         document.getElementById('verificaId').value = '';
         document.getElementById('modalTitle').textContent = 'Nuova Verifica';
+        if (settore !== 'comune') {
+            clientSelectionVersion++;
+            clientLocationsLoading = false;
+            clientLocationsError = false;
+            document.getElementById('cercaCliente').value = '';
+            filtraClienti();
+            setClienteSnapshot(null);
+        }
         document.getElementById('f_comune').value     = '';
-        document.getElementById('f_luogo').innerHTML  = '<option value="">— Prima seleziona un Comune —</option>';
+        document.getElementById('f_luogo').innerHTML = settore === 'comune'
+            ? '<option value="">— Prima seleziona un Comune —</option>'
+            : '<option value="">— Prima seleziona un cliente —</option>';
         fpProssima.clear();           // prima di setDate così non viene subito risovrascritto
         fpData.setDate('today', true); // triggera onChange → setta prossima +6/12 mesi
         document.getElementById('f_indirizzo').value  = '';
         document.getElementById('f_lotto').value        = '';
         document.getElementById('f_note').value       = '';
+        document.getElementById('quadroNuovaVoce').value = '';
         resetQuadroPicker('');
         _righe = [{ ubicazione:'', marca:'', n_poli:'', codice:'', esito:'OK' }];
+        if (lampadeModule) lampadeModule.load(null);
         renderRighe();
         document.getElementById('verificaModal').classList.remove('hidden');
+        verificationGuard.start();
     }
 
     function closeModal() {
+        if (!verificationGuard.confirmLeave()) return;
+        verificationGuard.stop();
         document.getElementById('verificaModal').classList.add('hidden');
     }
 
     function modificaVerifica(id) {
         const v = verifiche.find(x => x.id === id);
         if (!v) return;
+        if (lampadeModule) {
+            const hasLampade = Object.prototype.hasOwnProperty.call(v, 'lampade_emergenza');
+            if (lampadeModule.isWritable() && !hasLampade) {
+                console.error('Campo lampade_emergenza assente dalla verifica caricata:', v.id);
+                lampadeModule.setAvailability(false, 'Impossibile leggere il registro lampade della verifica. Ricarica la pagina.');
+            }
+            lampadeModule.load(hasLampade ? v.lampade_emergenza : null);
+        }
         document.getElementById('verificaId').value    = v.id;
         document.getElementById('modalTitle').textContent = `Modifica Verifica`;
         document.getElementById('tipoVerifica').value  = v.tipo_verifica || 'semestrale';
         document.querySelector(`input[name="tipoVer"][value="${v.tipo_verifica||'semestrale'}"]`).checked = true;
         document.getElementById('f_comune').value      = v.cliente_id || '';
-        onComuneChange(v.cliente_id || '').then(() => {
+        if (settore !== 'comune') {
+            document.getElementById('cercaCliente').value = '';
+            filtraClienti();
+            const select = document.getElementById('f_comune');
+            if (v.cliente_id && ![...select.options].some(option => option.value === v.cliente_id)) {
+                select.add(new Option('Cliente non più disponibile (scheda storica)', v.cliente_id));
+            }
+            select.value = v.cliente_id || '';
+            if (sheetMode) {
+                setEditorSubject(v.cliente_snapshot || { indirizzo: v.indirizzo || '' });
+            } else {
+                selectCliente(v.cliente_id, v.cliente_snapshot || {}).catch(error => {
+                    showToast('❌ Errore caricamento sedi: ' + error.message, 'error');
+                });
+            }
+        } else onComuneChange(v.cliente_id || '', false).then(() => {
+            const unchanged = !verificationGuard.isDirty();
             const luogoSel = document.getElementById('f_luogo');
             const opt = [...luogoSel.options].find(o => o.dataset.nome === v.luogo_nome);
             if (opt) luogoSel.value = opt.value;
@@ -1499,11 +1856,13 @@
                 luogoSel.appendChild(o2);
                 luogoSel.value = '__manual__';
             }
+            if (unchanged) verificationGuard.start();
         });
         fpData.setDate(v.data_verifica || '', true);
         fpProssima.setDate(v.data_prossima || '', true);
-        document.getElementById('f_indirizzo').value  = v.indirizzo || '';
+        if (settore === 'comune') document.getElementById('f_indirizzo').value = v.indirizzo || '';
         document.getElementById('f_lotto').value        = v.lotto || '';
+        document.getElementById('quadroNuovaVoce').value = '';
         resetQuadroPicker(v.quadro_descrizione || v.piano || '');
         document.getElementById('f_note').value       = v.note || '';
         // Carica righe: usa righe JSONB se presenti, altrimenti migra dalla riga singola
@@ -1514,10 +1873,12 @@
         }
         renderRighe();
         document.getElementById('verificaModal').classList.remove('hidden');
+        verificationGuard.start();
     }
 
     // ── Salva ──
     async function salvaVerifica() {
+        if (sheetMode && sheetSaving) return;
         const comuneId  = document.getElementById('f_comune').value;
         const data      = fpData.selectedDates[0]
             ? fpData.formatDate(fpData.selectedDates[0], 'Y-m-d')
@@ -1527,8 +1888,20 @@
             : null;
         const tipo      = document.getElementById('tipoVerifica').value || currentTipo;
 
-        if (!comuneId) { showToast('⚠️ Seleziona un Comune', 'warning'); return; }
+        if (!comuneId) { showToast(`⚠️ Seleziona ${settoreLabel}`, 'warning'); return; }
+        if (settore !== 'comune' && (clientLocationsLoading || clientLocationsError)) {
+            showToast(clientLocationsLoading ? '⚠️ Attendi il caricamento delle sedi' : '❌ Sedi non caricate: riseleziona il cliente', 'warning');
+            return;
+        }
         if (!data)     { showToast('⚠️ Inserisci la data della verifica', 'warning'); return; }
+        if (document.getElementById('quadroNuovaVoce').value.trim()
+            || [...document.querySelectorAll('#righeContainer input[id^="codiceInput-"]')].some(input => input.value.trim())
+            || (!document.getElementById('marcaModal').classList.contains('hidden') && document.getElementById('marcaModalNuova').value.trim())
+            || lampadeModule?.pendingModel().trim()) {
+            showToast('⚠️ Aggiungi o cancella il testo ancora in compilazione prima di salvare.', 'warning');
+            return;
+        }
+        const savedForm = verificationGuard.capture();
 
         // _righe è già aggiornato in tempo reale via oninput — nessuna lettura DOM necessaria
 
@@ -1541,9 +1914,10 @@
         const luogoNome  = luogoSel.options[luogoSel.selectedIndex]?.dataset.nome
                         || comuneSel.options[comuneSel.selectedIndex]?.dataset.nome || '';
 
+        const id = document.getElementById('verificaId').value;
         const payload = {
             tipo_verifica:       tipo,
-            settore:             'comune',
+            settore,
             cliente_id:          comuneId,
             luogo_nome:          luogoNome,
             data_verifica:       data,
@@ -1556,6 +1930,13 @@
             data_prossima:       prossima,
             note:                document.getElementById('f_note').value.trim() || null,
         };
+        if (settore !== 'comune') {
+            payload.cliente_snapshot = sheetMode
+                ? { ...editorSnapshot, indirizzo: document.getElementById('f_indirizzo').value.trim() }
+                : collectClienteSnapshot();
+            payload.luogo_nome = payload.cliente_snapshot.luogo_nome || payload.cliente_snapshot.sede_nome || null;
+        }
+        if (lampadeModule?.isWritable()) payload.lampade_emergenza = lampadeModule.payload();
 
         // Aggiungi i nuovi campi solo se la migrazione è stata eseguita
         // (se non ci sono errori li accetterà, altrimenti verranno ignorati via try)
@@ -1566,7 +1947,46 @@
             payload.righe              = _righe;
         } catch(e) { /* migrazione non ancora eseguita */ }
 
-        const id = document.getElementById('verificaId').value;
+        if (!id) {
+            payload.luogo_nome = VerificationUppercase.text(payload.luogo_nome);
+            for (const key of ['ubicazione', 'marca_n_poli', 'codice', 'note', 'indirizzo', 'lotto', 'quadro_descrizione']) {
+                payload[key] = VerificationUppercase.text(payload[key]);
+            }
+            if (payload.righe) payload.righe = payload.righe.map(row => VerificationUppercase.fields(row, ['piano', 'zona', 'ubicazione', 'marca', 'codice']));
+            if (payload.cliente_snapshot) {
+                payload.cliente_snapshot = VerificationUppercase.fields(payload.cliente_snapshot, ['ragione_sociale', 'partita_iva', 'referente', 'sede_legale', 'nome', 'cognome', 'indirizzo', 'sede_nome', 'luogo_nome']);
+            }
+        }
+        if (sheetMode) {
+            sheetSaving = true;
+            try {
+                let result;
+                if (id) {
+                    result = await db.from('verifiche').update(payload).eq('id', id).select('id').single();
+                } else {
+                    payload.created_by = currentUser.dbId || null;
+                    result = await db.from('verifiche').insert(payload).select('id').single();
+                }
+                if (result.error) throw result.error;
+                if (!result.data?.id) throw new Error('Il server non ha restituito la verifica salvata.');
+                verificationGuard.markSaved(savedForm);
+                document.getElementById('verificaId').value = result.data.id;
+                history.replaceState({}, '', `?settore=${settore}&vista=scheda&id=${encodeURIComponent(result.data.id)}`);
+                editorSnapshot = payload.cliente_snapshot;
+                sheetPrintReady = false;
+                if (await loadVerifiche() && sheetPrintReady) {
+                    showToast(verificationGuard.isDirty() ? '⚠️ Verifica salvata; ci sono altre modifiche da salvare.' : '✅ Verifica salvata', verificationGuard.isDirty() ? 'warning' : 'success');
+                } else {
+                    showToast('⚠️ Verifica salvata, ma non ricaricata: riapri la scheda prima di stampare.', 'warning');
+                }
+            } catch (error) {
+                console.error('Errore salvataggio verifica:', error);
+                showToast('❌ Errore salvataggio: ' + error.message, 'error');
+            } finally {
+                sheetSaving = false;
+            }
+            return;
+        }
         let error;
         if (id) {
             ({ error } = await db.from('verifiche').update(payload).eq('id', id));
@@ -1576,8 +1996,14 @@
         }
 
         if (error) { showToast('❌ Errore: ' + error.message, 'error'); return; }
+        verificationGuard.markSaved(savedForm);
+        if (verificationGuard.isDirty()) {
+            showToast('⚠️ Verifica salvata; ci sono altre modifiche da salvare.', 'warning');
+            return;
+        }
         closeModal();
         await loadVerifiche();
+        if (settore !== 'comune') await setNavView(navView);
         showToast(id ? '✅ Verifica aggiornata' : '✅ Verifica salvata', 'success');
     }
 
@@ -1606,7 +2032,17 @@
     function stampaVerifica(id) {
         const v = verifiche.find(x => x.id === id);
         if (!v) return;
-        const nomeComune = v.cliente?.ragione_sociale || v.luogo_nome || '—';
+        let lampadeHtml = '';
+        if (sheetMode && v.lampade_emergenza != null) {
+            try { lampadeHtml = VerificheLampade.printHtml(v.lampade_emergenza); }
+            catch (error) {
+                console.error('Errore stampa registro lampade:', error);
+                showToast('❌ Impossibile stampare: il registro lampade non è leggibile.', 'error');
+                return;
+            }
+        }
+        const nomeComune = settore === 'comune' ? (v.cliente?.ragione_sociale || v.luogo_nome || '—') : escapeClientHtml(sheetClientName(v));
+        const snapshot = settore === 'comune' ? null : v.cliente_snapshot;
         const fmt = d => d ? new Date(d).toLocaleDateString('it-IT') : '—';
         const tipoLabel  = v.tipo_verifica === 'annuale' ? 'Verifica Annuale' : 'Verifica Semestrale';
 
@@ -1630,7 +2066,7 @@
                 ...pianiDaRighe.filter(p => !pianiOrdinati.includes(p))
             ];
             const hasPiani = piani.some(p => p !== '');
-            if (!hasPiani) {
+            if (sheetMode || !hasPiani) {
                 return righe.map(r => `
                 <tr style="border-bottom:1px solid #f3f4f6">
                     <td style="padding:7px 10px;font-size:12px">${r.ubicazione||'—'}</td>
@@ -1703,6 +2139,15 @@
   .firma-grid{display:grid;grid-template-columns:1fr 1fr;gap:30px;margin-top:18px}
   .firma-box{border-top:1px solid #374151;padding-top:6px;font-size:10px;color:#6b7280;text-align:center}
   .footer{text-align:center;font-size:10px;color:#9ca3af;border-top:1px solid #e5e7eb;padding-top:10px;margin-top:14px}
+  .lampade-print{break-before:page;page-break-before:always}
+  .lampade-print h2{font-size:15px;color:#166534;margin:0 0 8px}
+  .lampade-print h3{font-size:12px;margin:12px 0 6px}
+  .lampade-print p{font-size:11px;margin-bottom:8px}
+  .lampade-print table{table-layout:fixed}
+  .lampade-print th,.lampade-print td{border:1px solid #d1d5db;padding:4px;font-size:8px;overflow-wrap:anywhere}
+  .lampade-print thead{display:table-header-group}
+  .lampade-print tr{break-inside:avoid}
+  ${lampadeHtml ? '@page{size:A4 landscape;margin:10mm}' : ''}
   @media print{body{padding:14px 20px}}
 </style></head><body>
 
@@ -1712,11 +2157,15 @@
 </div>
 
 <div class="info-grid">
-  <div class="box"><div class="lbl">Luogo</div><div class="val">${nomeComune}</div></div>
-  ${v.lotto ? `<div class="box"><div class="lbl">Lotto</div><div class="val" style="color:#16a34a;font-weight:900">${v.lotto}</div></div>` : `<div class="box"><div class="lbl">Indirizzo</div><div class="val">${v.indirizzo||'—'}</div></div>`}
+  <div class="box"><div class="lbl">${snapshot ? settoreLabel : 'Luogo'}</div><div class="val">${nomeComune}</div></div>
+  ${v.lotto ? `<div class="box"><div class="lbl">Lotto</div><div class="val" style="color:#16a34a;font-weight:900">${v.lotto}</div></div>` : `<div class="box"><div class="lbl">Indirizzo</div><div class="val">${settore === 'comune' ? (v.indirizzo||'—') : escapeClientHtml(v.indirizzo||'—')}</div></div>`}
   <div class="box"><div class="lbl">Data verifica</div><div class="val">${fmt(v.data_verifica)}</div></div>
 </div>
-${v.lotto && v.indirizzo ? `<div class="box" style="margin-bottom:10px"><div class="lbl">Indirizzo</div><div class="val">${v.indirizzo}</div></div>` : ''}
+${snapshot?.luogo_nome ? `<div class="box" style="margin-bottom:10px"><div class="lbl">Sede / luogo</div><div class="val">${escapeClientHtml(snapshot.luogo_nome)}</div></div>` : ''}
+${snapshot?.partita_iva ? `<div class="box" style="margin-bottom:10px"><div class="lbl">Partita IVA</div><div class="val">${escapeClientHtml(snapshot.partita_iva)}</div></div>` : ''}
+${snapshot?.referente ? `<div class="box" style="margin-bottom:10px"><div class="lbl">Referente</div><div class="val">${escapeClientHtml(snapshot.referente)}</div></div>` : ''}
+${snapshot?.sede_legale ? `<div class="box" style="margin-bottom:10px"><div class="lbl">Sede legale</div><div class="val">${escapeClientHtml(snapshot.sede_legale)}</div></div>` : ''}
+${v.lotto && v.indirizzo ? `<div class="box" style="margin-bottom:10px"><div class="lbl">Indirizzo</div><div class="val">${settore === 'comune' ? v.indirizzo : escapeClientHtml(v.indirizzo)}</div></div>` : ''}
 
 ${(v.quadro_descrizione||v.piano) ? `<div class="quadro-box"><div class="lbl">Quadro / Pannello</div><div class="val">${v.quadro_descrizione||v.piano}</div></div>` : ''}
 
@@ -1727,7 +2176,7 @@ ${(v.quadro_descrizione||v.piano) ? `<div class="quadro-box"><div class="lbl">Qu
   <tbody>${righeHtml}</tbody>
 </table>
 
-<div class="esito-footer"><div class="lbl" style="color:${esitoColor}">Esito Complessivo</div><div class="esito-val">${esitoLabel}</div></div>
+<div class="esito-footer"><div class="lbl" style="color:${esitoColor}">${lampadeHtml ? 'Esito componenti / apparecchiature' : 'Esito Complessivo'}</div><div class="esito-val">${esitoLabel}</div></div>
 
 ${v.note ? `<div style="background:#f9fafb;border-left:4px solid #16a34a;padding:10px 14px;border-radius:0 7px 7px 0;margin-bottom:12px"><strong style="font-size:10px;text-transform:uppercase;color:#166534">Note</strong><p style="margin-top:4px;color:#374151;font-size:12px">${v.note}</p></div>` : ''}
 
@@ -1738,6 +2187,7 @@ ${v.data_prossima ? `<p style="text-align:center;font-size:11px;color:#6b7280;ma
   <div class="firma-box">Responsabile struttura</div>
 </div>
 
+${lampadeHtml}
 <div class="footer">ZG Impianti Srl · Documento generato il ${new Date().toLocaleDateString('it-IT')}</div>
 <script>window.onload=function(){window.print();}<\/script>
 </body></html>`;
@@ -1751,10 +2201,10 @@ ${v.data_prossima ? `<p style="text-align:center;font-size:11px;color:#6b7280;ma
     function exportCSV() {
         const filtered = verifiche.filter(v => v.tipo_verifica === currentTipo);
         const rows = [
-            ['Data','Comune','Piano','Ubicazione','Marca N° Poli','Codice','Esito','Prossima Verifica','Note'],
+            ['Data',settore === 'comune' ? 'Comune' : 'Cliente','Piano','Ubicazione','Marca N° Poli','Codice','Esito','Prossima Verifica','Note'],
             ...filtered.map(v => [
                 v.data_verifica || '',
-                v.cliente?.ragione_sociale || v.luogo_nome || '',
+                settore === 'comune' ? (v.cliente?.ragione_sociale || v.luogo_nome || '') : sheetClientName(v),
                 v.piano || '',
                 v.ubicazione || '',
                 v.marca_n_poli || '',
@@ -1767,7 +2217,7 @@ ${v.data_prossima ? `<p style="text-align:center;font-size:11px;color:#6b7280;ma
         const csv = rows.map(r => r.map(c => `"${String(c).replace(/"/g,'""')}"`).join(',')).join('\n');
         const a = document.createElement('a');
         a.href = 'data:text/csv;charset=utf-8,\uFEFF' + encodeURIComponent(csv);
-        a.download = `verifiche-semestrali-comune-${new Date().toISOString().split('T')[0]}.csv`;
+        a.download = `verifiche-semestrali-${settore}-${new Date().toISOString().split('T')[0]}.csv`;
         a.click();
     }
 
@@ -1828,13 +2278,13 @@ ${v.data_prossima ? `<p style="text-align:center;font-size:11px;color:#6b7280;ma
         const comuniMap = new Map();
         verifiche.filter(v => v.tipo_verifica === currentTipo).forEach(v => {
             const cid = v.cliente_id;
-            const nome = v.cliente?.ragione_sociale || v.luogo_nome || 'Comune sconosciuto';
+            const nome = settore === 'comune' ? (v.cliente?.ragione_sociale || v.luogo_nome || 'Comune sconosciuto') : sheetClientName(v);
             if (!comuniMap.has(cid)) comuniMap.set(cid, { id: cid, nome, verifiche: [] });
             comuniMap.get(cid).verifiche.push(v);
         });
 
         if (comuniMap.size === 0) {
-            grid.innerHTML = '<div class="col-span-full text-center py-12 text-gray-400"><i class="fas fa-landmark text-4xl mb-3 block"></i>Nessun comune con verifiche</div>';
+            grid.innerHTML = `<div class="col-span-full text-center py-12 text-gray-400"><i class="fas fa-landmark text-4xl mb-3 block"></i>${settore === 'comune' ? 'Nessun comune con verifiche' : 'Nessun cliente con verifiche'}</div>`;
             return;
         }
 
@@ -1844,14 +2294,17 @@ ${v.data_prossima ? `<p style="text-align:center;font-size:11px;color:#6b7280;ma
             const nonConformi = c.verifiche.filter(v => v.esito === 'non_conforme').length;
             const ultima = c.verifiche[0]?.data_verifica
                 ? new Date(c.verifiche[0].data_verifica).toLocaleDateString('it-IT') : '—';
-            return `<div onclick="setNavView('luoghi', '${c.id}', '${c.nome.replace(/'/g,"\\'")}', '')"
+            const handler = settore === 'comune'
+                ? `setNavView('luoghi', '${c.id}', '${c.nome.replace(/'/g,"\\'")}', '')`
+                : `setNavView('luoghi', ${escapeClientHtml(JSON.stringify(c.id))}, ${escapeClientHtml(JSON.stringify(c.nome))}, '')`;
+            return `<div onclick="${handler}"
                 class="bg-white rounded-xl shadow-sm border-2 border-transparent hover:border-green-400 hover:shadow-md transition-all cursor-pointer p-5">
                 <div class="flex items-start gap-3 mb-3">
                     <div class="w-10 h-10 rounded-xl bg-green-100 flex items-center justify-center flex-shrink-0">
                         <i class="fas fa-landmark text-green-700"></i>
                     </div>
                     <div class="flex-1 min-w-0">
-                        <h3 class="font-bold text-gray-900 truncate">${c.nome}</h3>
+                        <h3 class="font-bold text-gray-900 truncate">${settore === 'comune' ? c.nome : escapeClientHtml(c.nome)}</h3>
                         <p class="text-xs text-gray-400 mt-0.5">Ultima: ${ultima}</p>
                     </div>
                 </div>
@@ -1870,41 +2323,46 @@ ${v.data_prossima ? `<p style="text-align:center;font-size:11px;color:#6b7280;ma
         grid.innerHTML = '<div class="col-span-full text-center py-8 text-gray-400"><i class="fas fa-spinner fa-spin"></i></div>';
 
         // Entità formali (scuola, luogo, struttura) con comune_id
-        const { data: entita } = await db.from('clients')
-            .select('id, ragione_sociale, tipo_cliente, indirizzo')
-            .eq('comune_id', navComuneId)
-            .in('tipo_cliente', ['scuola','luogo','struttura']);
+        let entita = [];
+        if (settore === 'comune') {
+            const result = await db.from('clients')
+                .select('id, ragione_sociale, tipo_cliente, indirizzo')
+                .eq('comune_id', navComuneId)
+                .in('tipo_cliente', ['scuola','luogo','struttura']);
+            entita = result.data || [];
+        }
 
         // Luoghi da luogo_nome nelle verifiche
         const vComune = verifiche.filter(v => v.cliente_id === navComuneId && v.tipo_verifica === currentTipo);
-        const luoghiNomi = [...new Set(vComune.map(v => v.luogo_nome).filter(Boolean))];
+        const luoghiNomi = [...new Map(vComune.map(v => v.luogo_nome).filter(Boolean)
+            .map(nome => [VerificationUppercase.text(nome), nome])).values()];
 
         const cards = [];
 
         // Prima le entità formali
         (entita || []).forEach(e => {
-            const vLuogo = vComune.filter(v => v.luogo_nome === e.ragione_sociale);
+            const vLuogo = vComune.filter(v => VerificationUppercase.text(v.luogo_nome) === VerificationUppercase.text(e.ragione_sociale));
             cards.push({ id: e.id, nome: e.ragione_sociale, tipo: e.tipo_cliente, indirizzo: e.indirizzo, totale: vLuogo.length, conformi: vLuogo.filter(v=>v.esito==='conforme').length, nonConformi: vLuogo.filter(v=>v.esito==='non_conforme').length });
         });
 
         // Poi luoghi da testo libero non ancora entità
-        const entitaNomi = new Set((entita||[]).map(e => e.ragione_sociale));
-        luoghiNomi.filter(n => !entitaNomi.has(n)).forEach(nome => {
-            const vL = vComune.filter(v => v.luogo_nome === nome);
+        const entitaNomi = new Set((entita||[]).map(e => VerificationUppercase.text(e.ragione_sociale)));
+        luoghiNomi.filter(n => !entitaNomi.has(VerificationUppercase.text(n))).forEach(nome => {
+            const vL = vComune.filter(v => VerificationUppercase.text(v.luogo_nome) === VerificationUppercase.text(nome));
             cards.push({ nome, tipo: 'testo', totale: vL.length, conformi: vL.filter(v=>v.esito==='conforme').length, nonConformi: vL.filter(v=>v.esito==='non_conforme').length });
         });
 
         // Card "Verifiche senza luogo specifico"
         const senzaLuogo = vComune.filter(v => !v.luogo_nome);
         if (senzaLuogo.length > 0) {
-            cards.push({ nome: '(Verifiche generali comune)', tipo: 'generale', totale: senzaLuogo.length, conformi: senzaLuogo.filter(v=>v.esito==='conforme').length, nonConformi: senzaLuogo.filter(v=>v.esito==='non_conforme').length });
+            cards.push({ nome: settore === 'comune' ? '(Verifiche generali comune)' : '(Verifiche senza sede specifica)', tipo: 'generale', totale: senzaLuogo.length, conformi: senzaLuogo.filter(v=>v.esito==='conforme').length, nonConformi: senzaLuogo.filter(v=>v.esito==='non_conforme').length });
         }
 
         if (!cards.length) {
             grid.innerHTML = `<div class="col-span-full text-center py-12 text-gray-400">
                 <i class="fas fa-map-marker-alt text-4xl mb-3 block"></i>
                 Nessun luogo registrato<br>
-                <button onclick="apriAggiungiLuogo()" class="mt-3 px-4 py-2 bg-green-600 text-white rounded-xl text-sm font-bold hover:bg-green-700">+ Aggiungi primo luogo</button>
+                ${settore === 'comune' ? '<button onclick="apriAggiungiLuogo()" class="mt-3 px-4 py-2 bg-green-600 text-white rounded-xl text-sm font-bold hover:bg-green-700">+ Aggiungi primo luogo</button>' : ''}
             </div>`;
             return;
         }
@@ -1915,15 +2373,18 @@ ${v.data_prossima ? `<p style="text-align:center;font-size:11px;color:#6b7280;ma
         grid.innerHTML = cards.map(c => {
             const ic = iconaTipo[c.tipo] || 'fa-map-pin';
             const col = colTipo[c.tipo] || 'gray';
-            return `<div onclick="apriLuogo('${(c.nome||'').replace(/'/g,"\\'")}', '${(c.tipo||'')}', '${c.id||''}')"
+            const handler = settore === 'comune'
+                ? `apriLuogo('${(c.nome||'').replace(/'/g,"\\'")}', '${(c.tipo||'')}', '${c.id||''}')`
+                : `apriLuogo(${escapeClientHtml(JSON.stringify(c.nome || ''))}, ${escapeClientHtml(JSON.stringify(c.tipo || ''))}, ${escapeClientHtml(JSON.stringify(c.id || ''))})`;
+            return `<div onclick="${handler}"
                 class="bg-white rounded-xl shadow-sm border-2 border-transparent hover:border-${col}-400 hover:shadow-md transition-all cursor-pointer p-5">
                 <div class="flex items-start gap-3 mb-3">
                     <div class="w-10 h-10 rounded-xl bg-${col}-100 flex items-center justify-center flex-shrink-0">
                         <i class="fas ${ic} text-${col}-700"></i>
                     </div>
                     <div class="flex-1 min-w-0">
-                        <h3 class="font-bold text-gray-900">${c.nome}</h3>
-                        ${c.indirizzo ? `<p class="text-xs text-gray-400 mt-0.5">${c.indirizzo}</p>` : ''}
+                        <h3 class="font-bold text-gray-900">${settore === 'comune' ? c.nome : escapeClientHtml(c.nome)}</h3>
+                        ${c.indirizzo ? `<p class="text-xs text-gray-400 mt-0.5">${settore === 'comune' ? c.indirizzo : escapeClientHtml(c.indirizzo)}</p>` : ''}
                     </div>
                 </div>
                 <div class="flex gap-2 text-xs">

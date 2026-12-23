@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Paint as AndroidPaint
 import android.graphics.Path as AndroidPath
+import android.graphics.pdf.PdfDocument
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -46,7 +47,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -94,6 +94,8 @@ import it.zgimpianti.dipendenti.data.EmployeeCommunication
 import it.zgimpianti.dipendenti.data.EmployeeProfile
 import it.zgimpianti.dipendenti.data.EmployeeRequest
 import it.zgimpianti.dipendenti.data.EmployeeTask
+import it.zgimpianti.dipendenti.data.TaskIntervention
+import it.zgimpianti.dipendenti.data.TaskSchedule
 import it.zgimpianti.dipendenti.data.EmployeeVehicle
 import it.zgimpianti.dipendenti.data.EmployeeKit
 import it.zgimpianti.dipendenti.data.KitComponent
@@ -102,6 +104,7 @@ import it.zgimpianti.dipendenti.data.GpsCoordinates
 import it.zgimpianti.dipendenti.data.SupabaseRepository
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import it.zgimpianti.dipendenti.data.taskInterventionLabel
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -128,6 +131,13 @@ private val ScreenMuted = EmployeeColors.Muted
 private val ScreenGreen = EmployeeColors.Primary
 private val ScreenLine = EmployeeColors.Line
 
+internal data class TaskInterventionPresentationState(
+    val interventions: List<TaskIntervention> = emptyList(),
+    val loading: Boolean = false,
+    val error: String? = null,
+    val onRetry: () -> Unit = {}
+)
+
 @Composable
 internal fun TaskUpdateDialog(
     task: EmployeeTask,
@@ -135,18 +145,16 @@ internal fun TaskUpdateDialog(
     error: String?,
     onDismiss: () -> Unit,
     onManageComponents: () -> Unit,
-    onSave: (Int, String, String, String, String) -> Unit
+    workClockContent: @Composable () -> Unit = {},
+    interventionState: TaskInterventionPresentationState = TaskInterventionPresentationState(),
+    onSave: (String, String, String) -> Unit
 ) {
     val context = LocalContext.current
-    var progress by remember(task.id) { mutableStateOf(task.progress.toFloat().coerceIn(0f, 100f)) }
-    var status by remember(task.id) { mutableStateOf(when (task.status) { "in-corso" -> "in_corso"; "completata" -> "completato"; else -> task.status }) }
     var notes by remember(task.id) { mutableStateOf(task.progressNotes) }
     var startTime by remember(task.id) { mutableStateOf(task.startTime) }
     var endTime by remember(task.id) { mutableStateOf(task.endTime) }
     var showDetails by rememberSaveable(task.id) { mutableStateOf(false) }
     var mapError by remember { mutableStateOf<String?>(null) }
-    val statuses = listOf("da_fare", "in_corso", "revisione", "completato")
-    val statusLabels = mapOf("da_fare" to "Da fare", "in_corso" to "In corso", "revisione" to "Revisione", "completato" to "Completato")
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -164,36 +172,90 @@ internal fun TaskUpdateDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("Aggiorna lavorazione", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text("Dettaglio lavorazione", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                         Text(task.title, color = EmployeeColors.PrimarySoft, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     IconButton(onClick = onDismiss, enabled = !saving) { Icon(Icons.Default.Close, contentDescription = "Chiudi", tint = Color.White) }
                 }
 
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp)) {
-                    Text("A che punto sei?", color = ScreenInk, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    workClockContent()
+                    Text("Date e orari", color = ScreenInk, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    val schedules = task.schedules.ifEmpty {
+                        task.calendarDates.map { date ->
+                            TaskSchedule(date, task.startTime.take(5), task.endTime.take(5))
+                        }
+                    }
+                    if (schedules.isEmpty()) {
+                        Text("Nessun intervento programmato", color = ScreenMuted, fontSize = 13.sp)
+                    } else {
+                        schedules.groupBy(TaskSchedule::date).toSortedMap().forEach { (date, daySchedules) ->
+                            val times = daySchedules.map { schedule ->
+                                listOf(schedule.startTime, schedule.endTime).filter(String::isNotBlank)
+                                    .joinToString(" - ").ifBlank { if (schedule.allDay) "Tutto il giorno" else "Orario da definire" }
+                            }.distinct().joinToString(", ")
+                            Text(
+                                "${displayDate(date)} · $times",
+                                color = ScreenInk, fontSize = 14.sp, modifier = Modifier.padding(top = 5.dp)
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(12.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        statuses.chunked(2).forEach { values ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                values.forEach { value ->
-                                    FilterChip(
-                                        selected = status == value,
-                                        onClick = { status = value; if (value == "completato") progress = 100f },
-                                        enabled = !saving,
-                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                                        label = { Text(statusLabels.getValue(value)) }
-                                    )
+                    Text("Assegnatari", color = ScreenInk, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    val assignees = task.assigneeNames.ifEmpty { listOfNotNull(task.assigneeName.takeIf(String::isNotBlank)) }
+                    Text(assignees.joinToString().ifBlank { "Nessun assegnatario indicato" }, color = ScreenMuted, fontSize = 13.sp)
+                    task.teamName.takeIf(String::isNotBlank)?.let {
+                        Text("Squadra · $it", color = ScreenMuted, fontSize = 13.sp)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text("Note lavorazione", color = ScreenInk, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    task.description.takeIf(String::isNotBlank)?.let {
+                        Text(it, color = ScreenInk, fontSize = 14.sp, modifier = Modifier.padding(top = 5.dp, bottom = 8.dp))
+                    }
+                    Text("Stato e avanzamento sono gestiti solo dall'amministrazione.", color = ScreenMuted, fontSize = 13.sp)
+                    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Stato: ${task.status.replace('_', ' ').replace('-', ' ')}", color = ScreenMuted, fontSize = 13.sp)
+                        Text("${task.progress.coerceIn(0, 100)}%", color = ScreenGreen, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Text("Annota il lavoro svolto", color = ScreenMuted, fontSize = 13.sp)
+                    OutlinedTextField(value = notes, onValueChange = { notes = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Cosa hai fatto?") }, placeholder = { Text("Aggiungi una nota, se serve") }, minLines = 2, enabled = !saving)
+                    Spacer(Modifier.height(12.dp))
+                    Text("Storico rientri e manutenzioni", color = ScreenInk, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    when {
+                        interventionState.loading -> CircularProgressIndicator(
+                            color = ScreenGreen, modifier = Modifier.padding(12.dp).size(22.dp), strokeWidth = 2.dp
+                        )
+                        interventionState.error != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(interventionState.error.orEmpty(), color = ScreenMuted, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                            TextButton(onClick = interventionState.onRetry) { Text("Riprova") }
+                        }
+                        interventionState.interventions.isEmpty() -> Text("Nessun rientro o intervento di manutenzione registrato.", color = ScreenMuted, fontSize = 13.sp)
+                        else -> interventionState.interventions.forEach { intervention ->
+                            Surface(
+                                Modifier.fillMaxWidth().padding(top = 8.dp),
+                                shape = RoundedCornerShape(12.dp), color = EmployeeColors.Canvas
+                            ) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(taskInterventionLabel(intervention.visitKind, intervention.title), color = ScreenGreen, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text(intervention.title, color = ScreenInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("Stato · ${intervention.status.replace('_', ' ').replace('-', ' ')}", color = ScreenMuted, fontSize = 12.sp)
+                                    intervention.schedules.groupBy(TaskSchedule::date).toSortedMap().forEach { (date, daySchedules) ->
+                                        val times = daySchedules.map { schedule ->
+                                            listOf(schedule.startTime, schedule.endTime).filter(String::isNotBlank)
+                                                .joinToString(" - ").ifBlank { if (schedule.allDay) "Tutto il giorno" else "Orario da definire" }
+                                        }.distinct().joinToString(", ")
+                                        Text("${displayDate(date)} · $times", color = ScreenInk, fontSize = 12.sp)
+                                    }
+                                    intervention.assigneeNames.takeIf { it.isNotEmpty() }?.let {
+                                        Text("Assegnatari · ${it.joinToString()}", color = ScreenMuted, fontSize = 12.sp)
+                                    }
+                                    intervention.note.takeIf(String::isNotBlank)?.let {
+                                        Text("Nota · $it", color = ScreenInk, fontSize = 12.sp)
+                                    }
                                 }
                             }
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Avanzamento", color = ScreenMuted)
-                        Text("${progress.toInt()}%", color = ScreenGreen, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                    }
-                    Slider(value = progress, onValueChange = { progress = it }, valueRange = 0f..100f, enabled = !saving)
-                    OutlinedTextField(value = notes, onValueChange = { notes = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Cosa hai fatto?") }, placeholder = { Text("Aggiungi una nota, se serve") }, minLines = 2, enabled = !saving)
                     TextButton(onClick = { showDetails = !showDetails }, modifier = Modifier.fillMaxWidth()) {
                         Text(if (showDetails) "Nascondi dettagli" else "Cliente, componenti e orari")
                         Icon(if (showDetails) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
@@ -250,7 +312,7 @@ internal fun TaskUpdateDialog(
 
                 Row(Modifier.fillMaxWidth().background(Color(0xFFF8FAFC)).padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                     TextButton(onClick = onDismiss, enabled = !saving, modifier = Modifier.weight(1f)) { Text("Annulla") }
-                    Button(onClick = { onSave(progress.toInt(), status, notes, startTime, endTime) }, enabled = !saving, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) {
+                    Button(onClick = { onSave(notes, startTime, endTime) }, enabled = !saving, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) {
                         if (saving) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
                         else Text("Salva")
                     }
@@ -478,8 +540,8 @@ internal fun CalendarScreen(
     onRetry: () -> Unit = {},
     onOpenTask: (EmployeeTask) -> Unit
 ) {
-    var monthText by rememberSaveable { mutableStateOf(YearMonth.now().toString()) }
-    val month = runCatching { YearMonth.parse(monthText) }.getOrDefault(YearMonth.now())
+    var monthText by rememberSaveable { mutableStateOf(YearMonth.now(java.time.ZoneId.of("Europe/Rome")).toString()) }
+    val month = runCatching { YearMonth.parse(monthText) }.getOrDefault(YearMonth.now(java.time.ZoneId.of("Europe/Rome")))
     var selectedDate by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
     val monthTasks = tasks.filter { task -> task.calendarDates.any { it.take(7) == month.toString() } }
     val dayTasks = monthTasks.filter { selectedDate in it.calendarDates }
@@ -899,14 +961,40 @@ private fun setMessageState(
 }
 
 @Composable
-internal fun AttendanceScreen(employee: EmployeeProfile, revision: Int, onChanged: () -> Unit) {
+internal fun AttendanceScreen(employee: EmployeeProfile, revision: Int, onChanged: () -> Unit, proposals: AttendanceProposalsState) {
     val lifecycleOwner = LocalLifecycleOwner.current
+    val context = LocalContext.current
     var monthText by rememberSaveable { mutableStateOf(YearMonth.now().toString()) }
     val month = runCatching { YearMonth.parse(monthText) }.getOrDefault(YearMonth.now())
     var entries by remember { mutableStateOf<List<AttendanceEntry>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    var reportError by remember { mutableStateOf<String?>(null) }
+    var reportSaving by remember { mutableStateOf(false) }
+    var reportMonth by remember { mutableStateOf(month) }
+    var correctionEntry by remember { mutableStateOf<AttendanceEntry?>(null) }
     val scope = rememberCoroutineScope()
+    val reportPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        if (uri != null) {
+            val selectedMonth = reportMonth
+            scope.launch {
+                reportSaving = true
+                reportError = null
+                try {
+                    val records = SupabaseRepository.loadAttendance(employee.id, selectedMonth.atDay(1).toString())
+                    val pdf = attendanceReportPdf(employee.displayName, selectedMonth, records)
+                    val output = context.contentResolver.openOutputStream(uri)
+                        ?: error("Impossibile aprire il file selezionato.")
+                    output.use { it.write(pdf) }
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    reportError = "Impossibile salvare il PDF: ${e.screenMessage()}"
+                } finally {
+                    reportSaving = false
+                }
+            }
+        }
+    }
     fun reload() {
         scope.launch {
             loading = true
@@ -958,6 +1046,13 @@ internal fun AttendanceScreen(employee: EmployeeProfile, revision: Int, onChange
         Text(month.atDay(1).format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ITALIAN)).replaceFirstChar { it.titlecase(Locale.ITALIAN) }, color = ScreenInk, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         IconButton(onClick = { monthText = month.plusMonths(1).toString() }) { Icon(Icons.Default.ChevronRight, "Mese successivo") }
     }
+    OutlinedButton(enabled = !reportSaving, onClick = {
+        reportMonth = month
+        reportPicker.launch("orari_${month}.pdf")
+    }, modifier = Modifier.fillMaxWidth()) {
+        Text(if (reportSaving) "Preparazione PDF..." else "Scarica report PDF")
+    }
+    reportError?.let { FeedbackCard(it) }
     if (error != null) FeedbackCard(error.orEmpty(), onRetry = ::reload)
     if (!loading && error == null) {
     AttendanceMonthSummary(hoursBreakdown, leaveDays)
@@ -975,7 +1070,73 @@ internal fun AttendanceScreen(employee: EmployeeProfile, revision: Int, onChange
         loading -> LoadingMark()
         error != null -> Unit
         entries.isEmpty() -> FeedbackCard("Nessuna timbratura questo mese.", isError = false)
-        else -> entries.forEach { AttendanceCard(it) }
+        else -> entries.forEach {
+            AttendanceCard(it)
+            TextButton(onClick = { correctionEntry = it }) { Text("Richiedi correzione") }
+        }
+    }
+    correctionEntry?.let { entry ->
+        AttendanceCorrectionDialog(entry.id, null, attendanceCorrectionInitial(entry),
+            onDismiss = { correctionEntry = null },
+            onSaved = { correctionEntry = null; scope.launch { proposals.refresh() } })
+    }
+}
+
+private fun attendanceReportPdf(name: String, month: YearMonth, entries: List<AttendanceEntry>): ByteArray {
+    val breakdown = attendanceHoursBreakdown(entries.filter {
+        it.approvalStatus.lowercase() in setOf("approved", "approvato")
+    }.map { entry ->
+        AttendanceHoursRow(userId = "", day = entry.date, shiftDay = entry.shiftDate,
+            entry = entry.checkIn, exit = entry.checkOut, exitDay = entry.exitDate,
+            startedAt = entry.startedAt, endedAt = entry.endedAt, breakStart = entry.breakStart,
+            breakEnd = entry.breakEnd, breakMinutes = entry.breakMinutes,
+            breakStartedAt = entry.breakStartedAt, breakEndedAt = entry.breakEndedAt,
+            calculationVersion = entry.calculationVersion, hours = entry.workedHours)
+    })
+    val document = PdfDocument()
+    val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply { textSize = 11f }
+    var page: PdfDocument.Page? = null
+    var y = 0f
+    var pageNumber = 0
+    fun startPage() {
+        page?.let(document::finishPage)
+        pageNumber++
+        page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNumber).create())
+        y = 40f
+    }
+    fun line(value: String, bold: Boolean = false) {
+        paint.typeface = if (bold) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+        var remaining = value
+        do {
+            if (page == null || y > 800f) startPage()
+            val count = if (remaining.isEmpty()) 0 else paint.breakText(remaining, true, 515f, null).coerceAtLeast(1)
+            page!!.canvas.drawText(remaining.substring(0, count), 40f, y, paint)
+            remaining = remaining.substring(count)
+            y += 17f
+        } while (remaining.isNotEmpty())
+    }
+    fun hours(value: Double) = String.format(Locale.ITALIAN, "%.2f h", value)
+    try {
+        line("Report orari - ${month.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ITALIAN))}", true)
+        line("Dipendente: $name")
+        line("Riepilogo delle timbrature approvate", true)
+        line("Ordinarie ${hours(breakdown.ordinary)}   Straordinarie ${hours(breakdown.overtime)}   Festive ${hours(breakdown.festive)}")
+        line("Notturne ${hours(breakdown.night)} (di cui festive ${hours(breakdown.festiveNight)})   Totale ${hours(breakdown.total)}")
+        if (breakdown.unverifiedRows > 0) line("Da verificare: ${breakdown.unverifiedRows} intervalli, ${hours(breakdown.unverifiedHours)} non ripartite.")
+        line("Dettaglio mensile", true)
+        if (entries.isEmpty()) line("Nessuna timbratura nel mese.")
+        entries.forEach { entry ->
+            line("${entry.date} - ${entry.type} - ${entry.approvalStatus}", true)
+            line("Turno: ${entry.shiftDate} ${entry.checkIn.ifBlank { "--:--" }}  -  ${entry.exitDate.ifBlank { entry.shiftDate }} ${entry.checkOut.ifBlank { "--:--" }}")
+            val dailyHours = if (entry.checkIn.isNotBlank() && entry.checkOut.isBlank()) "In corso" else hours(entry.workedHours)
+            line("Pausa: ${entry.breakStart.ifBlank { "--:--" }} - ${entry.breakEnd.ifBlank { "--:--" }} (${entry.breakMinutes} min)   Ore del giorno: $dailyHours")
+        }
+        page?.let(document::finishPage)
+        val output = ByteArrayOutputStream()
+        document.writeTo(output)
+        return output.toByteArray()
+    } finally {
+        document.close()
     }
 }
 

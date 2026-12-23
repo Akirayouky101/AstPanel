@@ -41,10 +41,11 @@ class AdminLogicTest {
 
     @Test
     fun `only implemented modules are navigable and selected scope is preserved`() {
-        assertEquals(listOf("Utenti", "Clienti", "Fornitori", "Lavorazioni", "Relazioni tecniche", "Riepilogo cantieri", "Calendario", "Orari", "Mezzi", "Richieste", "Prodotti", "Ordini fornitori", "Impegni", "Kit", "Comunicazioni interne"), adminAreas.flatMap { it.modules }.filter { it.available }.map { it.title })
-        assertEquals(5, adminAreas.size)
+        assertEquals(listOf("Utenti", "Clienti", "Fornitori", "Lavorazioni", "Relazioni tecniche", "Riepilogo cantieri", "Calendario", "Orari", "Mezzi", "Richieste", "Comunicazioni interne"), adminAreas.flatMap { it.modules }.filter { it.available }.map { it.title })
+        assertEquals(3, adminAreas.size)
         val modules = adminAreas.flatMap { it.modules }.map { it.title }
-        assertTrue(modules.containsAll(listOf("Clienti", "Fornitori", "Lavorazioni", "Calendario", "Kit", "Comunicazioni interne")))
+        assertTrue(modules.containsAll(listOf("Clienti", "Fornitori", "Lavorazioni", "Calendario", "Comunicazioni", "Comunicazioni interne")))
+        assertFalse(modules.any { it in listOf("Prodotti", "Ordini fornitori", "Impegni", "Kit", "Ordini interni", "Contabilita") })
         assertFalse(modules.contains("Verifiche"))
         assertFalse(modules.contains("Timbratura Ufficio"))
     }

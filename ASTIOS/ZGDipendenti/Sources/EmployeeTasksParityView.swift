@@ -110,6 +110,14 @@ private struct EmployeeTaskParityCard: View {
                     }
                 }
                 Text(task.title).font(.headline).foregroundStyle(EmployeePalette.ink).frame(maxWidth: .infinity, alignment: .leading)
+                if let parent = task.parentTaskID, !parent.isEmpty {
+                    Text("Rientro · Lavorazione principale: \(parent)")
+                        .font(.caption).foregroundStyle(EmployeePalette.accent)
+                }
+                if !task.plannedTime.isEmpty {
+                    Label(task.plannedTime, systemImage: "clock")
+                        .font(.caption).foregroundStyle(EmployeePalette.muted)
+                }
                 if let name = task.client?.name, !name.isEmpty {
                     Label(name, systemImage: "building.2").font(.subheadline).foregroundStyle(EmployeePalette.muted)
                 }
@@ -131,8 +139,6 @@ struct EmployeeTaskEditorView: View {
     @EnvironmentObject private var store: EmployeeAppStore
     @Environment(\.dismiss) private var dismiss
     let task: EmployeeTask
-    @State private var progress: Double
-    @State private var status: String
     @State private var notes: String
     @State private var startTime: String
     @State private var endTime: String
@@ -141,8 +147,6 @@ struct EmployeeTaskEditorView: View {
 
     init(task: EmployeeTask) {
         self.task = task
-        _progress = State(initialValue: Double(task.progress ?? 0))
-        _status = State(initialValue: task.status ?? "da_fare")
         _notes = State(initialValue: task.progressNotes ?? "")
         _startTime = State(initialValue: task.startTime ?? "")
         _endTime = State(initialValue: task.endTime ?? "")
@@ -156,25 +160,25 @@ struct EmployeeTaskEditorView: View {
                     if let client = task.client?.name { Text(client).foregroundStyle(EmployeePalette.muted) }
                     if let description = task.description, !description.isEmpty { Text(description) }
                 }
+                EmployeeTaskWorkSection(task: task)
                 Section("Avanzamento") {
-                    Picker("Stato", selection: $status) {
-                        Text("Da fare").tag("da_fare")
-                        Text("In corso").tag("in_corso")
-                        Text("Revisione").tag("revisione")
-                        Text("Completato").tag("completato")
-                    }
+                    Text((task.status ?? "da_fare").replacingOccurrences(of: "_", with: " ").capitalized)
                     HStack {
                         Text("Progresso")
-                        Slider(value: $progress, in: 0...100, step: 5)
-                        Text("\(Int(progress))%").monospacedDigit().frame(width: 42, alignment: .trailing)
+                        Spacer()
+                        Text("\(task.progress ?? 0)%").monospacedDigit()
                     }
+                    Text("Stato, avanzamento e chiusura sono gestiti solo dall'amministrazione.")
+                        .font(.caption).foregroundStyle(.secondary)
                     TextField("Note avanzamento", text: $notes, axis: .vertical).lineLimit(3...6)
                 }
-                Section("Orari") {
+                Section("Orario pianificato") {
                     TextField("Ora inizio · HH:mm", text: $startTime)
                     TextField("Ora fine · HH:mm", text: $endTime)
                 }
                 Section("Firma cliente e report") {
+                    Text("La firma non modifica avanzamento o stato e non chiude la lavorazione.")
+                        .font(.caption).foregroundStyle(.secondary)
                     if let reportURL, let url = URL(string: reportURL) {
                         Link(destination: url) { Label("Apri report PDF", systemImage: "doc.richtext") }
                     }
@@ -201,12 +205,92 @@ struct EmployeeTaskEditorView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(store.isSaving ? "Salvataggio…" : "Salva") {
                         Task {
-                            if await store.updateTask(task, progress: Int(progress), status: status, notes: notes,
+                            if await store.updateTask(task, notes: notes,
                                                      startTime: startTime, endTime: endTime) { dismiss() }
                         }
                     }.disabled(store.isSaving)
                 }
             }
         }
+    }
+
+    private struct EmployeeTaskWorkSection: View {
+            @EnvironmentObject private var store: EmployeeAppStore
+            @Environment(\.scenePhase) private var scenePhase
+            let task: EmployeeTask
+
+            private var taskID: UUID? { UUID(uuidString: task.id) }
+            private var state: EmployeeTaskWorkState? {
+                store.taskWorkTaskID == taskID ? store.taskWorkState : nil
+            }
+
+            var body: some View {
+                Section("Le mie ore effettive") {
+                    Text("Tempo personale su questa lavorazione, al netto delle pause. Non modifica presenza, orari pianificati o avanzamento.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text("«Termina lavorazione» termina solo la tua sessione: non chiude la lavorazione amministrativa.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if let state {
+                        TimelineView(.periodic(from: .now, by: 1)) { _ in
+                            if let now = store.taskWorkNow {
+                                let seconds = Int(state.netSeconds(at: now))
+                                Text(String(format: "%02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60))
+                                    .font(.title2.monospacedDigit())
+                            } else {
+                                Text("Tempo non disponibile: orologio server non confermato.")
+                            }
+                        }
+                        Text(state.activeSession == nil ? "Nessuna sessione attiva su questo lavoro" :
+                                (state.isPaused ? "Lavoro in pausa" : "Lavoro in corso"))
+                        if state.activeSession != nil {
+                            Text("Tempo in corso stimato: gli intervalli aperti non sono definitivi.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        if let open = state.open_task_id, open != taskID {
+                            Text("Hai una sessione aperta su un'altra lavorazione (\(open.uuidString)). Terminala prima di avviare questa.")
+                                .font(.caption)
+                        }
+                    } else {
+                        Text("Tempo non disponibile: attendi la conferma dello stato dal server.")
+                            .font(.caption)
+                    }
+                    if let pending = store.taskWorkPending {
+                        Text("Esito non confermato: \(pending.action.title). Lavorazione: \(pending.taskID.uuidString). La riprova riusa la richiesta salvata.")
+                            .font(.caption).foregroundStyle(.orange)
+                        Button("Riprova richiesta salvata") {
+                            if let taskID { Task { await store.performTaskWork(taskID: taskID, action: nil, finished: task.isFinished) } }
+                        }
+                        .disabled(store.taskWorkBusy || taskID == nil || scenePhase != .active)
+                    } else if let taskID, let state {
+                        ForEach(state.actions(taskID: taskID, finished: task.isFinished), id: \.self) { action in
+                            Button(action.title) {
+                                Task { await store.performTaskWork(taskID: taskID, action: action, finished: task.isFinished) }
+                            }
+                            .disabled(store.taskWorkBusy || scenePhase != .active)
+                        }
+                    }
+                    if let error = store.taskWorkError {
+                        Text(error).font(.caption).foregroundStyle(.red)
+                    }
+                    if taskID == nil {
+                        Text("Timbratura non disponibile: identificativo lavorazione non valido.").foregroundStyle(.red)
+                    }
+                    if store.taskWorkBusy { ProgressView("Conferma dal server…") }
+                    Button("Aggiorna ore effettive") {
+                        if let taskID { Task { await store.loadTaskWork(taskID: taskID) } }
+                    }
+                    .disabled(store.taskWorkBusy || taskID == nil)
+                }
+                .task(id: task.id) {
+                    if let taskID { await store.loadTaskWork(taskID: taskID) }
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .active, let taskID {
+                        Task { await store.loadTaskWork(taskID: taskID) }
+                    } else {
+                        store.invalidateTaskWorkState()
+                    }
+                }
+            }
     }
 }

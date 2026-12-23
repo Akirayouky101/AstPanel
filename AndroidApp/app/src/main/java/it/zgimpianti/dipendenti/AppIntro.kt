@@ -87,11 +87,13 @@ internal fun AppIntro(
             BackHandler { showing = false }
             val value = progress.value
             val backgroundColor = when (edition) {
+                AppIntroEdition.CHRISTMAS -> ChristmasNight
                 AppIntroEdition.LUMINARIE -> LuminarieNight
                 AppIntroEdition.HALLOWEEN -> HalloweenCream
                 AppIntroEdition.OFFICIAL -> Color.White
             }
             val introAccent = when (edition) {
+                AppIntroEdition.CHRISTMAS -> ChristmasGold
                 AppIntroEdition.LUMINARIE -> LuminarieGold
                 AppIntroEdition.HALLOWEEN -> HalloweenCopper
                 AppIntroEdition.OFFICIAL -> EmployeeColors.Primary
@@ -103,6 +105,7 @@ internal fun AppIntro(
                 contentAlignment = Alignment.Center
             ) {
                 when (edition) {
+                    AppIntroEdition.CHRISTMAS -> ChristmasBackdrop(value)
                     AppIntroEdition.LUMINARIE -> LuminarieBackdrop(value)
                     AppIntroEdition.HALLOWEEN -> HalloweenBackdrop(value)
                     AppIntroEdition.OFFICIAL -> IntroEnergyBackdrop(value)
@@ -114,18 +117,19 @@ internal fun AppIntro(
                     if (edition != AppIntroEdition.OFFICIAL) {
                         Text(
                             when (edition) {
+                                AppIntroEdition.CHRISTMAS -> "BUONE FESTE"
                                 AppIntroEdition.LUMINARIE -> "INSTALLAZIONE LUMINARIE"
                                 AppIntroEdition.HALLOWEEN -> "HALLOWEEN"
                                 AppIntroEdition.OFFICIAL -> ""
                             },
                             style = MaterialTheme.typography.titleLarge.copy(
-                                fontFamily = if (edition == AppIntroEdition.LUMINARIE) FontFamily.SansSerif else FontFamily.Serif,
+                                fontFamily = if (edition in setOf(AppIntroEdition.LUMINARIE, AppIntroEdition.CHRISTMAS)) FontFamily.SansSerif else FontFamily.Serif,
                                 fontWeight = FontWeight.Bold,
-                                fontStyle = if (edition == AppIntroEdition.LUMINARIE) FontStyle.Normal else FontStyle.Italic,
-                                letterSpacing = if (edition == AppIntroEdition.LUMINARIE) 1.5.sp else 2.sp,
+                                fontStyle = if (edition == AppIntroEdition.HALLOWEEN) FontStyle.Italic else FontStyle.Normal,
+                                letterSpacing = if (edition in setOf(AppIntroEdition.LUMINARIE, AppIntroEdition.CHRISTMAS)) 1.5.sp else 2.sp,
                                 shadow = if (edition == AppIntroEdition.HALLOWEEN) Shadow(Color(0xFF5C2D19).copy(alpha = .28f), Offset(0f, 2f)) else null
                             ),
-                            color = if (edition == AppIntroEdition.LUMINARIE) LuminarieGold else HalloweenOrange,
+                            color = if (edition in setOf(AppIntroEdition.LUMINARIE, AppIntroEdition.CHRISTMAS)) LuminarieGold else HalloweenOrange,
                             maxLines = 1,
                             modifier = Modifier.padding(bottom = 12.dp).graphicsLayer {
                                 alpha = ((value - .05f) / .22f).coerceIn(0f, 1f)
@@ -139,7 +143,7 @@ internal fun AppIntro(
                         style = MaterialTheme.typography.labelMedium,
                         fontSize = 12.sp,
                         letterSpacing = 3.sp, fontWeight = FontWeight.SemiBold,
-                        color = if (edition == AppIntroEdition.LUMINARIE) Color.White.copy(alpha = .82f) else introAccent,
+                        color = if (edition in setOf(AppIntroEdition.LUMINARIE, AppIntroEdition.CHRISTMAS)) Color.White.copy(alpha = .82f) else introAccent,
                         modifier = Modifier.padding(bottom = 24.dp).graphicsLayer {
                             alpha = ((value - .18f) / .2f).coerceIn(0f, 1f)
                             translationY = (1f - (value / .5f).coerceIn(0f, 1f)) * 8.dp.toPx()
@@ -176,20 +180,20 @@ internal fun AppIntro(
                     "Tocca per continuare",
                     modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing)
                         .padding(24.dp).background(
-                            if (edition == AppIntroEdition.LUMINARIE) Color.White.copy(alpha = .12f)
+                            if (edition in setOf(AppIntroEdition.LUMINARIE, AppIntroEdition.CHRISTMAS)) Color.White.copy(alpha = .12f)
                             else backgroundColor.copy(alpha = .95f),
                             RoundedCornerShape(50)
                         )
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (edition == AppIntroEdition.LUMINARIE) Color.White else EmployeeColors.Muted
+                    color = if (edition in setOf(AppIntroEdition.LUMINARIE, AppIntroEdition.CHRISTMAS)) Color.White else EmployeeColors.Muted
                 )
             }
         }
     }
 }
 
-internal enum class AppIntroEdition { OFFICIAL, HALLOWEEN, LUMINARIE }
+internal enum class AppIntroEdition { OFFICIAL, HALLOWEEN, LUMINARIE, CHRISTMAS }
 
 private val HalloweenCream = Color(0xFFFAF6EF)
 private val HalloweenCopper = Color(0xFFBC572B)
@@ -197,6 +201,46 @@ private val HalloweenOrange = Color(0xFFEE741D)
 private val OfficialIntroGreen = Color(0xFF006B5E)
 private val LuminarieNight = Color(0xFF14263D)
 private val LuminarieGold = Color(0xFFFFD58B)
+private val ChristmasNight = Color(0xFF0E261B)
+private val ChristmasGold = Color(0xFFFFD36C)
+
+@Composable
+private fun ChristmasBackdrop(progress: Float) {
+    val reveal = FastOutSlowInEasing.transform((progress / .65f).coerceIn(0f, 1f))
+    Canvas(Modifier.fillMaxSize()) {
+        drawRect(
+            Brush.verticalGradient(
+                listOf(Color(0xFF0A2117), Color(0xFF173E2A), Color(0xFF0B2016)),
+                endY = size.height
+            )
+        )
+        drawCircle(
+            Brush.radialGradient(
+                listOf(Color(0x33FFD36C), Color(0x0DFFD36C), Color.Transparent),
+                center = Offset(size.width * .5f, size.height * .44f),
+                radius = size.width * .72f
+            ),
+            radius = size.width * .72f,
+            center = Offset(size.width * .5f, size.height * .44f)
+        )
+        drawChristmasTree(.20f, .40f, .34f, .56f, alpha = .78f * reveal)
+        drawChristmasTree(.82f, .48f, .30f, .45f, alpha = .52f * reveal)
+        repeat(24) { index ->
+            val x = ((index * 37) % 97) / 97f
+            val y = ((index * 53 + 19) % 101) / 101f
+            drawCircle(
+                if (index % 4 == 0) ChristmasGold.copy(alpha = .54f * reveal) else Color.White.copy(alpha = .24f * reveal),
+                if (index % 4 == 0) 2.dp.toPx() else 1.dp.toPx(),
+                Offset(size.width * x, size.height * y)
+            )
+        }
+        drawRect(
+            Brush.horizontalGradient(
+                listOf(Color.Transparent, Color(0x30081A11), Color(0x30081A11), Color.Transparent)
+            )
+        )
+    }
+}
 
 @Composable
 private fun LuminarieBackdrop(progress: Float) {

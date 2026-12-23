@@ -96,6 +96,103 @@ Sul web il totale di oggi include anche la parte gia trascorsa del turno aperto.
 tabelle esistenti, senza concedere visibilita aggiuntiva. Non va usata per modificare le righe:
 le scritture continuano su `timbrature` tramite l'ID del turno originale.
 
+### Confronto e allineamento giornate
+
+Nella bozza web il confronto mostra le timbrature del mese o di una giornata,
+anche per tutti i dipendenti, senza applicare i filtri dipendente e tipo. Le
+differenze non dimostrano un errore e non includono le assenze del calendario.
+Nella versione locale in preparazione l'allineamento giornaliero crea una
+proposta con motivo, nome del campione e turni prima e dopo. Gli orari originali
+rimangono validi fino all'accettazione del destinatario; puo anche chiedere
+revisione. I turni a cavallo di piu giorni sono trattati per intero. Eventi,
+turni aperti, non approvati, storici o sovrapposti richiedono correzione manuale.
+Le note e la posizione del campione non vengono copiate.
+
+Per il riallineamento giornaliero il confronto segnala un precedente
+allineamento allo stesso campione e le proposte giornaliere ancora aperte.
+L'ufficio deve confermare esplicitamente il reinvio; una proposta aperta viene
+sostituita atomicamente e la nuova richiede una nuova accettazione. Se gli
+orari sono cambiati dopo la proposta, aggiornare il confronto e inviarne una
+nuova: non si puo accettare una proposta con dati precedenti non piu validi.
+Il pulsante **Aggiorna confronto** ricarica i dati senza interrompere
+automaticamente le operazioni in corso. Questa funzione richiede la migrazione
+[attendance-replace-day-alignment.sql](migrations/attendance-replace-day-alignment.sql),
+ancora da applicare prima della pubblicazione web.
+
+All'accettazione la sostituzione e atomica; righe precedenti, storico e nuove
+righe sono conservati in `attendance_alignment_audit`. Conflitti o errori
+bloccano l'applicazione. Le migrazioni
+[attendance-proposals.sql](migrations/attendance-proposals.sql) e
+[attendance-alignment-consent.sql](migrations/attendance-alignment-consent.sql),
+[attendance-month-alignment-consent.sql](migrations/attendance-month-alignment-consent.sql) e
+[attendance-admin-consent.sql](migrations/attendance-admin-consent.sql) e
+[attendance-legacy-history.sql](migrations/attendance-legacy-history.sql)
+sono state applicate in produzione insieme alla protezione dei profili e
+delle timbrature. Il collaudo con account e dispositivi reali resta necessario.
+La protezione locale dei profili blocca le scritture dirette non privilegiate:
+La creazione rapida nelle lavorazioni usa l'API amministrativa autorizzata e
+richiede l'email; crea un profilo senza credenziali, come prima. L'accesso puo essere attivato
+successivamente nella gestione utenti. Prima del rilascio verificare anche
+gli altri percorsi precedenti e il primo accesso con i client effettivi.
+La protezione locale assegna la versione del turno sul server dopo i trigger di
+calcolo e limita al flusso di consenso la scrittura di timbrature, proposte e
+storico, anche rispetto ai privilegi predefiniti del service role. Prima del
+rilascio sono stati verificati l'ordine dei trigger, il proprietario delle
+funzioni e i privilegi nel database di destinazione. La sequenza e stata
+provata con rollback prima dell'applicazione definitiva.
+
+Anche inserimenti manuali, eliminazioni e decisioni sulle timbrature in attesa
+sono proposte: gli orari e lo stato restano invariati fino all'accettazione.
+Il dipendente puo rifiutare indicando obbligatoriamente il motivo; l'ufficio
+puo inviare una nuova proposta oppure mantenere il turno e chiudere la pratica.
+Gli esiti sono notificati singolarmente agli utenti autorizzati dell'ufficio;
+la chiusura con mantenimento avvisa il dipendente. L'eliminazione accettata
+conserva un'istantanea del turno e dello storico associato negli eventi.
+Nelle modifiche locali, l'avviso di accettazione per l'ufficio mostra i turni
+precedenti e quelli effettivamente accettati, con l'eventuale campione.
+Le app dipendenti distinguono l'orario precedente da quello proposto o approvato
+e permettono di espandere la cronologia della proposta.
+La vecchia app amministratori deve essere aggiornata: le richieste di modifica
+inviate da versioni non compatibili sono respinte prima di creare una proposta.
+La cronologia mobile mostra anche lo storico precedente disponibile, senza
+generare avvisi retroattivi. Per i turni eliminati o sostituiti dopo il
+consenso conserva lo storico nell'istantanea associata alla proposta.
+La cronologia dell'ufficio e filtrabile per mese e dipendente ed esportabile
+in PDF; l'esportazione CSV ufficiale richiede Segreteria o Tecnico. Chi puo
+leggere i dati puo comunque ricostruire autonomamente un file modificabile.
+
+Il percorso **Allinea il mese** consente di scegliere un campione e uno o piu
+dipendenti, abbinare i singoli turni e mantenere quelli non abbinati. Aprendo
+una giornata si sceglie un destinatario alla volta e si confrontano gli orari
+attuali con quelli proposti. Si conferma separatamente ogni proposta: solo le
+giornate confermate sono incluse nel riepilogo. Le proposte pronte non sono
+ancora salvate; le timbrature con orari e pause gia uguali sono indicate come
+gia allineate.
+L'invio mensile crea una proposta distinta per ogni destinatario; ogni persona
+puo accettarla o chiedere revisione senza modificare gli orari degli altri. I
+turni esistenti non abbinati restano invariati. Se si propongono turni nuovi per
+il campione, anche il campione riceve una proposta; i destinatari che dipendono
+da quei turni devono attendere la sua accettazione. Se il campione chiede
+revisione o l'ufficio annulla la sua proposta, l'ufficio deve rivedere e
+reinviare anche le proposte dipendenti. Le vecchie funzioni immediate non
+devono essere utilizzate. Le modifiche, incluso il nome del campione e gli
+orari prima e dopo, sono visibili nella sezione dipendente e all'apertura.
+
+In sviluppo, la migrazione `migrations/attendance-month-shift-consent.sql` e
+le app aggiornate presentano ogni turno mensile in una card separata: il
+dipendente puo accettarlo o rifiutarlo con motivo indipendentemente dagli
+altri, anche per proposte mensili gia inviate. Ogni decisione aggiorna la
+revisione della pratica; una decisione non aggiornata deve essere ripetuta
+dopo il caricamento dei dati. I turni del destinatario collegati a un nuovo
+turno del campione richiedono l'accettazione di quel turno specifico.
+Gli avvisi dell'ufficio riportano i valori del singolo turno accettato.
+La pratica rimane in sospeso finche tutti i turni hanno una risposta; le
+decisioni gia accettate restano valide anche se altri turni sono rifiutati.
+Gli allineamenti giornalieri mantengono invece il consenso sull'intera
+giornata. La migrazione non va applicata separatamente dalle app compatibili:
+i client precedenti non possono decidere proposte mensili con piu turni.
+Queste modifiche sono locali e non risultano pubblicate.
+
 I promemoria locali Android e quelli push unificati non impongono piu ingressi o pause
 a orari fissi. Resta soltanto il promemoria dopo 8 ore dall'ingresso del turno aperto,
 anche oltre mezzanotte e nel fine settimana: non chiude il turno e non impone un limite.

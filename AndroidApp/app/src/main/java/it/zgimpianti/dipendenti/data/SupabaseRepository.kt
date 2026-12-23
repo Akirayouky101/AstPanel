@@ -1,17 +1,22 @@
 package it.zgimpianti.dipendenti.data
 
 import it.zgimpianti.dipendenti.BuildConfig
+import android.util.Log
+import io.github.jan.supabase.annotations.SupabaseInternal
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.auth.Auth
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.postgrest.Postgrest
+import io.github.jan.supabase.postgrest.exception.PostgrestRestException
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.query.filter.PostgrestFilterBuilder
 import io.github.jan.supabase.storage.Storage
 import io.github.jan.supabase.storage.storage
+import io.ktor.client.plugins.HttpResponseValidator
+import io.ktor.client.statement.request
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -37,6 +42,7 @@ import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -50,6 +56,18 @@ internal fun PostgrestFilterBuilder.attendanceMonth(employeeId: String, monthSta
         gte("giorno", start.toString())
         lt("giorno", start.plusMonths(1).toString())
     }
+}
+
+internal fun employeeTaskDetailsPayload(notes: String, startTime: String, endTime: String): JsonObject = buildJsonObject {
+    put("note_progresso", notes)
+    put("ora_inizio", startTime.takeIf(String::isNotBlank))
+    put("ora_fine", endTime.takeIf(String::isNotBlank))
+    put("updated_at", java.time.Instant.now().toString())
+}
+
+internal fun employeeTaskSignaturePayload(signatureDataUrl: String): JsonObject = buildJsonObject {
+    put("firma_cliente", signatureDataUrl)
+    put("firma_timestamp", java.time.Instant.now().toString())
 }
 
 data class EmployeeProfile(
@@ -87,7 +105,11 @@ data class EmployeeTask(
     val calendarDates: List<String>,
     val progress: Int,
     val progressNotes: String,
-    val pdfReportUrl: String
+    val pdfReportUrl: String,
+    val parentTaskId: String? = null,
+    val schedules: List<TaskSchedule> = emptyList(),
+    val assigneeNames: List<String> = emptyList(),
+    val visitKind: String = ""
 )
 
 data class TaskComponent(
@@ -220,11 +242,32 @@ data class KitComponent(
     val expectedSerials: List<String>
 )
 
+@OptIn(SupabaseInternal::class)
 object SupabaseRepository {
     internal val client = createSupabaseClient(
         supabaseUrl = BuildConfig.SUPABASE_URL,
         supabaseKey = BuildConfig.SUPABASE_PUBLISHABLE_KEY
     ) {
+        if (BuildConfig.ATTENDANCE_DIAGNOSTICS) {
+            httpConfig {
+                HttpResponseValidator {
+                    validateResponse { response ->
+                        val phase = when (response.request.url.encodedPath) {
+                            "/rest/v1/rpc/accept_attendance_proposal" -> "rpc:accept_attendance_proposal"
+                            "/rest/v1/rpc/decide_attendance_month_shift" -> "rpc:decide_attendance_month_shift"
+                            "/rest/v1/attendance_proposals" -> "lettura_proposte"
+                            else -> null
+                        }
+                        if (phase != null) {
+                            val requestId = listOf("sb-request-id", "x-request-id", "cf-ray")
+                                .firstNotNullOfOrNull { response.headers[it] }
+                                ?.takeIf { it.matches(Regex("[A-Za-z0-9._-]{1,128}")) } ?: "non_disponibile"
+                            Log.d("AttendanceAccept", "fase=$phase utc=${java.time.Instant.now()} http=${response.status.value} richiesta=$requestId")
+                        }
+                    }
+                }
+            }
+        }
         install(Auth) {
             autoLoadFromStorage = true
             autoSaveToStorage = true
@@ -273,8 +316,110 @@ object SupabaseRepository {
             if (multiTaskIds.isNotEmpty()) addAll(fetchTasks("id", multiTaskIds))
         }
 
-        return tasks.distinctBy(EmployeeTask::id)
+        return withTaskAssignees(tasks.distinctBy(EmployeeTask::id))
     }
+
+    suspend fun loadTaskInterventions(taskId: String): List<TaskIntervention> {
+        val columns = "id,parent_task_id,titolo,descrizione,stato,data_inizio,scadenza,ora_inizio,ora_fine,giornate_json,visibile," +
+            "assigned_user:users!tasks_assigned_user_id_fkey(nome,cognome)"
+        suspend fun fetch(includeVisitKind: Boolean): List<JsonObject> = client.from("tasks").select(
+            columns = Columns.raw(if (includeVisitKind) "$columns,visit_kind" else columns)
+        ) {
+            filter { eq("parent_task_id", taskId) }
+        }.decodeList<JsonObject>()
+
+        val rows = try {
+            fetch(includeVisitKind = true)
+        } catch (error: PostgrestRestException) {
+            if (!isMissingVisitKindColumn(error.code, error.message.orEmpty())) throw error
+            fetch(includeVisitKind = false)
+        }
+        val ids = rows.mapNotNull { it.text("id").ifBlank { null } }
+        val assignments = if (ids.isEmpty()) emptyList() else try {
+            fetchTaskAssignees(ids)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            throw IllegalStateException("Impossibile recuperare gli assegnatari degli interventi.", error)
+        }
+        check(assignments.all { it.text("task_id").isNotBlank() && it.text("user_id").isNotBlank() }) {
+            "I dati degli assegnatari degli interventi non sono validi."
+        }
+        val userIds = assignments.mapNotNull { it.text("user_id").ifBlank { null } }.distinct()
+        val names = if (userIds.isEmpty()) emptyMap() else try {
+            fetchAssigneeNames(userIds)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            throw IllegalStateException("Impossibile recuperare i nomi degli assegnatari.", error)
+        }
+        check(userIds.all(names::containsKey)) { "Uno o più nomi degli assegnatari non sono disponibili." }
+        check(names.values.all(String::isNotBlank)) { "Uno o più assegnatari non hanno un nome disponibile." }
+        val assignedByTask = assignments.groupBy { it.text("task_id") }
+        return rows.asSequence()
+            .filterNot { it["visibile"]?.jsonPrimitive?.contentOrNull == "false" }
+            .map { row ->
+                val assignedUser = row["assigned_user"] as? JsonObject
+                val directName = assignedUser?.let {
+                    listOf(it.text("nome"), it.text("cognome")).filter(String::isNotBlank).joinToString(" ")
+                }.orEmpty()
+                val schedules = decodeTaskSchedules(
+                    row["giornate_json"], row.text("data_inizio"), row.text("scadenza"),
+                    row.text("ora_inizio"), row.text("ora_fine")
+                )
+                TaskIntervention(
+                    id = row.text("id"),
+                    title = row.text("titolo").ifBlank { "Intervento" },
+                    visitKind = row.text("visit_kind"),
+                    status = row.text("stato").ifBlank { "da_fare" },
+                    note = row.text("descrizione"),
+                    schedules = schedules,
+                    assigneeNames = (
+                        assignedByTask[row.text("id")].orEmpty().mapNotNull { names[it.text("user_id")] } +
+                            listOf(directName).filter(String::isNotBlank)
+                        ).distinct()
+                )
+            }
+            .sortedWith(compareBy<TaskIntervention> { it.schedules.firstOrNull()?.date.orEmpty() }.thenBy { it.title })
+            .toList()
+    }
+
+    private suspend fun withTaskAssignees(tasks: List<EmployeeTask>): List<EmployeeTask> {
+        if (tasks.isEmpty()) return tasks
+        val taskIds = tasks.map(EmployeeTask::id)
+        val assignments = fetchTaskAssignees(taskIds)
+        check(assignments.all { it.text("task_id").isNotBlank() && it.text("user_id").isNotBlank() }) {
+            "I dati degli assegnatari non sono validi."
+        }
+        val userIds = assignments.mapNotNull { it.text("user_id").ifBlank { null } }.distinct()
+        if (userIds.isEmpty()) return tasks
+        val names = fetchAssigneeNames(userIds)
+        check(userIds.all(names::containsKey)) { "Uno o più nomi degli assegnatari non sono disponibili." }
+        check(names.values.all(String::isNotBlank)) { "Uno o più assegnatari non hanno un nome disponibile." }
+        val byTask = assignments.groupBy { it.text("task_id") }
+        return tasks.map { task ->
+            val allNames = byTask[task.id].orEmpty().mapNotNull { names[it.text("user_id")] }
+                .filter(String::isNotBlank) + listOfNotNull(task.assigneeName.takeIf(String::isNotBlank))
+            task.copy(assigneeNames = allNames.distinct())
+        }
+    }
+
+    private suspend fun fetchTaskAssignees(ids: List<String>): List<JsonObject> =
+        ids.chunked(100).flatMap { batch ->
+            client.from("task_assignments").select(columns = Columns.list("task_id", "user_id")) {
+                filter { isIn("task_id", batch) }
+            }.decodeList<JsonObject>()
+        }
+
+    private suspend fun fetchAssigneeNames(ids: List<String>): Map<String, String> =
+        ids.chunked(100).flatMap { batch ->
+            client.from("users").select(columns = Columns.list("id", "nome", "cognome")) {
+                filter { isIn("id", batch) }
+            }.decodeList<JsonObject>()
+        }.associate { row ->
+            row.text("id") to listOf(row.text("nome"), row.text("cognome"))
+                .filter(String::isNotBlank).joinToString(" ")
+        }
 
     suspend fun signOut() {
         client.auth.signOut()
@@ -400,17 +545,23 @@ object SupabaseRepository {
     }
 
     private suspend fun fetchTasks(column: String, values: List<String>): List<EmployeeTask> {
-        val rows = client.from("tasks").select(
-            columns = Columns.raw(
-                "id,titolo,descrizione,stato,priorita,data_inizio,scadenza,ora_inizio,ora_fine,giornate_json,progresso,note_progresso,pdf_report_url,visibile," +
-                    "client:clients(ragione_sociale,indirizzo,citta,cap)," +
-                    "assigned_user:users!tasks_assigned_user_id_fkey(nome,cognome)," +
-                    "assigned_team:teams(nome)," +
-                    "task_components(*,component:components(nome,codice,descrizione))"
-            )
+        val columns =
+            "id,titolo,descrizione,stato,priorita,data_inizio,scadenza,ora_inizio,ora_fine,giornate_json,progresso,note_progresso,pdf_report_url,visibile,parent_task_id," +
+                "client:clients(ragione_sociale,indirizzo,citta,cap)," +
+                "assigned_user:users!tasks_assigned_user_id_fkey(nome,cognome)," +
+                "assigned_team:teams(nome)," +
+                "task_components(*,component:components(nome,codice,descrizione))"
+        suspend fun fetch(includeVisitKind: Boolean): List<JsonObject> = client.from("tasks").select(
+            columns = Columns.raw(if (includeVisitKind) "$columns,visit_kind" else columns)
         ) {
             filter { isIn(column, values) }
         }.decodeList<JsonObject>()
+        val rows = try {
+            fetch(includeVisitKind = true)
+        } catch (error: PostgrestRestException) {
+            if (!isMissingVisitKindColumn(error.code, error.message.orEmpty())) throw error
+            fetch(includeVisitKind = false)
+        }
 
         return rows.asSequence()
             .filterNot { it["visibile"]?.jsonPrimitive?.contentOrNull == "false" }
@@ -453,7 +604,17 @@ object SupabaseRepository {
                     calendarDates = calendarDates(row),
                     progress = row["progresso"]?.jsonPrimitive?.intOrNull ?: 0,
                     progressNotes = row.text("note_progresso"),
-                    pdfReportUrl = row.text("pdf_report_url")
+                    pdfReportUrl = row.text("pdf_report_url"),
+                    parentTaskId = row.text("parent_task_id").ifBlank { null },
+                    schedules = decodeTaskSchedules(
+                        row["giornate_json"], row.text("data_inizio"), row.text("scadenza"),
+                        row.text("ora_inizio"), row.text("ora_fine")
+                    ),
+                    assigneeNames = listOfNotNull(
+                        assignedUser?.let { listOf(it.text("nome"), it.text("cognome")).filter(String::isNotBlank).joinToString(" ") }
+                            ?.takeIf(String::isNotBlank)
+                    ),
+                    visitKind = row.text("visit_kind")
                 )
             }
             .toList()
@@ -611,12 +772,18 @@ object SupabaseRepository {
     }
 
     suspend fun loadAttendance(employeeId: String, monthStart: String): List<AttendanceEntry> {
-        return client.from("timbrature_giornaliere").select {
-            filter {
-                attendanceMonth(employeeId, monthStart)
-            }
-            order("data", io.github.jan.supabase.postgrest.query.Order.DESCENDING)
-        }.decodeList<JsonObject>().map { row ->
+        val rows = mutableListOf<JsonObject>()
+        while (true) {
+            val page = client.from("timbrature_giornaliere").select {
+                filter { attendanceMonth(employeeId, monthStart) }
+                order("giorno", io.github.jan.supabase.postgrest.query.Order.DESCENDING)
+                order("id", io.github.jan.supabase.postgrest.query.Order.DESCENDING)
+                range(rows.size.toLong(), rows.size.toLong() + 499)
+            }.decodeList<JsonObject>()
+            rows.addAll(page)
+            if (page.size < 500) break
+        }
+        return rows.map { row ->
             attendanceFromRow(row).copy(
                 date = row.text("giorno"),
                 workedHours = row["ore_giornaliere"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: 0.0
@@ -778,29 +945,16 @@ object SupabaseRepository {
         })
     }
 
-    suspend fun updateTask(task: EmployeeTask, progress: Int, status: String, notes: String, startTime: String, endTime: String) {
-        val finalProgress = when {
-            status == "completato" -> 100
-            status == "revisione" && progress < 90 -> 90
-            else -> progress.coerceIn(0, 100)
+    suspend fun updateTaskDetails(task: EmployeeTask, notes: String, startTime: String, endTime: String) {
+        client.from("tasks").update(employeeTaskDetailsPayload(notes, startTime, endTime)) {
+            filter { eq("id", task.id) }
         }
-        client.from("tasks").update(buildJsonObject {
-            put("progresso", finalProgress)
-            put("stato", status)
-            put("note_progresso", notes)
-            put("ora_inizio", startTime.takeIf(String::isNotBlank))
-            put("ora_fine", endTime.takeIf(String::isNotBlank))
-            put("updated_at", java.time.Instant.now().toString())
-        }) { filter { eq("id", task.id) } }
     }
 
     suspend fun saveTaskSignature(task: EmployeeTask, signatureDataUrl: String): String? {
-        client.from("tasks").update(buildJsonObject {
-            put("firma_cliente", signatureDataUrl)
-            put("firma_timestamp", java.time.Instant.now().toString())
-            put("stato", "completato")
-            put("progresso", 100)
-        }) { filter { eq("id", task.id) } }
+        client.from("tasks").update(employeeTaskSignaturePayload(signatureDataUrl)) {
+            filter { eq("id", task.id) }
+        }
 
         return runCatching {
             val reportBytes = createTaskReportPdf(task, signatureDataUrl)
@@ -827,14 +981,14 @@ object SupabaseRepository {
         canvas.drawText("AST PANEL", 42f, 58f, paint)
         paint.color = android.graphics.Color.BLACK
         paint.textSize = 18f
-        canvas.drawText("Report lavorazione completata", 42f, 96f, paint)
+        canvas.drawText("Report lavorazione", 42f, 96f, paint)
         paint.textSize = 14f
         paint.typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL)
         listOf(
             "Lavorazione: ${task.title.take(55)}",
             "Cliente: ${task.clientName.take(60)}",
             "Indirizzo: ${listOf(task.clientAddress, task.clientCity).filter(String::isNotBlank).joinToString(", ").take(80)}",
-            "Stato: completato",
+            "Stato: ${task.status}",
             "Scadenza: ${task.deadline.orEmpty().take(10).ifBlank { "Non specificata" }}",
             "Descrizione: ${task.description.take(110)}",
             "Note: ${task.progressNotes.take(110)}",
@@ -974,22 +1128,10 @@ object SupabaseRepository {
 
     private fun calendarDates(row: JsonObject): List<String> {
         if (row.text("visibile") == "false") return emptyList()
-        val customDates = runCatching {
-            row["giornate_json"]?.jsonArray?.mapNotNull { (it as? JsonObject)?.text("data")?.ifBlank { null } }
-        }.getOrNull().orEmpty()
-        if (customDates.isNotEmpty()) return customDates.distinct().sorted()
-
-        val endValue = row.text("scadenza").take(10)
-        if (endValue.isBlank()) return emptyList()
-        val startValue = row.text("data_inizio").take(10).ifBlank { endValue }
-        val start = runCatching { LocalDate.parse(startValue) }.getOrNull() ?: return listOf(endValue)
-        val end = runCatching { LocalDate.parse(endValue) }.getOrNull() ?: return listOf(endValue)
-        if (!end.isAfter(start)) return listOf(start.toString())
-        val dates = generateSequence(start) { day -> day.plusDays(1).takeIf { !it.isAfter(end) } }
-            .filter { day -> day.dayOfWeek.value in 1..5 }
-            .map(LocalDate::toString)
-            .toList()
-        return dates.ifEmpty { listOf(start.toString()) }
+        return decodeTaskSchedules(
+            row["giornate_json"], row.text("data_inizio"), row.text("scadenza"),
+            row.text("ora_inizio"), row.text("ora_fine")
+        ).map(TaskSchedule::date).distinct().sorted()
     }
 
     private fun JsonObject.text(key: String): String =

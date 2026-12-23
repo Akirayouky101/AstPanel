@@ -59,8 +59,6 @@ data class AdminArea(val title: String, val modules: List<AdminModule>)
 val adminAreas = listOf(
     AdminArea("Anagrafica", listOf(AdminModule("Utenti", true), AdminModule("Clienti", true), AdminModule("Fornitori", true))),
     AdminArea("Operativo", listOf("Lavorazioni", "Relazioni tecniche", "Riepilogo cantieri", "Calendario", "Orari", "Mezzi", "Richieste", "Comunicazioni").map { AdminModule(it, it in setOf("Lavorazioni", "Richieste", "Riepilogo cantieri", "Relazioni tecniche", "Calendario", "Orari", "Mezzi")) }),
-    AdminArea("Commerciale", listOf("Ordini interni", "Contabilita").map { AdminModule(it) }),
-    AdminArea("Magazzino", listOf("Prodotti", "Ordini fornitori", "Impegni", "Kit").map { AdminModule(it, true) }),
     AdminArea("Titolare", listOf(AdminModule("Comunicazioni interne", true)))
 )
 

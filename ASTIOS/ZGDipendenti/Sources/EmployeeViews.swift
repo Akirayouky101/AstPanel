@@ -1,6 +1,7 @@
 import SwiftUI
 import PhotosUI
 import UIKit
+import UniformTypeIdentifiers
 
 enum EmployeePalette {
     static let ink = Color(red: 48 / 255, green: 37 / 255, blue: 31 / 255)
@@ -245,8 +246,10 @@ private struct EmployeePasswordChangeView: View {
 
 private struct EmployeeMainView: View {
     @EnvironmentObject private var store: EmployeeAppStore
+    @Environment(\.scenePhase) private var scenePhase
     @State private var selection: EmployeeTab = .today
     @State private var servicesPath = NavigationPath()
+    @State private var showingAttendanceChanges = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -280,6 +283,12 @@ private struct EmployeeMainView: View {
             .frame(height: 58)
             .background(EmployeePalette.canvas)
 
+            if let error = store.attendanceChangesError, store.attendanceChangesUnread.isEmpty {
+                HStack {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                    Button("Riprova") { Task { await store.refreshAttendanceChanges() } }
+                }.padding(.horizontal, 16)
+            }
             TabView(selection: $selection) {
                 EmployeeTodayView(selection: $selection)
                     .tag(EmployeeTab.today)
@@ -293,8 +302,32 @@ private struct EmployeeMainView: View {
                 EmployeeServicesView(path: $servicesPath)
                     .tag(EmployeeTab.services)
                     .tabItem { Label("Servizi", systemImage: "square.grid.2x2.fill") }
+                    .badge(store.attendanceChangesUnread.count + store.attendanceEventsUnread.count)
             }
             .tint(EmployeePalette.accent)
+        }
+        .task {
+            await store.refreshAttendanceChanges()
+            showingAttendanceChanges = !store.attendanceChangesUnread.isEmpty || !store.attendanceEventsUnread.isEmpty
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(30)) } catch { break }
+                await store.refreshAttendanceChanges()
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                Task {
+                    await store.refreshAttendanceChanges()
+                    showingAttendanceChanges = !store.attendanceChangesUnread.isEmpty || !store.attendanceEventsUnread.isEmpty
+                }
+            }
+        }
+        .sheet(isPresented: $showingAttendanceChanges) {
+            EmployeeAttendanceChangesAlert {
+                showingAttendanceChanges = false
+                servicesPath = NavigationPath([EmployeeServiceRoute.attendanceChanges])
+                selection = .services
+            }
         }
         .onChange(of: store.pushDestination, initial: true) { _, route in
             guard let route else { return }
@@ -320,7 +353,7 @@ private struct EmployeeMainView: View {
 
 private enum EmployeeTab: Hashable { case today, tasks, alerts, services }
 private enum EmployeeServiceRoute: Hashable {
-    case attendance, calendar, requests, vehicles, delivery, verifications, internalMessages, profile
+    case attendance, attendanceChanges, calendar, requests, vehicles, delivery, verifications, internalMessages, profile
 }
 
 private struct EmployeeAlertsView: View {
@@ -463,6 +496,10 @@ private struct EmployeeServicesView: View {
                     EmployeePushSettingsCard()
                     VStack(spacing: 9) {
                         NavigationLink(value: EmployeeServiceRoute.attendance) { ServiceLinkLabel(title: "Orari e timbrature", subtitle: "Il tuo turno e lo storico mensile", symbol: "clock.fill") }
+                        NavigationLink(value: EmployeeServiceRoute.attendanceChanges) {
+                            ServiceLinkLabel(title: "Orari modificati" + (store.attendanceChangesUnread.isEmpty ? "" : " (\(store.attendanceChangesUnread.count))"),
+                                             subtitle: "Le variazioni alle tue timbrature", symbol: "clock.arrow.circlepath")
+                        }
                         NavigationLink(value: EmployeeServiceRoute.calendar) { ServiceLinkLabel(title: "Calendario", subtitle: "I lavori e le assenze", symbol: "calendar") }
                         NavigationLink(value: EmployeeServiceRoute.requests) { ServiceLinkLabel(title: "Richieste", subtitle: "Ferie, permessi e materiali", symbol: "plus.circle.fill") }
                         NavigationLink(value: EmployeeServiceRoute.vehicles) { ServiceLinkLabel(title: "Mezzi", subtitle: "Prendi o restituisci un veicolo", symbol: "car.fill") }
@@ -486,6 +523,7 @@ private struct EmployeeServicesView: View {
                 Group {
                     switch route {
                     case .attendance: EmployeeAttendanceHistoryView()
+                    case .attendanceChanges: EmployeeAttendanceChangesHistory()
                     case .calendar: EmployeeCalendarView()
                     case .requests: EmployeeRequestsView()
                     case .vehicles: EmployeeVehiclesView()
@@ -690,10 +728,541 @@ private struct EmployeeCalendarView: View {
     }
 }
 
+private let attendanceChangeFields: [(String, String)] = [
+    ("data", "Data ingresso"), ("data_uscita", "Data uscita"),
+    ("ora_ingresso", "Ingresso"), ("ora_uscita", "Uscita"),
+    ("pausa_inizio", "Inizio pausa"), ("pausa_fine", "Fine pausa"),
+    ("pausa_minuti", "Pausa (minuti)"), ("tipo", "Tipo"), ("note", "Note"), ("stato", "Stato")
+]
+
+private func attendanceChangeValue(_ value: EmployeeJSONValue?) -> String {
+    switch value {
+    case .string(let value): value
+    case .number(let value): value.rounded() == value ? String(Int(value)) : String(value)
+    default: "—"
+    }
+}
+
+private func attendanceDisplayValue(_ key: String, _ value: EmployeeJSONValue?) -> String {
+    let text = attendanceChangeValue(value)
+    if ["data", "data_uscita"].contains(key), text.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil {
+        return text.split(separator: "-").reversed().joined(separator: "/")
+    }
+    if ["ora_ingresso", "ora_uscita", "pausa_inizio", "pausa_fine"].contains(key),
+       text.range(of: #"^\d{2}:\d{2}(:\d{2}(\.\d+)?)?$"#, options: .regularExpression) != nil {
+        return String(text.prefix(5))
+    }
+    return text
+}
+
+private struct AttendanceChangeCard: Identifiable {
+    let change: EmployeeAttendanceChange
+    let index: Int?
+    let before: EmployeeJSONValue
+    let after: EmployeeJSONValue?
+    let decision: [String: EmployeeJSONValue]?
+    var id: String { "\(change.id)-\(index.map(String.init) ?? "all")" }
+    var status: String { decision?["status"]?.stringValue ?? change.status }
+}
+
+private func attendanceChangeCards(_ change: EmployeeAttendanceChange) -> [AttendanceChangeCard]? {
+    guard change.kind == "alignment_month" else {
+        return [AttendanceChangeCard(change: change, index: nil, before: change.beforeValues,
+                                     after: change.afterValues, decision: nil)]
+    }
+    guard case .array(let before) = change.beforeValues, case .array(let after)? = change.afterValues,
+          case .object(let payload)? = change.alignmentPayload, case .array(let operations)? = payload["operations"],
+          !before.isEmpty, before.count == after.count, before.count == operations.count else { return nil }
+    let decisions: [String: EmployeeJSONValue]
+    if case .object(let values)? = payload["shift_decisions"] { decisions = values } else { decisions = [:] }
+    return before.indices.map { index in
+        let decision: [String: EmployeeJSONValue]?
+        if case .object(let value)? = decisions[String(index)] { decision = value } else { decision = nil }
+        return AttendanceChangeCard(change: change, index: index, before: before[index],
+                                    after: after[index], decision: decision)
+    }
+}
+
+private func attendanceChangeTimestamp(_ value: String) -> String {
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let fractional = formatter.date(from: value)
+    formatter.formatOptions = [.withInternetDateTime]
+    guard let date = fractional ?? formatter.date(from: value) else { return value }
+    let display = DateFormatter()
+    display.locale = Locale(identifier: "it_IT")
+    display.timeZone = TimeZone(identifier: "Europe/Rome")!
+    display.dateFormat = "dd/MM/yyyy HH:mm"
+    return display.string(from: date)
+}
+
+private struct EmployeeAttendanceChangeDetails: View {
+    let change: EmployeeAttendanceChange
+    var card: AttendanceChangeCard? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(change.kind == "alignment_month" ? "Mese: \(change.day.prefix(7))" :
+                change.day.split(separator: "-").reversed().joined(separator: "/")).font(.headline)
+            Text(attendanceProposalStatus(card?.status ?? change.status)).fontWeight(.semibold)
+            if change.kind == "create" { Text("Proposta di inserimento di un turno") }
+            if change.kind == "delete" { Text("Proposta di eliminazione del turno") }
+            if change.kind == "decision" { Text("Proposta di decisione sulla timbratura") }
+            if let sourceName = change.sourceName, !sourceName.isEmpty {
+                Text("Allineamento con \(sourceName)").fontWeight(.semibold).foregroundStyle(EmployeePalette.accent)
+            }
+            if change.kind == "alignment_month", change.sourceName != nil {
+                Text("Se sono previsti turni nuovi del campione, deve prima accettarli.")
+            }
+            scheduleCard("Orario precedente", value: card?.before ?? change.beforeValues, highlighted: false)
+            if let after = card?.after ?? change.afterValues {
+                scheduleCard((card?.status ?? change.status) == "accepted" ? "Nuovo orario approvato" : "Nuovo orario proposto",
+                             value: after, highlighted: true)
+            }
+            if case .object(let requested)? = change.requestedValues, !requested.isEmpty {
+                Text("Orari richiesti").fontWeight(.semibold)
+                ForEach(attendanceChangeFields.filter { requested[$0.0] != nil }, id: \.0) { field in
+                    Text("\(field.1): \(attendanceChangeValue(requested[field.0]))")
+                }
+            }
+            Text("Motivo: \(change.reason)").font(.caption).foregroundStyle(EmployeePalette.muted)
+            if let note = card?.decision?["note"]?.stringValue ?? (card == nil ? change.employeeNote : nil), !note.isEmpty {
+                Text("Nota: \(note)").font(.caption)
+            }
+            Text(change.createdAt.map { "Modificato il \(attendanceChangeTimestamp($0))" } ?? "Data modifica non disponibile")
+                .font(.caption).foregroundStyle(EmployeePalette.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func scheduleCard(_ title: String, value: EmployeeJSONValue, highlighted: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.subheadline.bold()).foregroundStyle(highlighted ? .green : .red)
+            switch value {
+            case .array(let rows):
+                if rows.isEmpty { Text("Nessuna timbratura").foregroundStyle(EmployeePalette.muted) }
+                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                    if index > 0 { Divider() }
+                    scheduleRow(row, index: index, showNumber: rows.count > 1)
+                }
+            case .object:
+                scheduleRow(value, index: 0, showNumber: false)
+            default:
+                Text("Dati non disponibili").foregroundStyle(EmployeePalette.muted)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(highlighted ? Color.green.opacity(0.10) : Color.red.opacity(0.08),
+                    in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    @ViewBuilder private func scheduleRow(_ value: EmployeeJSONValue, index: Int, showNumber: Bool) -> some View {
+        if case .object(let row) = value {
+            if case .bool(true)? = row["missing"] {
+                Text("Turno \(index + 1): nessuna timbratura\(row["data"] == nil ? "" : " (\(attendanceChangeValue(row["data"])))")")
+            } else {
+                if showNumber { Text("Turno \(index + 1)").fontWeight(.semibold) }
+                let fields = attendanceChangeFields.filter { row[$0.0] != nil }
+                if fields.isEmpty { Text("Dati non disponibili") }
+                ForEach(fields, id: \.0) { field in
+                    HStack(alignment: .top) {
+                        Text(field.1).foregroundStyle(EmployeePalette.muted).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(attendanceDisplayValue(field.0, row[field.0])).fontWeight(.semibold).frame(maxWidth: .infinity, alignment: .leading)
+                    }.font(.caption)
+                }
+            }
+        } else {
+            Text("Turno \(index + 1): dati non disponibili")
+        }
+    }
+}
+
+private func attendanceProposalStatus(_ status: String) -> String {
+    switch status {
+    case "pending": "Da approvare"
+    case "requested": "Richiesta inviata"
+    case "revision_requested": "Revisione richiesta"
+    case "accepted": "Approvata"
+    case "cancelled": "Annullata"
+    default: status
+    }
+}
+
+private func attendanceHistoryValue(_ value: EmployeeJSONValue) -> String {
+    let rows: [EmployeeJSONValue]
+    switch value {
+    case .array(let array): rows = array
+    case .object: rows = [value]
+    default: return "—"
+    }
+    if rows.isEmpty { return "Nessuna timbratura" }
+    return rows.map { value in
+        guard case .object(let row) = value else { return "—" }
+        if case .bool(true)? = row["missing"] { return "Nessuna timbratura" }
+        return attendanceChangeFields.filter { row[$0.0] != nil }.map {
+            "\($0.1): \(attendanceChangeValue(row[$0.0]))"
+        }.joined(separator: " · ")
+    }.joined(separator: " | ")
+}
+
+private struct EmployeeAttendanceEventHistory: View {
+    let events: [EmployeeAttendanceHistoryEvent]
+    private let labels = ["requested": "Richiesta", "proposed": "Proposta", "revision_requested": "Rifiutata",
+                          "accepted": "Accettata", "cancelled": "Annullata", "kept": "Turno mantenuto",
+                          "deleted_snapshot": "Storico del turno eliminato"]
+    var body: some View {
+        if !events.isEmpty {
+            DisclosureGroup("Cronologia") {
+                ForEach(events) { event in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(labels[event.action] ?? event.action) · \(attendanceChangeTimestamp(event.createdAt))").fontWeight(.semibold)
+                        if let before = event.detail["before"] { Text("Prima: \(attendanceHistoryValue(before))") }
+                        if let before = event.detail["row"] { Text("Prima: \(attendanceHistoryValue(before))") }
+                        if let after = event.detail["after"] { Text("Dopo: \(attendanceHistoryValue(after))") }
+                        if case .array(let history)? = event.detail["history"] {
+                            ForEach(Array(history.enumerated()), id: \.offset) { _, value in
+                                if case .object(let row) = value {
+                                    Text("Storico \(attendanceChangeValue(row["campo_modificato"])): \(attendanceChangeValue(row["valore_vecchio"])) → \(attendanceChangeValue(row["valore_nuovo"])) · \(attendanceChangeValue(row["motivo"]))")
+                                }
+                            }
+                        }
+                        if case .object(let values)? = event.detail["values"], !values.isEmpty {
+                            Text("Richiesto: \(attendanceHistoryValue(.object(values)))")
+                        }
+                        if let note = event.detail["note"]?.stringValue, !note.isEmpty { Text("Motivo dipendente: \(note)") }
+                        if let reason = event.detail["reason"]?.stringValue, !reason.isEmpty { Text("Motivo ufficio: \(reason)") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private func attendanceProposalAcceptanceMessage(_ message: String) -> String {
+    let normalized = message.lowercased()
+    if normalized.contains("timbratura è cambiata") ||
+        normalized.contains("timbratura è stata aggiornata") ||
+        normalized.contains("proposta superata") {
+        return "Questa proposta è superata perché la timbratura è stata aggiornata. Chiedi all'ufficio una nuova proposta."
+    }
+    return message.hasPrefix("Conferma non riuscita") ? message : "Conferma non riuscita: \(message)"
+}
+
+private struct EmployeeAttendanceChangesAlert: View {
+    @EnvironmentObject private var store: EmployeeAppStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var acceptanceErrors: [String: String] = [:]
+    let onOpen: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text("Modifiche orari in sospeso").font(.headline).padding(16)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    ForEach(store.attendanceChangesUnread) { change in
+                        if let cards = attendanceChangeCards(change) {
+                            ForEach(cards) { card in
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text(change.kind == "alignment_month" ? "Allineamento mensile · \(change.day.prefix(7))" :
+                                        "Giornata \(change.day)").fontWeight(.semibold)
+                                    EmployeeAttendanceChangeDetails(change: change, card: card)
+                                    if change.status == "pending" && card.decision == nil {
+                                        Button {
+                                            Task { await accept(change, card: card) }
+                                        } label: {
+                                            if store.attendanceChangesSaving {
+                                                HStack { ProgressView(); Text("Conferma in corso…") }
+                                            } else {
+                                                Text("Accetta")
+                                            }
+                                        }
+                                        .disabled(store.attendanceChangesSaving)
+                                        if let error = acceptanceErrors[card.id] {
+                                            Text(error).font(.footnote).foregroundStyle(.red)
+                                        }
+                                    }
+                                }
+                                Divider()
+                            }
+                        } else {
+                            Text("Dettagli dei turni non disponibili. Contatta l'ufficio.")
+                                .foregroundStyle(.red)
+                        }
+                    }
+                    ForEach(store.attendanceEventsUnread) { event in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Giornata \(event.day): l'ufficio ha chiuso la pratica. Controlla l'esito di ogni turno nello storico.").fontWeight(.semibold)
+                            Text("Motivo: \(attendanceChangeValue(event.detail["reason"]))")
+                            Button("Ho letto") { Task { await store.acknowledgeAttendanceEvent(event) } }
+                        }
+                        Divider()
+                    }
+                    if acceptanceErrors.isEmpty, let error = store.attendanceChangesError {
+                        Text(error).foregroundStyle(.red)
+                    }
+                }.padding(18)
+            }
+            HStack {
+                Button("Continua") { dismiss() }
+                Spacer()
+                Button("Apri modifiche", action: onOpen)
+            }.padding(16)
+        }
+    }
+
+    private func accept(_ change: EmployeeAttendanceChange, card: AttendanceChangeCard) async {
+        guard !store.attendanceChangesSaving else { return }
+        acceptanceErrors[card.id] = nil
+        let success: Bool
+        if let index = card.index {
+            success = await store.decideAttendanceShift(change, index: index, accept: true)
+        } else {
+            success = await store.acceptAttendanceChange(change)
+        }
+        if !success {
+            acceptanceErrors[card.id] = attendanceProposalAcceptanceMessage(
+                store.attendanceChangesError ?? "Riprova."
+            )
+        }
+    }
+}
+
+private struct EmployeeAttendanceChangesHistory: View {
+    @EnvironmentObject private var store: EmployeeAppStore
+    @State private var month = Calendar.employee.dateInterval(of: .month, for: Date())?.start ?? Date()
+    @State private var reviewing: AttendanceChangeCard?
+    @State private var acceptanceErrors: [String: String] = [:]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                SectionTitle(title: "Orari modificati", subtitle: "Le variazioni alle tue timbrature.")
+                ForEach(store.attendanceEventsUnread) { event in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Giornata \(event.day): l'ufficio ha chiuso la pratica. Controlla l'esito di ogni turno nello storico.")
+                        Text("Motivo: \(attendanceChangeValue(event.detail["reason"]))")
+                        Button("Ho letto") { Task { await store.acknowledgeAttendanceEvent(event) } }
+                    }
+                }
+                HStack {
+                    Button { shift(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
+                    Spacer()
+                    Text(month.formatted(.dateTime.month(.wide).year().locale(Locale(identifier: "it_IT"))).capitalized)
+                    Spacer()
+                    Button { shift(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
+                }
+                if store.attendanceChangesLoading {
+                    ProgressView("Caricamento modifiche…")
+                } else if let error = store.attendanceChangesHistoryError {
+                    Text(error).foregroundStyle(.red)
+                    Button("Riprova") { Task { await store.loadAttendanceChangesHistory(month: month) } }
+                } else if store.attendanceChangesHistory.isEmpty && store.legacyAttendanceHistory.isEmpty {
+                    Text("Nessuna modifica in questo mese.")
+                } else {
+                    ForEach(["Pratiche in sospeso", "Pratiche approvate", "Pratiche chiuse"], id: \.self) { section in
+                        let changes = store.attendanceChangesHistory.filter { change in
+                            switch section {
+                            case "Pratiche in sospeso": ["pending", "requested", "revision_requested"].contains(change.status)
+                            case "Pratiche approvate": change.status == "accepted"
+                            default: change.status == "cancelled"
+                            }
+                        }
+                        if !changes.isEmpty { Text(section).font(.headline) }
+                        ForEach(changes) { change in
+                            if let cards = attendanceChangeCards(change) {
+                            ForEach(cards) { card in
+                            VStack(alignment: .leading) {
+                                Text("Modifica orario").font(.headline)
+                                EmployeeAttendanceChangeDetails(change: change, card: card)
+                                if card.index == nil || card.index == 0 {
+                                    EmployeeAttendanceEventHistory(events: store.attendanceHistoryEvents[change.id] ?? [])
+                                }
+                                if change.status == "pending" && card.decision == nil {
+                                    HStack {
+                                        Button {
+                                            Task { await accept(change, card: card) }
+                                        } label: {
+                                            if store.attendanceChangesSaving {
+                                                HStack { ProgressView(); Text("Conferma in corso…") }
+                                            } else {
+                                                Text("Accetta")
+                                            }
+                                        }
+                                        Button("Rifiuta con motivo") { reviewing = card }
+                                    }.disabled(store.attendanceChangesSaving)
+                                    if let error = acceptanceErrors[card.id] {
+                                        Text(error).font(.footnote).foregroundStyle(.red)
+                                    }
+                                }
+                            }.padding(16).background(.white, in: RoundedRectangle(cornerRadius: 16))
+                            }
+                            } else {
+                                Text("Dettagli dei turni non disponibili. Contatta l'ufficio.").foregroundStyle(.red)
+                            }
+                        }
+                    }
+                    if !store.legacyAttendanceHistory.isEmpty {
+                        Text("Storico precedente").font(.headline)
+                        ForEach(store.legacyAttendanceHistory) { entry in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Giornata \(entry.day) · \(attendanceChangeTimestamp(entry.createdAt ?? ""))").fontWeight(.semibold)
+                                if let name = entry.sourceName, !name.isEmpty { Text("Allineamento con \(name)") }
+                                Text("Prima: \(attendanceHistoryValue(entry.beforeValues))")
+                                Text("Dopo: \(attendanceHistoryValue(entry.afterValues))")
+                                if let reason = entry.reason, !reason.isEmpty { Text("Motivo: \(reason)") }
+                                ForEach(Array(entry.history.enumerated()), id: \.offset) { _, row in
+                                    Text("Storico \(attendanceChangeValue(row["campo_modificato"])): \(attendanceChangeValue(row["valore_vecchio"])) → \(attendanceChangeValue(row["valore_nuovo"])) · \(attendanceChangeValue(row["motivo"]))")
+                                }
+                            }.padding(16).background(.white, in: RoundedRectangle(cornerRadius: 16))
+                        }
+                    }
+                }
+                if let error = store.attendanceChangesError { Text(error).foregroundStyle(.red) }
+            }.padding(18)
+        }
+        .background(EmployeePalette.canvas)
+        .navigationTitle("Orari modificati")
+        .task(id: month) { await store.loadAttendanceChangesHistory(month: month) }
+        .refreshable { await store.loadAttendanceChangesHistory(month: month) }
+        .sheet(item: $reviewing) { card in
+            EmployeeAttendanceCorrectionView(attendanceID: card.change.attendanceID, proposal: card.change,
+                initial: attendanceCorrectionValues(card.after ?? card.before), shiftIndex: card.index) {
+                Task { await store.loadAttendanceChangesHistory(month: month) }
+            }
+        }
+    }
+
+    private func shift(_ amount: Int) {
+        month = Calendar.employee.date(byAdding: .month, value: amount, to: month) ?? month
+    }
+
+    private func accept(_ change: EmployeeAttendanceChange, card: AttendanceChangeCard) async {
+        guard !store.attendanceChangesSaving else { return }
+        acceptanceErrors[card.id] = nil
+        let success: Bool
+        if let index = card.index {
+            success = await store.decideAttendanceShift(change, index: index, accept: true)
+        } else {
+            success = await store.acceptAttendanceChange(change)
+        }
+        if success {
+            await store.loadAttendanceHistory(month: month)
+            await store.loadAttendanceChangesHistory(month: month)
+        } else {
+            acceptanceErrors[card.id] = attendanceProposalAcceptanceMessage(
+                store.attendanceChangesError ?? "Riprova."
+            )
+        }
+    }
+}
+
+private func attendanceCorrectionValues(_ value: EmployeeJSONValue) -> [String: String] {
+        guard case .object(let object) = value else { return [:] }
+        return Dictionary(uniqueKeysWithValues: ["ora_ingresso", "ora_uscita", "pausa_inizio", "pausa_fine"].map {
+            ($0, String((object[$0]?.stringValue ?? "").prefix(5)))
+        })
+    }
+
+private struct EmployeeAttendanceCorrectionView: View {
+        @EnvironmentObject private var store: EmployeeAppStore
+        @Environment(\.dismiss) private var dismiss
+        let attendanceID: String?
+        let proposal: EmployeeAttendanceChange?
+        let initial: [String: String]
+        let shiftIndex: Int?
+        let onSaved: () -> Void
+        @State private var values: [String: String]
+        @State private var note = ""
+        @State private var error: String?
+        private var isAlignment: Bool {
+            if case .some(.array(_)) = proposal?.beforeValues { return true }
+            if let kind = proposal?.kind, ["create", "delete", "decision"].contains(kind) { return true }
+            return false
+        }
+        private var fields: [(String, String)] {
+            isAlignment ? [] : [("ora_ingresso", "Ingresso"), ("ora_uscita", "Uscita"),
+                                ("pausa_inizio", "Inizio pausa"), ("pausa_fine", "Fine pausa")]
+        }
+
+        init(attendanceID: String?, proposal: EmployeeAttendanceChange?, initial: [String: String],
+             shiftIndex: Int? = nil, onSaved: @escaping () -> Void) {
+            self.attendanceID = attendanceID
+            self.proposal = proposal
+            self.initial = initial
+            self.shiftIndex = shiftIndex
+            self.onSaved = onSaved
+            _values = State(initialValue: initial)
+        }
+
+        var body: some View {
+            NavigationStack {
+                Form {
+                    Text(isAlignment ? "Descrivi nella nota i turni e gli orari da rivedere." :
+                        "Inserisci gli orari corretti e, se necessario, una nota.")
+                    ForEach(fields, id: \.0) { key, label in
+                        TextField("\(label) (HH:mm)", text: Binding(
+                            get: { values[key] ?? "" }, set: { values[key] = $0 }))
+                            .keyboardType(.numbersAndPunctuation)
+                    }
+                    TextField(proposal != nil || isAlignment ? "Motivo obbligatorio" : "Nota facoltativa", text: $note, axis: .vertical)
+                    if let error { Text(error).foregroundStyle(.red) }
+                    if let error = store.attendanceChangesError { Text(error).foregroundStyle(.red) }
+                    Button("Invia") { submit() }.disabled(store.attendanceChangesSaving)
+                }
+                .navigationTitle(proposal == nil ? "Richiedi correzione" : "Rifiuta proposta")
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Annulla") { dismiss() } } }
+            }
+        }
+
+        private func submit() {
+            var changed: [String: Any] = [:]
+            for (key, _) in fields {
+                let value = (values[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if value == (initial[key] ?? "") { continue }
+                if value.isEmpty { changed[key] = NSNull(); continue }
+                guard value.range(of: #"^(?:[01]\d|2[0-3]):[0-5]\d$"#, options: .regularExpression) != nil else {
+                    error = "Usa il formato HH:mm per gli orari."
+                    return
+                }
+                changed[key] = value
+            }
+            if proposal != nil && note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                error = "Inserisci il motivo del rifiuto."
+                return
+            }
+            guard !changed.isEmpty || !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                error = "Modifica un orario oppure inserisci una nota."
+                return
+            }
+            error = nil
+            Task {
+                let success: Bool
+                if let shiftIndex, let proposal {
+                    success = await store.decideAttendanceShift(proposal, index: shiftIndex, accept: false,
+                                                                note: note.trimmingCharacters(in: .whitespacesAndNewlines))
+                } else {
+                    success = await store.requestAttendanceCorrection(attendanceID: attendanceID, proposal: proposal,
+                                                                      values: changed, note: note)
+                }
+                if success {
+                    onSaved()
+                    dismiss()
+                }
+            }
+        }
+    }
+
 private struct EmployeeAttendanceHistoryView: View {
     @EnvironmentObject private var store: EmployeeAppStore
     @Environment(\.scenePhase) private var scenePhase
     @State private var month = Calendar.employee.dateInterval(of: .month, for: Date())?.start ?? Date()
+    @State private var report: EmployeeAttendancePDF?
+    @State private var reportFilename = ""
+    @State private var exportingReport = false
+    @State private var preparingReport = false
+    @State private var reportError: String?
+    @State private var correction: EmployeeAttendance?
 
     var body: some View {
         ScrollView {
@@ -713,6 +1282,27 @@ private struct EmployeeAttendanceHistoryView: View {
                     }.accessibilityLabel("Mese successivo")
                 }
                 .padding(.top, 8)
+                Button {
+                    let selectedMonth = month
+                    Task {
+                        preparingReport = true
+                        reportError = nil
+                        defer { preparingReport = false }
+                        do {
+                            let (name, entries) = try await store.attendanceReport(month: selectedMonth)
+                            report = EmployeeAttendancePDF(data: makeEmployeeAttendancePDF(
+                                name: name, month: selectedMonth, entries: entries))
+                            reportFilename = "orari_" + String(DateFormatter.employeeDay.string(from: selectedMonth).prefix(7))
+                            exportingReport = true
+                        } catch {
+                            reportError = "Impossibile preparare il PDF: \(error.localizedDescription)"
+                        }
+                    }
+                } label: {
+                    Label(preparingReport ? "Preparazione PDF…" : "Scarica report PDF", systemImage: "square.and.arrow.down")
+                }
+                .disabled(preparingReport)
+                if let reportError { Text(reportError).font(.caption).foregroundStyle(.red) }
                 if let error = store.attendanceHistoryError {
                     VStack(alignment: .leading, spacing: 10) {
                         Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
@@ -746,6 +1336,7 @@ private struct EmployeeAttendanceHistoryView: View {
                     }
                     ForEach(store.attendanceHistory, id: \.reportID) { entry in
                         EmployeeAttendanceHistoryCard(entry: entry)
+                        Button("Richiedi correzione") { correction = entry }
                     }
                 }
             }
@@ -754,6 +1345,19 @@ private struct EmployeeAttendanceHistoryView: View {
         .background(EmployeePalette.canvas)
         .navigationTitle("Orari e timbrature")
         .navigationBarTitleDisplayMode(.inline)
+        .fileExporter(isPresented: $exportingReport, document: report, contentType: .pdf,
+                      defaultFilename: reportFilename) { result in
+            if case .failure(let error) = result {
+                reportError = "Impossibile salvare il PDF: \(error.localizedDescription)"
+            }
+        }
+        .sheet(item: $correction) { entry in
+            EmployeeAttendanceCorrectionView(attendanceID: entry.id, proposal: nil,
+                initial: ["ora_ingresso": EmployeeAttendance.clockLabel(entry.checkIn),
+                          "ora_uscita": EmployeeAttendance.clockLabel(entry.checkOut),
+                          "pausa_inizio": EmployeeAttendance.clockLabel(entry.breakStart),
+                          "pausa_fine": EmployeeAttendance.clockLabel(entry.breakEnd)]) {}
+        }
         .task(id: month) {
             while !Task.isCancelled {
                 await store.refreshAttendance()
@@ -776,6 +1380,62 @@ private struct EmployeeAttendanceHistoryView: View {
 
     private func shiftMonth(_ amount: Int) {
         month = Calendar.employee.date(byAdding: .month, value: amount, to: month) ?? month
+    }
+}
+
+private struct EmployeeAttendancePDF: FileDocument {
+    static var readableContentTypes: [UTType] { [.pdf] }
+    let data: Data
+    init(data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws {
+        guard let data = configuration.file.regularFileContents else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        self.data = data
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+}
+
+private func makeEmployeeAttendancePDF(name: String, month: Date, entries: [EmployeeAttendance]) -> Data {
+    let page = CGRect(x: 0, y: 0, width: 595, height: 842)
+    let renderer = UIGraphicsPDFRenderer(bounds: page)
+    let summary = EmployeeAttendanceSummary(entries)
+    func hours(_ value: Double) -> String {
+        String(format: "%.2f h", locale: Locale(identifier: "it_IT"), value)
+    }
+    var lines = [
+        "Report orari - " + month.formatted(.dateTime.month(.wide).year().locale(Locale(identifier: "it_IT"))),
+        "Dipendente: \(name)",
+        "Riepilogo delle timbrature approvate",
+        "Ordinarie \(hours(summary.ordinaryHours))   Straordinarie \(hours(summary.overtimeHours))   Festive \(hours(summary.festiveHours))",
+        "Notturne \(hours(summary.nightHours)) (di cui festive \(hours(summary.festiveNightHours)))   Totale \(hours(summary.totalHours))"
+    ]
+    if summary.hours.unverifiedRows > 0 {
+        lines.append("Da verificare: \(summary.hours.unverifiedRows) intervalli, \(hours(summary.hours.unverifiedHours)) non ripartite.")
+    }
+    lines.append("Dettaglio mensile")
+    if entries.isEmpty { lines.append("Nessuna timbratura nel mese.") }
+    for entry in entries {
+        lines.append("\(entry.reportDay) - \(entry.type ?? "normale") - \(entry.approvalLabel)")
+        lines.append("Turno: \(entry.date) \(EmployeeAttendance.clockLabel(entry.checkIn)) - \(entry.exitDate ?? entry.date) \(EmployeeAttendance.clockLabel(entry.checkOut))")
+        lines.append("Pausa: \(EmployeeAttendance.clockLabel(entry.breakStart)) - \(EmployeeAttendance.clockLabel(entry.breakEnd)) (\(entry.breakMinutes ?? 0) min)   Ore del giorno: \(entry.reportHours.map(hours) ?? "—")")
+    }
+    return renderer.pdfData { context in
+        let font = UIFont.systemFont(ofSize: 11)
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.black]
+        var y: CGFloat = 40
+        context.beginPage()
+        for line in lines {
+            let text = line as NSString
+            let bounds = text.boundingRect(with: CGSize(width: 515, height: CGFloat.greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: attributes, context: nil)
+            let height = max(17, ceil(bounds.height) + 3)
+            if y + height > 802 { context.beginPage(); y = 40 }
+            text.draw(in: CGRect(x: 40, y: y, width: 515, height: height), withAttributes: attributes)
+            y += height
+        }
     }
 }
 
@@ -1224,6 +1884,7 @@ private struct EmployeeTodayView: View {
                 Group {
                     switch route {
                     case .attendance: EmployeeAttendanceHistoryView()
+                    case .attendanceChanges: EmployeeAttendanceChangesHistory()
                     case .calendar: EmployeeCalendarView()
                     case .requests: EmployeeRequestsView()
                     case .vehicles: EmployeeVehiclesView()
@@ -1475,6 +2136,14 @@ private struct EmployeeTaskCard: View {
                 }
             }
             Text(task.title).font(.headline).foregroundStyle(EmployeePalette.ink)
+            if let parent = task.parentTaskID, !parent.isEmpty {
+                Text("Rientro · Lavorazione principale: \(parent)")
+                    .font(.caption).foregroundStyle(EmployeePalette.accent)
+            }
+            if !task.plannedTime.isEmpty {
+                Label(task.plannedTime, systemImage: "clock")
+                    .font(.caption).foregroundStyle(EmployeePalette.muted)
+            }
             if let client = task.client?.name, !client.isEmpty {
                 Label(client, systemImage: "building.2").font(.subheadline).foregroundStyle(EmployeePalette.muted)
             }

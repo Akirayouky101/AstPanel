@@ -1,3 +1,5 @@
+import java.net.URI
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -5,6 +7,20 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.google.services)
 }
+
+val testSupabaseUrl = providers.gradleProperty("testSupabaseUrl").orNull
+val testSupabasePublishableKey = providers.gradleProperty("testSupabasePublishableKey").orNull
+val normalizedTestSupabaseHost = testSupabaseUrl?.let {
+    runCatching { URI(it).host?.lowercase() }.getOrNull()
+}
+val testBackendConfigured = !testSupabaseUrl.isNullOrBlank() &&
+    !testSupabasePublishableKey.isNullOrBlank() &&
+    normalizedTestSupabaseHost != "hrqhckksrunniqnzqogk.supabase.co"
+val isolatedSupabaseUrl = testSupabaseUrl.takeIf { testBackendConfigured }
+    ?: "https://test-backend-not-configured.invalid"
+val isolatedSupabaseKey = testSupabasePublishableKey.takeIf { testBackendConfigured }
+    ?: "test-backend-not-configured"
+fun buildConfigString(value: String) = "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
 
 android {
     namespace = "it.zgimpianti.dipendenti"
@@ -15,16 +31,41 @@ android {
         applicationId = "it.zgimpianti.dipendenti"
         minSdk = 26
         targetSdk = 35
-        versionCode = 21
-        versionName = "1.6.13"
+        versionCode = 26
+        versionName = "1.6.18"
+        manifestPlaceholders["appLabel"] = "ZG Dipendenti"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "SUPABASE_URL", "\"https://hrqhckksrunniqnzqogk.supabase.co\"")
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"sb_publishable_5ELJc_IthD1LTrZ9P9v1NA_CpA5G-4j\"")
+        buildConfigField("boolean", "IS_ISOLATED_BUILD", "false")
+        buildConfigField("boolean", "IS_ISOLATED_BACKEND_CONFIGURED", "false")
+        buildConfigField("boolean", "ATTENDANCE_DIAGNOSTICS", providers.gradleProperty("attendanceDiagnostics").orNull.toBoolean().toString())
     }
 
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    buildTypes {
+        create("isolated") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".test"
+            versionNameSuffix = "-test"
+            manifestPlaceholders["appLabel"] = "ZG Dipendenti Test"
+            buildConfigField(
+                "String",
+                "SUPABASE_URL",
+                buildConfigString(isolatedSupabaseUrl)
+            )
+            buildConfigField(
+                "String",
+                "SUPABASE_PUBLISHABLE_KEY",
+                buildConfigString(isolatedSupabaseKey)
+            )
+            buildConfigField("boolean", "IS_ISOLATED_BUILD", "true")
+            buildConfigField("boolean", "IS_ISOLATED_BACKEND_CONFIGURED", testBackendConfigured.toString())
+        }
     }
 
     compileOptions {
@@ -37,6 +78,10 @@ android {
             jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
         }
     }
+}
+
+tasks.configureEach {
+    if (name == "processIsolatedGoogleServices") enabled = false
 }
 
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {

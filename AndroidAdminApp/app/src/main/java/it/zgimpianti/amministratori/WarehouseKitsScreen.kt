@@ -24,7 +24,10 @@ private class WkConfirm(val title: String, val message: String, val button: Stri
 private fun wkId() = UUID.randomUUID().toString()
 
 @Composable
-internal fun WarehouseKitsScreen(data: JsonObject, busy: Boolean, run: (String, JsonObject, (JsonObject) -> Unit) -> Unit) {
+internal fun WarehouseKitsScreen(data: JsonObject, busy: Boolean, run: (String, JsonObject, (JsonObject) -> Unit) -> Unit,
+                                 onScheduleTask: (String) -> Unit, initialTaskKitId: String? = null,
+                                 initialTaskDate: String = "", onTaskExit: () -> Unit = {},
+                                 onTaskCreated: () -> Unit = {}, serverError: String? = null) {
     val context = LocalContext.current
     val kits = remember(data) { warehouseKitParse(data) }
     val products = remember(data) { warehouseKitProducts(data) }
@@ -84,7 +87,7 @@ internal fun WarehouseKitsScreen(data: JsonObject, busy: Boolean, run: (String, 
     var taskDays by remember { mutableStateOf(listOf<WarehouseKitTaskDay>()) }
     var taskEmployees by remember { mutableStateOf(setOf<String>()) }
     var taskQuotes by remember { mutableStateOf(setOf<String>()) }
-    var taskParent by remember { mutableStateOf("") }
+    var taskAdvanced by remember { mutableStateOf(false) }
 
     fun close() { mode = ""; error = null; info = null }
     fun open(next: String) { error = null; info = null; mode = next }
@@ -157,7 +160,7 @@ internal fun WarehouseKitsScreen(data: JsonObject, busy: Boolean, run: (String, 
         run("kits-task-options", buildJsonObject { put("kit_id", target.id); if (clientId.isNotBlank()) put("cliente_id", clientId) }) {
             taskOptions = it
             taskClient = it.text("cliente_id")
-            taskQuotes = emptySet(); taskParent = ""
+            taskQuotes = emptySet(); taskAdvanced = false
             if (mode != "task") open("task")
         }
     }
@@ -201,7 +204,26 @@ internal fun WarehouseKitsScreen(data: JsonObject, busy: Boolean, run: (String, 
         open("product")
     }
 
-    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LaunchedEffect(initialTaskKitId) {
+        if (initialTaskKitId != null) {
+            val target = kits.firstOrNull { it.id == initialTaskKitId }
+            if (target == null) {
+                error = "Kit non disponibile: torna al calendario e riprova."
+                mode = "kit-unavailable"
+            } else {
+                selectedId = target.id
+                taskTitle = target.name
+                taskDescription = ""; taskCategory = ""; taskPriority = "media"; taskClientSearch = ""
+                taskStart = initialTaskDate; taskEnd = initialTaskDate; taskWeekends = false
+                taskDays = warehouseKitTaskDays(initialTaskDate, initialTaskDate, includeWeekends = true)
+                taskEmployees = emptySet()
+                open("task")
+                loadTaskOptions(target, target.raw.text("cliente_id"))
+            }
+        }
+    }
+
+    if (initialTaskKitId == null) LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { AdminHeading("Kit", "Preparazione, impegni, picking e consegna con verifica QR") }
         item {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -278,6 +300,9 @@ internal fun WarehouseKitsScreen(data: JsonObject, busy: Boolean, run: (String, 
     }
 
     when (mode) {
+        "kit-unavailable" -> AdminFormDialog("Kit non disponibile", "Calendario", busy, onTaskExit) {
+            WkBody(error) { TextButton(onClick = onTaskExit) { Text("Chiudi") } }
+        }
         "edit" -> {
             val existing = kit
             AdminFormDialog(if (existing == null) "Nuovo kit" else "Modifica kit", existing?.code ?: "Dati e destinatario", busy, ::close) {
@@ -406,12 +431,7 @@ internal fun WarehouseKitsScreen(data: JsonObject, busy: Boolean, run: (String, 
                         }
                     }
                     if (kit.state != "eliminato") act("Crea lavorazione") {
-                        val today = java.time.LocalDate.now().toString()
-                        taskTitle = kit.name; taskDescription = ""; taskCategory = ""; taskPriority = "media"; taskClientSearch = ""
-                        taskStart = today; taskEnd = today; taskWeekends = false
-                        taskDays = warehouseKitTaskDays(today, today, includeWeekends = true)
-                        taskEmployees = emptySet()
-                        loadTaskOptions(kit, kit.raw.text("cliente_id"))
+                        onScheduleTask(kit.id)
                     }
                     if (kit.totalMissing > 0 || kit.editable) act("Mancanti e ordini") {
                         run("kits-missing", buildJsonObject { put("kit_id", kit.id) }) { extra = it; open("missing") }
@@ -757,14 +777,8 @@ internal fun WarehouseKitsScreen(data: JsonObject, busy: Boolean, run: (String, 
             fun regenerate(start: String = taskStart, end: String = taskEnd, weekends: Boolean = taskWeekends) {
                 taskDays = warehouseKitTaskDays(start, end, weekends, taskDays)
             }
-            AdminFormDialog("Crea lavorazione da kit", kit.code, busy, { open("detail") }) {
-                WkBody(error, info) {
-                    val linked = options.wkRows("linked_tasks")
-                    if (linked.isNotEmpty()) {
-                        Text("Lavorazioni gia collegate al kit", fontWeight = FontWeight.Bold)
-                        linked.forEach { Text("${it.text("codice_lavorazione")} - ${it.text("titolo")} (${it.text("stato")})", fontSize = 12.sp, color = AdminColors.Muted) }
-                        HorizontalDivider()
-                    }
+            AdminFormDialog("Nuova lavorazione", "Kit ${kit.code}", busy, { if (initialTaskKitId != null) onTaskExit() else open("detail") }) {
+                WkBody(error ?: serverError, info) {
                     OutlinedTextField(taskTitle, { taskTitle = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Titolo lavorazione *") })
                     val selectedClient = clients.firstOrNull { it.text("id") == taskClient }
                     Text("Cliente *: ${selectedClient?.text("nome_visualizzato") ?: "non selezionato"}", fontWeight = FontWeight.SemiBold)
@@ -774,16 +788,42 @@ internal fun WarehouseKitsScreen(data: JsonObject, busy: Boolean, run: (String, 
                             taskClientSearch = ""; loadTaskOptions(kit, row.text("id"))
                         }.padding(vertical = 6.dp))
                     }
+                    OutlinedTextField(taskStart, {
+                        val oldStart = taskStart
+                        taskStart = it
+                        if (taskEnd == oldStart) taskEnd = it
+                        regenerate(start = it, end = taskEnd)
+                    }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Data inizio *") })
+                    Text("Assegnatari * (${taskEmployees.size})", fontWeight = FontWeight.Bold)
+                    taskEmployeesList.forEach { row ->
+                        val userId = row.text("id")
+                        Row(Modifier.fillMaxWidth().clickable(enabled = !busy) {
+                            taskEmployees = if (userId in taskEmployees) taskEmployees - userId else taskEmployees + userId
+                        }, verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(userId in taskEmployees, null)
+                            Text("${row.text("nome_completo")} (${row.text("ruolo")})")
+                            row.text("stato").takeIf { it.isNotBlank() && !it.equals("attivo", true) }?.let {
+                                Text(" - $it, nessuna notifica push", fontSize = 12.sp, color = AdminColors.Muted)
+                            }
+                        }
+                    }
+                    TextButton(onClick = { taskAdvanced = !taskAdvanced }, enabled = !busy) {
+                        Text(if (taskAdvanced) "Nascondi altri dettagli" else "Altri dettagli")
+                    }
+                    if (taskAdvanced) {
+                    val linked = options.wkRows("linked_tasks")
+                    if (linked.isNotEmpty()) {
+                        Text("Lavorazioni gia collegate al kit", fontWeight = FontWeight.Bold)
+                        linked.forEach { Text("${it.text("codice_lavorazione")} - ${it.text("titolo")} (${it.text("stato")})", fontSize = 12.sp, color = AdminColors.Muted) }
+                        HorizontalDivider()
+                    }
                     Text("Priorita", fontWeight = FontWeight.SemiBold)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         warehouseKitTaskPriorities.forEach { (value, label) ->
                             FilterChip(taskPriority == value, { taskPriority = value }, label = { Text(label) })
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(taskStart, { taskStart = it; regenerate(start = it) }, Modifier.weight(1f), singleLine = true, label = { Text("Data inizio *") })
-                        OutlinedTextField(taskEnd, { taskEnd = it; regenerate(end = it) }, Modifier.weight(1f), singleLine = true, label = { Text("Scadenza *") })
-                    }
+                    OutlinedTextField(taskEnd, { taskEnd = it; regenerate(end = it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Scadenza *") })
                     Row(Modifier.clickable(enabled = !busy) { taskWeekends = !taskWeekends; regenerate(weekends = taskWeekends) },
                         verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(taskWeekends, null)
@@ -810,19 +850,6 @@ internal fun WarehouseKitsScreen(data: JsonObject, busy: Boolean, run: (String, 
                     }
                     OutlinedTextField(taskCategory, { taskCategory = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Categoria") })
                     OutlinedTextField(taskDescription, { taskDescription = it }, Modifier.fillMaxWidth(), minLines = 2, label = { Text("Descrizione") })
-                    Text("Dipendenti * (${taskEmployees.size})", fontWeight = FontWeight.Bold)
-                    taskEmployeesList.forEach { row ->
-                        val userId = row.text("id")
-                        Row(Modifier.fillMaxWidth().clickable(enabled = !busy) {
-                            taskEmployees = if (userId in taskEmployees) taskEmployees - userId else taskEmployees + userId
-                        }, verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(userId in taskEmployees, null)
-                            Text("${row.text("nome_completo")} (${row.text("ruolo")})")
-                            row.text("stato").takeIf { it.isNotBlank() && !it.equals("attivo", true) }?.let {
-                                Text(" - $it, nessuna notifica push", fontSize = 12.sp, color = AdminColors.Muted)
-                            }
-                        }
-                    }
                     val quotes = options.wkRows("quotes")
                     if (quotes.isNotEmpty()) {
                         Text("Preventivi del cliente", fontWeight = FontWeight.Bold)
@@ -834,18 +861,6 @@ internal fun WarehouseKitsScreen(data: JsonObject, busy: Boolean, run: (String, 
                                 Checkbox(quoteId in taskQuotes, null)
                                 Text("${row.text("numero")} - ${row.text("oggetto")} (${row.text("stato")})")
                             }
-                        }
-                    }
-                    val parents = options.wkRows("parents")
-                    if (parents.isNotEmpty()) {
-                        Text("Collega a lavorazione principale", fontWeight = FontWeight.Bold)
-                        Row(Modifier.fillMaxWidth().clickable(enabled = !busy) { taskParent = "" }, verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(taskParent.isBlank(), null); Text("Nessuna")
-                        }
-                        parents.forEach { row ->
-                            Row(Modifier.fillMaxWidth().clickable(enabled = !busy) { taskParent = row.text("id") }, verticalAlignment = Alignment.CenterVertically) {
-                                RadioButton(taskParent == row.text("id"), null)
-                                Text("${row.text("codice_lavorazione")} - ${row.text("titolo")}")
                             }
                         }
                     }
@@ -855,9 +870,12 @@ internal fun WarehouseKitsScreen(data: JsonObject, busy: Boolean, run: (String, 
                         if (validation != null) { error = validation; return@Button }
                         val ordered = taskEmployeesList.map { it.text("id") }.filter { it in taskEmployees }
                         val submit = {
-                            mutate("kits-create-task", kit, done = { info = it.text("message").ifBlank { "Lavorazione creata." } }) {
+                            mutate("kits-create-task", kit, done = {
+                                info = it.text("message").ifBlank { "Lavorazione creata." }
+                                if (initialTaskKitId != null) onTaskCreated()
+                            }) {
                                 warehouseKitTaskPayload(taskTitle, taskDescription, taskCategory, taskClient, taskPriority, taskStart, taskEnd, taskDays,
-                                    ordered, taskQuotes.toList(), taskParent).forEach { (key, value) -> put(key, value) }
+                                    ordered, taskQuotes.toList(), "").forEach { (key, value) -> put(key, value) }
                             }
                         }
                         if (hours == 0.0) confirm = WkConfirm("Ore stimate a zero", "Nessun orario indicato: creare comunque la lavorazione?", "Crea lavorazione") { submit() }

@@ -12,6 +12,8 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.4/jspdf.plugin.autotable.min.js"></script>
     <script src="../supabase-client.js"></script>
     <script src="auth-helper.js"></script>
+    <script src="../verification-uppercase.js"></script>
+    <script src="../verification-leave-guard.js"></script>
     <style>
         body { font-family: Inter, "Helvetica Neue", Arial, sans-serif; }
         .form-label { display:block; margin-bottom:6px; color:#6b7280; font-size:11px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; }
@@ -170,17 +172,19 @@
             'Aggiornamento Firmware', 'Controllo zone', 'Test funzionamento Sirene',
             'PSNT network type', '', ''
         ];
-        const MEASURE_ROWS = ['Centrale', 'Sirena 1', 'Sirena 2', '', '', ''];
+        const MEASURE_ROWS = ['CENTRALE', 'SIRENA 1', 'SIRENA 2', '', '', ''];
         let user = null;
         let sheets = [];
         let currentId = null;
         let checks = Array(22).fill(false);
         let measureRows = MEASURE_ROWS.map(name => ({ name, supply: '', battery: '', disconnected: '' }));
         let busy = false;
+        const verificationGuard = VerificationLeaveGuard.create(() => collectForm());
 
         document.addEventListener('DOMContentLoaded', init);
 
         async function init() {
+            VerificationUppercase.bind(document, '#customer, #address, #notes, #gsmLevel, #operator, #placeDate, #customerSignature, [data-custom-label], [data-measure]');
             if (!await window.AuthHelper.requireLogin()) return;
             user = window.AuthHelper.getCurrentUser();
             document.getElementById('userName').textContent = `${user.nome || ''} ${user.cognome || ''}`.trim();
@@ -294,9 +298,10 @@
             document.getElementById('gsmLevel').value = '';
             document.getElementById('operator').value = '';
             document.getElementById('firmware').value = '';
-            document.getElementById('placeDate').value = `Caluso, ${new Date().toLocaleDateString('it-IT')}`;
+            document.getElementById('placeDate').value = `CALUSO, ${new Date().toLocaleDateString('it-IT')}`;
             document.getElementById('customerSignature').value = '';
             document.getElementById('saveStatus').textContent = 'Nuova scheda';
+            verificationGuard.start();
             showEditor();
         }
 
@@ -327,6 +332,7 @@
             document.getElementById('placeDate').value = sheet.luogo_data || '';
             document.getElementById('customerSignature').value = sheet.cliente_firma || '';
             document.getElementById('saveStatus').textContent = `Salvata il ${formatDate(sheet.updated_at)}`;
+            verificationGuard.start();
             showEditor();
         }
 
@@ -370,16 +376,28 @@
             if (busy) return;
             const payload = collectForm();
             if (!payload.cliente) { toast('Inserisci il cliente', true); document.getElementById('customer').focus(); return; }
+            const savedForm = verificationGuard.capture();
             busy = true;
             document.getElementById('saveStatus').textContent = 'Salvataggio...';
-            const result = currentId
-                ? await db.from('verifiche_manutenzione').update(payload).eq('id', currentId).select('id').single()
-                : await db.from('verifiche_manutenzione').insert(payload).select('id').single();
-            busy = false;
+            let result;
+            try {
+                result = currentId
+                    ? await db.from('verifiche_manutenzione').update(payload).eq('id', currentId).select('id').single()
+                    : await db.from('verifiche_manutenzione').insert(payload).select('id').single();
+            } catch (error) {
+                console.error('Errore salvataggio verifica:', error);
+                document.getElementById('saveStatus').textContent = 'Errore salvataggio';
+                toast('Impossibile salvare la scheda. Riprova.', true);
+                return;
+            } finally {
+                busy = false;
+            }
             if (result.error) { document.getElementById('saveStatus').textContent = 'Errore salvataggio'; toast(result.error.message, true); return; }
             currentId = result.data.id;
-            document.getElementById('saveStatus').textContent = 'Salvata';
-            toast('Scheda salvata');
+            verificationGuard.markSaved(savedForm);
+            const pendingChanges = verificationGuard.isDirty();
+            document.getElementById('saveStatus').textContent = pendingChanges ? 'Modifiche non salvate' : 'Salvata';
+            toast(pendingChanges ? 'Scheda salvata; ci sono altre modifiche da salvare' : 'Scheda salvata');
             await loadSheets();
         }
 
@@ -397,6 +415,9 @@
             window.scrollTo({ top: 0, behavior: 'instant' });
         }
         function backToList() {
+            if (busy) { toast('Attendi il completamento del salvataggio', true); return; }
+            if (!verificationGuard.confirmLeave()) return;
+            verificationGuard.stop();
             document.getElementById('editorView').classList.add('hidden');
             document.getElementById('listView').classList.remove('hidden');
             renderList();

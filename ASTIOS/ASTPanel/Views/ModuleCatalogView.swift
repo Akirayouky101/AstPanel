@@ -182,11 +182,6 @@ struct AdminModuleDestinationView: View {
                 title: module.name,
                 explanation: "Nel repository non è disponibile uno schema backend distinto né un flusso web identificabile per questa voce. Non invio scritture a tabelle di verifiche con un tipo non previsto."
             )
-        case "Richieste Google Cal":
-            ModuleBoundaryView(
-                title: module.name,
-                explanation: "La richiesta dipende dall’integrazione Google Calendar, che non espone nel repository una tabella o un endpoint amministrativo utilizzabile dal client. La schermata evita di mostrare una falsa conferma di sincronizzazione."
-            )
         default:
             NativeModulePlaceholderView(module: module)
         }

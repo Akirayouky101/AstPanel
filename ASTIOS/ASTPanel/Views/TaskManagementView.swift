@@ -57,9 +57,55 @@ final class TaskStore: ObservableObject {
         }
     }
 
-    func saveTask(id: UUID?, values: [String: Any], assignedUserIDs: [UUID]) async throws {
+    func saveTask(id: UUID, values: [String: Any], assignedUserIDs: [UUID]) async throws {
         errorMessage = nil
         try await service.saveTask(id: id, values: values, assignedUserIDs: assignedUserIDs)
+        await refresh()
+    }
+
+    func loadTaskWorkSummary(taskID: UUID) async throws -> TaskWorkSummary {
+        try await service.loadTaskWorkSummary(taskID: taskID)
+    }
+
+    func createTask(id: UUID, values: [String: Any], assignedUserIDs: [UUID]) async throws {
+        errorMessage = nil
+        try await service.createAppleTaskAtomically(id: id, values: values, assignedUserIDs: assignedUserIDs)
+        await refresh()
+    }
+
+    func root(for task: AdminTask) -> AdminTask? {
+        var current = task
+        var visited: Set<UUID> = []
+        while let parent = current.parentTaskId {
+            guard visited.insert(current.id).inserted,
+                  let next = tasks.first(where: { $0.id == parent }) else { return nil }
+            current = next
+        }
+        return current
+    }
+
+    func previousIntervention(for root: AdminTask, on date: Date) -> AdminTask {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        let day = formatter.string(from: date)
+        return tasks.filter {
+            $0.id != root.id && self.root(for: $0)?.id == root.id &&
+            ($0.dataInizio ?? $0.scadenza ?? "") <= day &&
+            !($0.dataInizio ?? $0.scadenza ?? "").isEmpty
+        }.max {
+            ($0.dataInizio ?? $0.scadenza ?? "") < ($1.dataInizio ?? $1.scadenza ?? "")
+        } ?? root
+    }
+
+    func loadReturnUsers() async throws -> [AdminUser] {
+        try await service.loadUsers().filter {
+            ["dipendente", "tecnico", "titolare", "segreteria", "esterno"].contains($0.ruolo.lowercased())
+        }
+    }
+
+    func createReturn(id: UUID, values: [String: Any]) async throws {
+        try await service.createTaskAtomically(id: id, values: values)
         await refresh()
     }
 
@@ -141,11 +187,8 @@ struct TaskManagementView: View {
     @State private var searchText = ""
     @State private var selectedFilter: TaskStatusFilter = .all
     @State private var presentedSheet: TaskManagementSheet?
-    private let openComposerInitially: Bool
-
-    init(service: SupabaseService, openComposerInitially: Bool = false) {
+    init(service: SupabaseService) {
         self.service = service
-        self.openComposerInitially = openComposerInitially
         _store = StateObject(wrappedValue: TaskStore(service: service))
     }
 
@@ -264,13 +307,6 @@ struct TaskManagementView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    presentedSheet = .editor(nil)
-                } label: {
-                    Label("Nuova lavorazione", systemImage: "plus")
-                }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Button {
                     Task { await store.refresh() }
                 } label: {
                     Label("Aggiorna", systemImage: "arrow.clockwise")
@@ -285,16 +321,17 @@ struct TaskManagementView: View {
                     presentedSheet = .editor(task)
                 }
             case .editor(let task):
-                TaskDetailView.TaskEditorView(task: task, service: service) { values, assignedUserIDs in
-                    try await store.saveTask(id: task?.id, values: values, assignedUserIDs: assignedUserIDs)
+                TaskDetailView.TaskEditorView(task: task, service: service) { requestID, values, assignedUserIDs in
+                    if let task {
+                        try await store.saveTask(id: task.id, values: values, assignedUserIDs: assignedUserIDs)
+                    } else {
+                        try await store.createTask(id: requestID, values: values, assignedUserIDs: assignedUserIDs)
+                    }
                 }
             }
         }
         .task {
             await store.refresh()
-            if openComposerInitially {
-                presentedSheet = .editor(nil)
-            }
         }
     }
 }
@@ -346,9 +383,13 @@ struct TaskDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var store: TaskStore
     @State private var displayedStatus: String
+    @State private var displayedProgress: Int
     @State private var displayedVisibility: Bool
     @State private var isDeleteConfirmationPresented = false
     @State private var isUpdatingVisibility = false
+    @State private var isReturnPresented = false
+    @State private var isWorkSummaryPresented = false
+    @State private var isReadOnlySummaryPresented = false
 
     let task: AdminTask
     let onEdit: () -> Void
@@ -358,14 +399,21 @@ struct TaskDetailView: View {
         self.store = store
         self.onEdit = onEdit
         _displayedStatus = State(initialValue: task.status)
+        _displayedProgress = State(initialValue: task.progresso ?? 0)
         _displayedVisibility = State(initialValue: task.visibile ?? true)
     }
 
-    fileprivate struct TaskEditorView: View {
+    struct TaskEditorView: View {
         @Environment(\.dismiss) private var dismiss
         let task: AdminTask?
         let service: SupabaseService
-        let onSave: ([String: Any], [UUID]) async throws -> Void
+        let onSave: (UUID, [String: Any], [UUID]) async throws -> Void
+
+        private struct CreateAttempt {
+            let id: UUID
+            let values: [String: Any]
+            let assignedUserIDs: [UUID]
+        }
 
         @State private var title: String
         @State private var description: String
@@ -389,9 +437,12 @@ struct TaskDetailView: View {
         @State private var teams: [AdminTeam] = []
         @State private var isLoadingOptions = false
         @State private var isSaving = false
+        @State private var createAttempt: CreateAttempt?
+        @State private var confirmAbandon = false
         @State private var errorMessage: String?
+        @State private var isWorkSummaryPresented = false
 
-        init(task: AdminTask?, service: SupabaseService, onSave: @escaping ([String: Any], [UUID]) async throws -> Void) {
+        init(task: AdminTask?, service: SupabaseService, initialDate: Date = Date(), onSave: @escaping (UUID, [String: Any], [UUID]) async throws -> Void) {
             self.task = task
             self.service = service
             self.onSave = onSave
@@ -405,8 +456,8 @@ struct TaskDetailView: View {
             _status = State(initialValue: task?.status ?? "da_fare")
             _progress = State(initialValue: task?.progresso ?? 0)
             _progressNote = State(initialValue: task?.noteProgresso ?? "")
-            _startDate = State(initialValue: Self.date(from: task?.dataInizio) ?? Date())
-            _dueDate = State(initialValue: Self.date(from: task?.scadenza) ?? Date())
+            _startDate = State(initialValue: Self.date(from: task?.dataInizio) ?? initialDate)
+            _dueDate = State(initialValue: Self.date(from: task?.scadenza) ?? initialDate)
             _startTime = State(initialValue: task?.oraInizio ?? "")
             _endTime = State(initialValue: task?.oraFine ?? "")
             _selectedClientID = State(initialValue: task?.client?.id)
@@ -424,7 +475,7 @@ struct TaskDetailView: View {
                             .foregroundStyle(.white)
                         Spacer()
                         Button {
-                            dismiss()
+                            closeEditor()
                         } label: {
                             Image(systemName: "xmark")
                                 .font(.system(size: 14, weight: .bold))
@@ -447,6 +498,7 @@ struct TaskDetailView: View {
 
                     ScrollView {
                         VStack(spacing: 12) {
+                            Group {
                             editorCard("Titolo lavorazione", symbol: "doc.text", tint: Color(red: 0.24, green: 0.40, blue: 0.91), background: Color(red: 0.91, green: 0.94, blue: 1)) {
                                 TextField("Inserisci il titolo", text: $title)
                                     .font(.subheadline.weight(.semibold))
@@ -454,6 +506,39 @@ struct TaskDetailView: View {
                                     .padding(11)
                                     .background(.white, in: RoundedRectangle(cornerRadius: 9))
                                     .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color(red: 0.66, green: 0.75, blue: 0.98), lineWidth: 1.5))
+                            }
+
+                            editorCard("Cliente / progetto", symbol: "building.2", tint: Color(red: 0.08, green: 0.52, blue: 0.34), background: Color(red: 0.90, green: 0.98, blue: 0.93)) {
+                                Picker(selection: $selectedClientID) {
+                                    Text("Nessun cliente").tag(UUID?.none)
+                                    ForEach(clients) { client in
+                                        Text(client.ragioneSociale).tag(Optional(client.id))
+                                    }
+                                } label: {
+                                    Label(selectedClientName, systemImage: "chevron.down")
+                                        .font(.subheadline)
+                                        .foregroundStyle(Color(red: 0.13, green: 0.35, blue: 0.25))
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(11)
+                                        .background(.white, in: RoundedRectangle(cornerRadius: 9))
+                                }
+                                .pickerStyle(.menu)
+                                .disabled(isLoadingOptions)
+                            }
+
+                            editorCard("Date", symbol: "calendar", tint: Color(red: 0.82, green: 0.35, blue: 0.05), background: Color(red: 1, green: 0.95, blue: 0.88)) {
+                                HStack(alignment: .top, spacing: 10) {
+                                    DatePicker("Dal (inizio)", selection: $startDate, displayedComponents: .date)
+                                        .datePickerStyle(.compact)
+                                    DatePicker("Al (scadenza)", selection: $dueDate, displayedComponents: .date)
+                                        .datePickerStyle(.compact)
+                                }
+                                .font(.caption.weight(.medium))
+                                if dueDate < startDate {
+                                    Label("La scadenza non può precedere la data d’inizio.", systemImage: "exclamationmark.triangle")
+                                        .font(.caption)
+                                        .foregroundStyle(.red)
+                                }
                             }
 
                             editorCard("Assegnazione *", symbol: "person.2.fill", tint: Color(red: 0.45, green: 0.25, blue: 0.73), background: Color(red: 0.96, green: 0.93, blue: 1)) {
@@ -472,26 +557,13 @@ struct TaskDetailView: View {
                                 }
                             }
 
+                            DisclosureGroup("Altri dettagli") {
+                            VStack(spacing: 12) {
                             editorCard("Priorità", symbol: "exclamationmark.circle", tint: Color(red: 0.79, green: 0.16, blue: 0.35), background: Color(red: 1, green: 0.93, blue: 0.95)) {
                                 HStack(spacing: 8) {
                                     priorityButton("Bassa", value: "bassa", color: Color(red: 0.13, green: 0.65, blue: 0.33))
                                     priorityButton("Media", value: "media", color: Color(red: 0.82, green: 0.60, blue: 0.02))
                                     priorityButton("Alta", value: "alta", color: Color(red: 0.88, green: 0.24, blue: 0.20))
-                                }
-                            }
-
-                            editorCard("Date", symbol: "calendar", tint: Color(red: 0.82, green: 0.35, blue: 0.05), background: Color(red: 1, green: 0.95, blue: 0.88)) {
-                                HStack(alignment: .top, spacing: 10) {
-                                    DatePicker("Dal (inizio)", selection: $startDate, displayedComponents: .date)
-                                        .datePickerStyle(.compact)
-                                    DatePicker("Al (scadenza)", selection: $dueDate, displayedComponents: .date)
-                                        .datePickerStyle(.compact)
-                                }
-                                .font(.caption.weight(.medium))
-                                if dueDate < startDate {
-                                    Label("La scadenza non può precedere la data d’inizio.", systemImage: "exclamationmark.triangle")
-                                        .font(.caption)
-                                        .foregroundStyle(.red)
                                 }
                             }
 
@@ -517,25 +589,7 @@ struct TaskDetailView: View {
                                 }
                             }
 
-                            editorCard("Cliente / progetto", symbol: "building.2", tint: Color(red: 0.08, green: 0.52, blue: 0.34), background: Color(red: 0.90, green: 0.98, blue: 0.93)) {
-                                Picker(selection: $selectedClientID) {
-                                    Text("Nessun cliente").tag(UUID?.none)
-                                    ForEach(clients) { client in
-                                        Text(client.ragioneSociale).tag(Optional(client.id))
-                                    }
-                                } label: {
-                                    Label(selectedClientName, systemImage: "chevron.down")
-                                        .font(.subheadline)
-                                        .foregroundStyle(Color(red: 0.13, green: 0.35, blue: 0.25))
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(11)
-                                        .background(.white, in: RoundedRectangle(cornerRadius: 9))
-                                }
-                                .pickerStyle(.menu)
-                                .disabled(isLoadingOptions)
-                            }
-
-                            editorCard("Orari intervento", symbol: "clock", tint: Color(red: 0.18, green: 0.49, blue: 0.76), background: Color(red: 0.91, green: 0.96, blue: 1)) {
+                            editorCard("Orari pianificati intervento", symbol: "clock", tint: Color(red: 0.18, green: 0.49, blue: 0.76), background: Color(red: 0.91, green: 0.96, blue: 1)) {
                                 VStack(spacing: 8) {
                                     HStack(spacing: 10) {
                                         TextField("Ora inizio (HH:mm)", text: $startTime)
@@ -591,6 +645,10 @@ struct TaskDetailView: View {
                                         .textFieldStyle(.roundedBorder)
                                 }
                             }
+                            }
+                            }
+                            }
+                            .disabled(isSaving || createAttempt != nil)
 
                             if let errorMessage {
                                 Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
@@ -609,7 +667,7 @@ struct TaskDetailView: View {
 
                     HStack {
                         Button {
-                            dismiss()
+                            closeEditor()
                         } label: {
                             Label("Annulla", systemImage: "arrow.left")
                                 .font(.subheadline.weight(.semibold))
@@ -620,12 +678,19 @@ struct TaskDetailView: View {
                         .disabled(isSaving)
                         Spacer()
                         Button {
-                            Task { await save() }
+                            if let task, TaskWorkSummary.needsSummary(
+                                taskExists: true, previousProgress: task.progresso ?? 0, previousStatus: task.status,
+                                newProgress: progress, newStatus: status
+                            ) {
+                                isWorkSummaryPresented = true
+                            } else {
+                                Task { await save() }
+                            }
                         } label: {
                             if isSaving {
                                 ProgressView().tint(.white)
                             } else {
-                                Label("Salva modifiche", systemImage: "checkmark.circle")
+                                Label(createAttempt != nil ? "Riprova salvataggio" : (task == nil ? "Crea lavorazione" : "Salva modifiche"), systemImage: "checkmark.circle")
                             }
                         }
                         .font(.subheadline.weight(.bold))
@@ -636,8 +701,8 @@ struct TaskDetailView: View {
                             LinearGradient(colors: [Color(red: 0.22, green: 0.37, blue: 0.90), ASTTheme.purple, Color(red: 0.31, green: 0.35, blue: 0.86)], startPoint: .leading, endPoint: .trailing),
                             in: RoundedRectangle(cornerRadius: 13)
                         )
-                        .disabled(!canSave || isSaving || isLoadingOptions)
-                        .opacity(!canSave || isSaving || isLoadingOptions ? 0.55 : 1)
+                        .disabled((!canSave && createAttempt == nil) || isSaving || isLoadingOptions)
+                        .opacity((!canSave && createAttempt == nil) || isSaving || isLoadingOptions ? 0.55 : 1)
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
@@ -646,7 +711,21 @@ struct TaskDetailView: View {
                 }
                 .toolbar(.hidden, for: .navigationBar)
                 .task { await loadOptions() }
+                .sheet(isPresented: $isWorkSummaryPresented) {
+                    if let task {
+                        TaskWorkSummaryView(taskID: task.id, load: { try await service.loadTaskWorkSummary(taskID: $0) }) {
+                            Task { await save() }
+                        }
+                    }
+                }
+                .alert("Uscire senza conferma?", isPresented: $confirmAbandon) {
+                    Button("Resta", role: .cancel) {}
+                    Button("Esci", role: .destructive) { dismiss() }
+                } message: {
+                    Text("L'esito può essere incerto. Prima di creare un'altra lavorazione controlla il calendario: uscendo non sarà possibile ripetere questo stesso tentativo.")
+                }
             }
+            .interactiveDismissDisabled(isSaving || createAttempt != nil)
             .presentationDetents([.large])
             .presentationDragIndicator(.hidden)
             .presentationCornerRadius(18)
@@ -805,7 +884,7 @@ struct TaskDetailView: View {
         }
 
         private func save() async {
-            guard canSave else { return }
+            guard !isSaving, canSave || createAttempt != nil else { return }
             isSaving = true
             defer { isSaving = false }
             errorMessage = nil
@@ -831,10 +910,28 @@ struct TaskDetailView: View {
             ]
             do {
                 let orderedUserIDs = users.map(\.id).filter(selectedUserIDs.contains)
-                try await onSave(values, orderedUserIDs)
+                if task == nil {
+                    let attempt = createAttempt ?? CreateAttempt(id: UUID(), values: values, assignedUserIDs: orderedUserIDs)
+                    createAttempt = attempt
+                    try await onSave(attempt.id, attempt.values, attempt.assignedUserIDs)
+                } else {
+                    try await onSave(UUID(), values, orderedUserIDs)
+                }
                 dismiss()
             } catch {
-                errorMessage = error.localizedDescription
+                if task == nil {
+                    errorMessage = "\(error.localizedDescription) Riprova senza modificare i dati: verrà usato lo stesso tentativo. Se esci o chiudi l'app, controlla il calendario prima di crearne un'altra."
+                } else {
+                    errorMessage = error.localizedDescription
+                }
+            }
+        }
+
+        private func closeEditor() {
+            if createAttempt != nil {
+                confirmAbandon = true
+            } else {
+                dismiss()
             }
         }
 
@@ -889,6 +986,16 @@ struct TaskDetailView: View {
                         }
                     }
 
+                    if let root = store.root(for: task) {
+                        if taskIsOpenForReturn(root) {
+                            Button("Programma rientro") { isReturnPresented = true }
+                                .buttonStyle(.borderedProminent)
+                        }
+                    } else {
+                        Label("Lavorazione principale non disponibile: impossibile programmare il rientro.", systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.red)
+                    }
+
                     if let error = store.errorMessage {
                         Label(error, systemImage: "exclamationmark.triangle")
                             .foregroundStyle(.red)
@@ -904,11 +1011,7 @@ struct TaskDetailView: View {
                             HStack(spacing: 8) {
                                 ForEach(AdminTaskStatus.allCases) { status in
                                     Button {
-                                        Task {
-                                            if await store.updateStatus(task, to: status.rawValue) {
-                                                displayedStatus = status.rawValue
-                                            }
-                                        }
+                                        changeStatus(to: status.rawValue)
                                     } label: {
                                         Text(status.title)
                                             .font(.caption.weight(.semibold))
@@ -950,6 +1053,24 @@ struct TaskDetailView: View {
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    if let root = store.root(for: task) {
+                        Button("Mostra ore degli interventi") { isReadOnlySummaryPresented = true }
+                        let interventions = store.tasks.filter { $0.parentTaskId == root.id }
+                            .sorted { ($0.dataInizio ?? $0.scadenza ?? "9999") < ($1.dataInizio ?? $1.scadenza ?? "9999") }
+                        if !interventions.isEmpty {
+                            detailCard("Storico interventi") {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    ForEach(interventions) { intervention in
+                                        let label = intervention.visitKind == "return" ? "Rientro" : intervention.visitKind == "maintenance" ? "Manutenzione" : "Intervento storico"
+                                        Text("\(label) · \(intervention.title)").font(.subheadline.weight(.semibold))
+                                        Text("\((intervention.dataInizio ?? intervention.scadenza)?.formattedItalianDate ?? "Senza data") · \(intervention.assigneeNames.isEmpty ? "Nessun assegnatario" : intervention.assigneeNames.joined(separator: ", "))")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
                     }
 
                     detailCard("Visibilità dipendenti") {
@@ -1023,11 +1144,7 @@ struct TaskDetailView: View {
                         Divider()
                         ForEach(AdminTaskStatus.allCases) { status in
                             Button {
-                                Task {
-                                    if await store.updateStatus(task, to: status.rawValue) {
-                                        displayedStatus = status.rawValue
-                                    }
-                                }
+                                changeStatus(to: status.rawValue)
                             } label: {
                                 if displayedStatus == status.rawValue {
                                     Label(status.title, systemImage: "checkmark")
@@ -1081,6 +1198,20 @@ struct TaskDetailView: View {
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)
         .presentationCornerRadius(22)
+        .sheet(isPresented: $isReturnPresented) {
+            if let root = store.root(for: task) {
+                TaskReturnForm(root: root, previous: task.id == root.id ? store.previousIntervention(for: root, on: Date()) : task,
+                               initialDate: Date(), store: store)
+            }
+        }
+        .sheet(isPresented: $isWorkSummaryPresented) {
+            TaskWorkSummaryView(taskID: task.id, load: { try await store.loadTaskWorkSummary(taskID: $0) }) {
+                Task { await applyStatus("completato") }
+            }
+            .sheet(isPresented: $isReadOnlySummaryPresented) {
+                TaskWorkSummaryView(taskID: task.id, load: { try await store.loadTaskWorkSummary(taskID: $0) }) { }
+            }
+        }
         .confirmationDialog(
             "Eliminare la lavorazione?",
             isPresented: $isDeleteConfirmationPresented,
@@ -1096,6 +1227,28 @@ struct TaskDetailView: View {
             Button("Annulla", role: .cancel) {}
         } message: {
             Text("L’azione non può essere annullata.")
+        }
+    }
+
+    private func changeStatus(to status: String) {
+        if TaskWorkSummary.needsSummary(taskExists: true, previousProgress: displayedProgress,
+                                        previousStatus: displayedStatus, newProgress: status == "completato" ? 100 : displayedProgress,
+                                        newStatus: status) {
+            isWorkSummaryPresented = true
+        } else {
+            Task { await applyStatus(status) }
+        }
+    }
+
+    private func applyStatus(_ status: String) async {
+        if await store.updateStatus(task, to: status) {
+            displayedStatus = status
+            switch status {
+            case "da_fare": displayedProgress = 0
+            case "in_corso": displayedProgress = (task.progresso ?? 0) == 0 ? 25 : (task.progresso ?? 0)
+            case "completato": displayedProgress = 100
+            default: displayedProgress = task.progresso ?? 0
+            }
         }
     }
 
@@ -1141,6 +1294,128 @@ struct TaskDetailView: View {
         case "completato": Color(red: 0.09, green: 0.55, blue: 0.28)
         case "annullato": Color(red: 0.82, green: 0.20, blue: 0.22)
         default: ASTTheme.purple
+        }
+    }
+}
+
+func taskIsOpenForReturn(_ task: AdminTask) -> Bool {
+    !["completato", "completata", "annullato", "annullata"].contains(task.status.lowercased())
+}
+
+struct TaskReturnForm: View {
+    @Environment(\.dismiss) private var dismiss
+    let root: AdminTask
+    let previous: AdminTask
+    @ObservedObject var store: TaskStore
+    @State private var date: Date
+    @State private var start = ""
+    @State private var end = ""
+    @State private var note = ""
+    @State private var selected: Set<UUID>
+    @State private var users: [AdminUser] = []
+    @State private var isLoading = true
+    @State private var isSaving = false
+    @State private var error: String?
+    @State private var pending: (id: UUID, values: [String: Any])?
+
+    init(root: AdminTask, previous: AdminTask, initialDate: Date, store: TaskStore) {
+        self.root = root
+        self.previous = previous
+        self.store = store
+        _date = State(initialValue: initialDate)
+        let assignments = Set((previous.taskAssignments ?? []).compactMap(\.userId))
+        _selected = State(initialValue: assignments.isEmpty ? Set(previous.assignedUser?.id.map { [$0] } ?? []) : assignments)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Text(root.title).font(.headline)
+                Text("Cliente: \(root.clientName ?? "Non disponibile")")
+                if pending == nil {
+                    DatePicker("Data", selection: $date, displayedComponents: .date)
+                    TextField("Ora inizio (HH:mm)", text: $start)
+                        .keyboardType(.numbersAndPunctuation)
+                    TextField("Ora fine (HH:mm)", text: $end)
+                        .keyboardType(.numbersAndPunctuation)
+                    Section("Assegnatari") {
+                        if isLoading { ProgressView() }
+                        ForEach(users) { user in
+                            Button {
+                                if selected.contains(user.id) { selected.remove(user.id) }
+                                else { selected.insert(user.id) }
+                            } label: {
+                                Label(user.displayName, systemImage: selected.contains(user.id) ? "checkmark.square.fill" : "square")
+                            }
+                        }
+                    }
+                    TextField("Nota facoltativa", text: $note, axis: .vertical)
+                    Text("Il rientro non copia materiali o preventivi e non chiude la lavorazione principale.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    Text("Esito non confermato: riprova la stessa richiesta. Se chiudi, verifica la lavorazione prima di crearne un'altra.")
+                        .foregroundStyle(.orange)
+                }
+                if let error { Text(error).foregroundStyle(.red) }
+                Button(pending == nil ? "Programma rientro" : "Riprova salvataggio") {
+                    Task { await save() }
+                }
+                .disabled(isLoading || isSaving)
+            }
+            .navigationTitle("Programma rientro")
+            .toolbar { ToolbarItem(placement: .cancellationAction) {
+                Button("Chiudi") { dismiss() }.disabled(isSaving)
+            } }
+            .interactiveDismissDisabled(isSaving)
+            .task {
+                do { users = try await store.loadReturnUsers() }
+                catch { self.error = error.localizedDescription }
+                isLoading = false
+            }
+        }
+    }
+
+    private func save() async {
+        if pending == nil {
+            let validTime = { (value: String) in
+                value.range(of: #"^([01]\d|2[0-3]):[0-5]\d$"#, options: .regularExpression) != nil
+            }
+            guard let clientID = root.client?.id, taskIsOpenForReturn(root) else {
+                error = "Cliente o lavorazione principale non disponibile."
+                return
+            }
+            guard !selected.isEmpty, selected.isSubset(of: Set(users.map(\.id))) else {
+                error = "Seleziona assegnatari disponibili."
+                return
+            }
+            guard (start.isEmpty && end.isEmpty) || (validTime(start) && validTime(end) && start < end) else {
+                error = "Inserisci un intervallo orario valido."
+                return
+            }
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyy-MM-dd"
+            let day = formatter.string(from: date)
+            let title = String("Rientro - \(root.title)".prefix(255))
+            let values: [String: Any] = [
+                "titolo": title, "descrizione": note, "categoria": "", "cliente_id": clientID.uuidString,
+                "priorita": "media", "data_inizio": day, "scadenza": day,
+                "giornate": [["data": day, "ora_inizio": start, "ora_fine": end, "giornata_intera": false]],
+                "dipendenti": users.filter { selected.contains($0.id) }.map { $0.id.uuidString },
+                "materiali": [], "preventivi": [], "parent_task_id": root.id.uuidString,
+                "visit_kind": "return"
+            ]
+            pending = (UUID(), values)
+        }
+        guard let request = pending else { return }
+        isSaving = true
+        error = nil
+        defer { isSaving = false }
+        do {
+            try await store.createReturn(id: request.id, values: request.values)
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
         }
     }
 }

@@ -2,10 +2,15 @@ import SwiftUI
 
 struct TaskCalendarView: View {
     @StateObject private var store: TaskStore
+    private let service: SupabaseService
     @State private var selectedDate = Date()
     @State private var selectedTask: AdminTask?
+    @State private var creatingTask = false
+    @State private var choosingReturn = false
+    @State private var returnRoot: AdminTask?
 
     init(service: SupabaseService) {
+        self.service = service
         _store = StateObject(wrappedValue: TaskStore(service: service))
     }
 
@@ -77,6 +82,23 @@ struct TaskCalendarView: View {
         .sheet(item: $selectedTask) { task in
             TaskDetailView(task: task, store: store)
         }
+        .sheet(isPresented: $creatingTask) {
+            TaskDetailView.TaskEditorView(task: nil, service: service, initialDate: selectedDate) { requestID, values, assignedUserIDs in
+                try await store.createTask(id: requestID, values: values, assignedUserIDs: assignedUserIDs)
+            }
+            .sheet(item: $returnRoot) { root in
+                TaskReturnForm(root: root, previous: store.previousIntervention(for: root, on: selectedDate),
+                               initialDate: selectedDate, store: store)
+            }
+            .confirmationDialog("Rientro su lavorazione aperta", isPresented: $choosingReturn, titleVisibility: .visible) {
+                ForEach(store.tasks.filter { $0.parentTaskId == nil && taskIsOpenForReturn($0) }) { root in
+                    Button("\(root.title) · \(root.clientName ?? "Cliente non disponibile")") {
+                        returnRoot = root
+                    }
+                }
+                Button("Annulla", role: .cancel) {}
+            }
+        }
         .task {
             await store.refresh()
         }
@@ -108,6 +130,15 @@ struct TaskCalendarView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+            }
+            Button {
+                creatingTask = true
+            } label: {
+                Label("Nuova lavorazione", systemImage: "plus")
+            }
+            .buttonStyle(.borderedProminent)
+            Button("Rientro su lavorazione aperta") {
+                choosingReturn = true
             }
 
             if let error = store.errorMessage {
@@ -170,6 +201,9 @@ private struct CalendarTaskRow: View {
                         .multilineTextAlignment(.leading)
                     Spacer(minLength: 8)
                     StatusBadge(status: task.status)
+                }
+                if task.parentTaskId != nil {
+                    Text(task.visitKind == "return" ? "Rientro" : task.visitKind == "maintenance" ? "Manutenzione" : "Intervento storico").font(.caption.weight(.semibold)).foregroundStyle(ASTTheme.blue)
                 }
 
                 if let client = task.clientName {
